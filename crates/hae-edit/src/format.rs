@@ -1,9 +1,16 @@
-//! paragraph.format: alignment and percent line spacing (spec §2, §6).
+//! paragraph.format: alignment, percent line spacing and pagination flags
+//! (spec §2, §6).
 //!
-//! The paragraph's current `hh:paraPr` is copied byte-for-byte; only `id`,
-//! `hh:align@horizontal` and every `hh:lineSpacing` (including the copies in
-//! `hp:switch` case/default blocks) are rewritten. An existing paraPr that is
-//! byte-identical apart from its id is reused instead of adding a new one.
+//! The paragraph's current `hh:paraPr` is copied byte-for-byte; only `id`, the
+//! requested `hh:align@horizontal`, every `hh:lineSpacing` and the requested
+//! `hh:breakSetting` attributes (including copies in `hp:switch` case/default
+//! blocks) are rewritten. An existing paraPr that is byte-identical apart from
+//! its id is reused instead of adding a new one. Requested pagination flags are
+//! fail-closed: a missing `hh:breakSetting` element or missing requested
+//! attribute is refused (`UNSUPPORTED`/`paraPr_shape`) rather than synthesized,
+//! and only the value span of a requested attribute is spliced (`1`/`0`), so
+//! every other byte — including malformed values of unrequested flags and
+//! unknown elements/attributes — is preserved.
 
 use crate::{Draft, Intent, ResourceChange};
 use hae_diag::{Code, EngineError, Result, Stage};
@@ -52,6 +59,42 @@ pub enum LineSpacingKind {
     Percent,
 }
 
+/// Optional paragraph pagination flags for `paragraph.format` (spec: TX-05).
+///
+/// Each `Some` value targets the same-named `hh:breakSetting` attribute inside
+/// the target paragraph's `hh:paraPr` and is spliced as `1`/`0`. `None` leaves
+/// the original bytes untouched, so an absent flag never rewrites or
+/// synthesizes source structure. Serialized flat and camelCase so the public
+/// request fields `keepWithNext`/`keepLines`/`widowOrphan`/`pageBreakBefore`
+/// map onto it directly; it is defined here (not in `lib.rs`) only until the
+/// parent exports it and widens `EditOp::ParagraphFormat`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Pagination {
+    pub keep_with_next: Option<bool>,
+    pub keep_lines: Option<bool>,
+    pub widow_orphan: Option<bool>,
+    pub page_break_before: Option<bool>,
+}
+
+impl Pagination {
+    /// `(hh:breakSetting attribute, requested value)` in a stable order,
+    /// matching the independent verifier's derivation.
+    fn flags(self) -> [(&'static str, Option<bool>); 4] {
+        [
+            ("keepWithNext", self.keep_with_next),
+            ("keepLines", self.keep_lines),
+            ("widowOrphan", self.widow_orphan),
+            ("pageBreakBefore", self.page_break_before),
+        ]
+    }
+
+    /// True when no flag is requested, so this adds nothing to the request.
+    pub fn is_empty(self) -> bool {
+        self.flags().iter().all(|(_, value)| value.is_none())
+    }
+}
+
 fn hh(doc: &XmlDoc, i: usize, local: &str) -> bool {
     let e = doc.el(i);
     e.local == local && e.ns.as_deref() == Some(NS_HH)
@@ -68,6 +111,7 @@ fn rewrite(
     new_id: &str,
     align: Option<Alignment>,
     ls: Option<LineSpacing>,
+    pagination: Pagination,
 ) -> Result<Vec<u8>> {
     let base = doc.el(pp).outer();
     let mut edits: Vec<(Range<usize>, Vec<u8>)> = Vec::new();
@@ -78,6 +122,7 @@ fn rewrite(
     edits.push((id.value_span.clone(), escape_attr(new_id).into_bytes()));
     let mut saw_align = false;
     let mut saw_ls = false;
+    let mut saw_break = false;
     for d in doc.descendants(pp) {
         if let Some(a) = align {
             if hh(doc, d, "align") {
@@ -117,8 +162,34 @@ fn rewrite(
                 edits.push((v.value_span.clone(), l.value.to_string().into_bytes()));
             }
         }
+        if hh(doc, d, "breakSetting") {
+            let mut touched = false;
+            for (name, value) in pagination.flags() {
+                if let Some(value) = value {
+                    let a = doc.el(d).attr(name).ok_or_else(|| {
+                        EngineError::new(
+                            Code::Unsupported,
+                            Stage::Validate,
+                            format!("breakSetting without {name}"),
+                        )
+                        .with_reason("paraPr_shape")
+                    })?;
+                    edits.push((
+                        a.value_span.clone(),
+                        if value { b"1".to_vec() } else { b"0".to_vec() },
+                    ));
+                    touched = true;
+                }
+            }
+            if touched {
+                saw_break = true;
+            }
+        }
     }
-    if (align.is_some() && !saw_align) || (ls.is_some() && !saw_ls) {
+    if (align.is_some() && !saw_align)
+        || (ls.is_some() && !saw_ls)
+        || (!pagination.is_empty() && !saw_break)
+    {
         return Err(EngineError::new(
             Code::Unsupported,
             Stage::Validate,
@@ -154,9 +225,10 @@ pub(crate) fn paragraph_format(
     target: &str,
     align: Option<Alignment>,
     ls: Option<LineSpacing>,
+    pagination: Pagination,
 ) -> Result<()> {
     let para = d.node(target, Some(Kind::Paragraph))?;
-    if align.is_none() && ls.is_none() {
+    if align.is_none() && ls.is_none() && pagination.is_empty() {
         return Err(
             EngineError::new(Code::InvalidRequest, Stage::Validate, "nothing to change")
                 .with_target(target),
@@ -205,21 +277,25 @@ pub(crate) fn paragraph_format(
         .copied()
         .filter(|&c| hh(&hdoc, c, "paraPr"))
         .collect();
-    // Validate every definition id (present, numeric, unique) up front, matching
-    // the save gate: an id we cannot trust must not drive allocation.
-    let mut seen = BTreeSet::new();
+    // Validate every definition id up front, matching the save gate: an id we
+    // cannot trust must not drive allocation. Duplicate detection is lexical
+    // (raw id string) exactly like the independent verifier and `char_format`;
+    // the numeric parse is kept separately only to derive the max id and drive
+    // checked allocation, so `"1"` and `"01"` are two distinct definitions.
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
     let mut max_id: Option<u64> = None;
     for &p in &pps {
         let id = hdoc
             .el(p)
-            .attr_value("id")
+            .attr("id")
             .ok_or_else(|| unsupported("paraPr without id"))?;
-        let n: u64 = id
-            .parse()
-            .map_err(|_| unsupported("non-numeric paraPr id"))?;
-        if !seen.insert(n) {
+        if !seen.insert(id.value.as_str()) {
             return Err(unsupported("duplicate paraPr id"));
         }
+        let n: u64 = id
+            .value
+            .parse()
+            .map_err(|_| unsupported("non-numeric paraPr id"))?;
         max_id = Some(max_id.map_or(n, |m| m.max(n)));
     }
     let cur = *pps
@@ -235,7 +311,7 @@ pub(crate) fn paragraph_format(
     // Canonical requested definition: the current bytes with the requested
     // changes and a blank id. Reusing an equivalent definition (or the current
     // one, when it already matches) must never allocate a new id.
-    let cand_canon = rewrite(&hdoc, cur, "", align, ls)?;
+    let cand_canon = rewrite(&hdoc, cur, "", align, ls, pagination)?;
     let reuse = pps
         .iter()
         .copied()
@@ -250,7 +326,7 @@ pub(crate) fn paragraph_format(
                 .and_then(|m| m.checked_add(1))
                 .ok_or_else(|| unsupported("paragraph property ID exhausted"))?
                 .to_string();
-            let candidate = rewrite(&hdoc, cur, &new_id, align, ls)?;
+            let candidate = rewrite(&hdoc, cur, &new_id, align, ls, pagination)?;
             // Append before </hh:paraProperties> and bump itemCnt. A count we
             // cannot trust is rejected instead of being silently repaired.
             let end = hdoc.el(props).end.clone().ok_or_else(|| {
@@ -303,6 +379,10 @@ pub(crate) fn paragraph_format(
         path,
         alignment: align.map(|a| a.as_str().to_string()),
         line_spacing_percent: ls.map(|l| l.value),
+        keep_with_next: pagination.keep_with_next,
+        keep_lines: pagination.keep_lines,
+        widow_orphan: pagination.widow_orphan,
+        page_break_before: pagination.page_break_before,
     });
     d.changed.push(target.to_string());
     Ok(())

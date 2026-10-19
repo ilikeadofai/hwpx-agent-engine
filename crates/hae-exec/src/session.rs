@@ -3068,12 +3068,20 @@ impl SessionExecutor {
                         target: p.target,
                         alignment: align,
                         line_spacing: ls,
+                        keep_with_next: p.keep_with_next,
+                        keep_lines: p.keep_lines,
+                        widow_orphan: p.widow_orphan,
+                        page_break_before: p.page_break_before,
                     },
                     VerifyOperation::ParagraphFormat {
                         entry,
                         path,
                         alignment: v_align,
                         line_spacing: v_ls,
+                        keep_with_next: p.keep_with_next,
+                        keep_lines: p.keep_lines,
+                        widow_orphan: p.widow_orphan,
+                        page_break_before: p.page_break_before,
                     },
                 ))
             }

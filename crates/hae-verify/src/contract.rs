@@ -366,6 +366,16 @@ pub enum VerifyOperation {
         alignment: Option<Alignment>,
         #[serde(rename = "lineSpacing")]
         line_spacing: Option<LineSpacing>,
+        /// Flat optional pagination flags; `None` leaves the original bytes
+        /// untouched, and non-boolean JSON is refused by the boolean type.
+        #[serde(default, rename = "keepWithNext")]
+        keep_with_next: Option<bool>,
+        #[serde(default, rename = "keepLines")]
+        keep_lines: Option<bool>,
+        #[serde(default, rename = "widowOrphan")]
+        widow_orphan: Option<bool>,
+        #[serde(default, rename = "pageBreakBefore")]
+        page_break_before: Option<bool>,
     },
     /// Fixed request bytes, not a pathname or an editor-reported hash. Static
     /// image decoding/CRC validation belongs to input validation; this gate

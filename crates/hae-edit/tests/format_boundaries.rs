@@ -78,6 +78,10 @@ fn center(target: String) -> EditOp {
         target,
         alignment: Some(Alignment::Center),
         line_spacing: None,
+        keep_with_next: None,
+        keep_lines: None,
+        widow_orphan: None,
+        page_break_before: None,
     }
 }
 
@@ -317,4 +321,118 @@ fn unresolved_paragraph_reference_is_rejected_without_mutation() {
         Code::Unsupported
     );
     assert_eq!(d.to_hwpx().unwrap(), before);
+}
+
+/// F1 regression: duplicate detection is lexical (the raw id string), like the
+/// independent verifier and `char_format`. `"1"` and `"01"` are therefore two
+/// distinct definitions even though they parse to the same number, so a request
+/// that a numeric-only check would have refused as a duplicate is accepted; the
+/// numeric parse is still used to derive the max id for later allocation.
+#[test]
+fn distinct_number_spellings_are_not_duplicate_ids() {
+    let d = doc_with(
+        &format!(
+            r#"<hh:paraProperties itemCnt="2">{}{}</hh:paraProperties>"#,
+            pp("1", "JUSTIFY"),
+            pp("01", "CENTER"),
+        ),
+        &(p("first", "1") + &p("second", "01")),
+    );
+
+    // Target the `"01"` paragraph: its definition already matches, so this is a
+    // byte-identical noop rather than a `duplicate paraPr id` rejection.
+    let a = apply(&d, &[center(para(&d, 1))]).unwrap();
+    assert!(a.resource_changes.is_empty());
+    assert!(a.intents.is_empty());
+    assert_eq!(a.doc.to_hwpx().unwrap(), d.to_hwpx().unwrap());
+
+    // Target the `"1"` paragraph: the byte-equivalent definition under `"01"`
+    // is reused, so no id is allocated and the header is untouched.
+    let b = apply(&d, &[center(para(&d, 0))]).unwrap();
+    assert_eq!(header(&b.doc), header(&d));
+    assert_eq!(
+        b.resource_changes,
+        [hae_edit::ResourceChange {
+            kind: "paraPr",
+            resource_id: "01".into(),
+            action: "reused",
+        }]
+    );
+    assert!(
+        section(&b.doc).contains(r#"<hp:p paraPrIDRef="01"><hp:run charPrIDRef="0"><hp:t>first"#)
+    );
+    // The other paragraph is untouched and still points at its own definition.
+    assert!(
+        section(&b.doc).contains(r#"<hp:p paraPrIDRef="01"><hp:run charPrIDRef="0"><hp:t>second"#)
+    );
+}
+
+/// An id that does not fit `u64` is untrusted: it must be rejected before any
+/// noop decision or allocation rather than silently parsed or wrapped. A
+/// corrected document still supports the equivalent noop.
+#[test]
+fn out_of_u64_para_pr_id_is_rejected_before_allocation() {
+    let too_big = "18446744073709551616"; // 2^64
+    let d = doc_with(
+        &format!(
+            r#"<hh:paraProperties itemCnt="1">{}</hh:paraProperties>"#,
+            pp(too_big, "CENTER")
+        ),
+        &p("target", too_big),
+    );
+    // Even though the alignment already matches (a noop for a trusted id), the
+    // untrusted id is rejected first.
+    let e = apply(&d, &[center(para(&d, 0))]).unwrap_err();
+    assert_eq!(e.code(), Code::Unsupported);
+    assert_eq!(e.reason(), Some("paraPr_shape"));
+
+    // Follow-up: with a parseable id the same request is a byte-identical noop,
+    // confirming the rejection came from the id alone and left no residue.
+    let ok = doc_with(
+        &format!(
+            r#"<hh:paraProperties itemCnt="1">{}</hh:paraProperties>"#,
+            pp("0", "CENTER")
+        ),
+        &p("target", "0"),
+    );
+    let a = apply(&ok, &[center(para(&ok, 0))]).unwrap();
+    assert!(a.resource_changes.is_empty());
+    assert_eq!(a.doc.to_hwpx().unwrap(), ok.to_hwpx().unwrap());
+}
+
+/// A container without `itemCnt` still clones (append only): the absent count is
+/// neither added nor repaired, and the appended definition reports `added`.
+#[test]
+fn clone_without_itemcnt_appends_without_repairing_the_count() {
+    let d = doc_with(
+        &format!(
+            r#"<hh:paraProperties>{}</hh:paraProperties>"#,
+            pp("0", "JUSTIFY")
+        ),
+        &p("target", "0"),
+    );
+    assert_eq!(header(&d).matches("itemCnt").count(), 1); // charProperties only
+    assert!(header(&d).contains("<hh:paraProperties>"));
+    let a = apply(&d, &[center(para(&d, 0))]).unwrap();
+    // The paraProperties container still carries no count: it was neither added
+    // nor repaired (the only `itemCnt` left is charProperties').
+    assert_eq!(header(&a.doc).matches("itemCnt").count(), 1);
+    assert!(header(&a.doc).contains("<hh:paraProperties>"));
+    assert_eq!(header(&a.doc).matches("<hh:paraPr ").count(), 2);
+    assert_eq!(header(&a.doc).matches("x:keep=\"preserve\"").count(), 2);
+    assert_eq!(
+        header(&a.doc)
+            .matches("<x:untouched>opaque</x:untouched>")
+            .count(),
+        2
+    );
+    assert_eq!(
+        a.resource_changes,
+        [hae_edit::ResourceChange {
+            kind: "paraPr",
+            resource_id: "1".into(),
+            action: "added",
+        }]
+    );
+    assert!(section(&a.doc).contains(r#"<hp:p paraPrIDRef="1""#));
 }

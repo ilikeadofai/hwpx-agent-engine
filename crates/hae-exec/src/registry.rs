@@ -659,6 +659,14 @@ pub struct ParagraphFormatParams {
     pub alignment: Option<String>,
     #[serde(default)]
     pub line_spacing: Option<LineSpacingParam>,
+    #[serde(default)]
+    pub keep_with_next: Option<bool>,
+    #[serde(default)]
+    pub keep_lines: Option<bool>,
+    #[serde(default)]
+    pub widow_orphan: Option<bool>,
+    #[serde(default)]
+    pub page_break_before: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -1995,7 +2003,7 @@ define_commands! {
         name: "paragraph.format",
         cli: "paragraph-format",
         mcp: "paragraph_format",
-        summary: "Change paragraph alignment and/or percent line spacing",
+        summary: "Change paragraph alignment, percent line spacing and/or the optional keepWithNext/keepLines/widowOrphan/pageBreakBefore flags on existing breakSetting attributes; missing native structure is refused, never synthesized",
         category: Mutation,
         mutates: true, doc: true, ver: true, seq: true, dry: true, hist: true,
         stage1: true, reason: None,

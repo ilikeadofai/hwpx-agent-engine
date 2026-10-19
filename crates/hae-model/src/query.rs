@@ -469,8 +469,9 @@ impl Document {
         )
     }
 
-    /// At least one of alignment/lineSpacing must be changeable. Availability
-    /// does not promise that every combination of formatting parameters works.
+    /// At least one of alignment/lineSpacing/pagination flag must be
+    /// changeable. Availability does not promise that every combination of
+    /// formatting parameters works.
     pub fn paragraph_format_block_reason(&self, n: &Node) -> Option<String> {
         if let Some(r) = self.verification_block_reason(n) {
             return Some(r);
@@ -509,7 +510,20 @@ impl Document {
             && spacing.iter().all(|&p| {
                 header.el(p).attr("type").is_some() && header.el(p).attr("value").is_some()
             });
-        if can_align || can_space {
+        // Any editable `hh:breakSetting` flag also makes `paragraph.format`
+        // possible; a particular flag without its attribute still fails closed.
+        let can_break = header.descendants(pp).any(|p| {
+            hh(header.el(p), "breakSetting")
+                && [
+                    "keepWithNext",
+                    "keepLines",
+                    "widowOrphan",
+                    "pageBreakBefore",
+                ]
+                .iter()
+                .any(|name| header.el(p).attr(name).is_some())
+        });
+        if can_align || can_space || can_break {
             None
         } else {
             Some("paraPr_shape".into())

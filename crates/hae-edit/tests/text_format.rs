@@ -164,6 +164,10 @@ fn format_clone_preserves_unknown_header_data_and_other_paragraph() {
             target: id,
             alignment: Some(Alignment::Center),
             line_spacing: None,
+            keep_with_next: None,
+            keep_lines: None,
+            widow_orphan: None,
+            page_break_before: None,
         }],
     )
     .unwrap();
@@ -187,6 +191,10 @@ fn object_only_paragraph_can_format_and_insert_at_control_boundaries() {
             target: id.clone(),
             alignment: Some(Alignment::Center),
             line_spacing: None,
+            keep_with_next: None,
+            keep_lines: None,
+            widow_orphan: None,
+            page_break_before: None,
         }],
     )
     .unwrap();

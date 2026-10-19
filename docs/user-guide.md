@@ -434,6 +434,7 @@ AI 에이전트에게 *"보고서 제목을 바꾸고 가운데 정렬한 다음
   "lineSpacing": { "kind": "percent", "value": 160 }
 }
 ```
+- **쪽 나눔 유지 플래그**: `keepWithNext`(다음 문단과 같은 쪽), `keepLines`(문단 줄 나눔 금지), `widowOrphan`(외톨이 줄 방지), `pageBreakBefore`(문단 앞에서 쪽 나눔)를 선택적으로 함께 지정할 수 있습니다. 값은 JSON `true`/`false`만 받고, XML에는 기존 `hh:breakSetting`의 같은 이름 속성 값만 `1`/`0`으로 바꿉니다. 기존 `hh:breakSetting` 요소나 요청한 속성이 없으면 새로 만들지 않고 `UNSUPPORTED`(`paraPr_shape`)로 거절합니다. 네 플래그를 모두 생략하면 기존 정렬·줄간격 동작과 바이트가 같습니다. 그림과 캡션을 같은 쪽에 두려면 캡션 문단이 아니라 그림을 담은 캐리어 문단에 `keepWithNext`를 지정합니다. 다만 rhwp 0.8.7은 이 중 `pageBreakBefore`만 조판에 반영하므로, XML 플래그 저장만으로 실제 쪽 묶임을 보장하지 않습니다. Windows 한컴오피스에서의 조판은 아직 확인하지 않았습니다.
 - **응답**: 성공하면 버전이 `afterVersion: 2`로 올라갑니다.
 
 ### ④-2 글자 서식 (`text_format`)

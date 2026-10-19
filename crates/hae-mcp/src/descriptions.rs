@@ -118,7 +118,7 @@ fn text_format() -> &'static str {
 }
 
 fn paragraph_format() -> &'static str {
-    "Update paragraph `target` (`nodeId` from `document_inspect`/`element_query`) with `alignment` (`left`, `center`, `right`, `justify`, `distribute`, `distributeSpace`) and/or `lineSpacing` (`{\"kind\": \"percent\", \"value\": 1..=1000}`), reusing or cloning the paragraph shape without altering global styles. Requires `expectedVersion` equal to the current revision (`VERSION_CONFLICT` if stale → re-query). Refuses read-only documents or uncloneable shapes (`UNSUPPORTED`), missing targets (`TARGET_NOT_FOUND`), or calls with neither option set (`INVALID_REQUEST`). Set `dryRun: true` to preview without changing the document."
+    "Update paragraph `target` (`nodeId` from `document_inspect`/`element_query`) with `alignment` (`left`, `center`, `right`, `justify`, `distribute`, `distributeSpace`), `lineSpacing` (`{\"kind\": \"percent\", \"value\": 1..=1000}`) and/or the optional flat booleans `keepWithNext`, `keepLines`, `widowOrphan`, `pageBreakBefore` (true/false; the same-named `hh:breakSetting` attribute is written as `1`/`0`), reusing or cloning the paragraph shape without altering global styles. A requested flag whose existing `hh:breakSetting` element or attribute is missing fails with `UNSUPPORTED` (`paraPr_shape`) instead of being synthesized. Requires `expectedVersion` equal to the current revision (`VERSION_CONFLICT` if stale → re-query). Refuses read-only documents or uncloneable shapes (`UNSUPPORTED`), missing targets (`TARGET_NOT_FOUND`), or calls with none of the options set (`INVALID_REQUEST`). Set `dryRun: true` to preview without changing the document."
 }
 
 fn cell_set_text() -> &'static str {

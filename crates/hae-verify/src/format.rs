@@ -1,9 +1,48 @@
 //! Permitted byte deltas to paragraph property definitions.
+//!
+//! Pagination flags are derived here, from the request alone, exactly like the
+//! alignment/line-spacing spans: each requested flag overwrites only the value
+//! span of the same-named `hh:breakSetting` attribute. No editor type, editor
+//! splice plan or shared serializer is used. Missing source structure fails
+//! closed rather than being synthesized.
 use crate::{attr, change, fail, parse, patched, unsupported, Alignment, LineSpacing, Splice};
 use hae_diag::{Limits, Result};
 use hae_package::{PackageInfo, PackageState, NS_HH};
 use hae_xml::{escape_attr, XmlDoc};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+
+/// Flat optional pagination flags for `paragraph.format`, owned by this module
+/// and independent of the editor's request type.
+///
+/// Each `Some` value targets the same-named `hh:breakSetting` attribute inside
+/// the target paragraph's `hh:paraPr`, serialized as `1`/`0`. `None` leaves the
+/// original bytes untouched. Serialized flat and camelCase so the parent can
+/// map the request fields `keepWithNext`/`keepLines`/`widowOrphan`/
+/// `pageBreakBefore` onto it; it does not share the editor's serialize path.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Pagination {
+    pub keep_with_next: Option<bool>,
+    pub keep_lines: Option<bool>,
+    pub widow_orphan: Option<bool>,
+    pub page_break_before: Option<bool>,
+}
+impl Pagination {
+    /// `(hh:breakSetting attribute, requested value)` pairs in a stable order.
+    fn flags(&self) -> [(&'static str, Option<bool>); 4] {
+        [
+            ("keepWithNext", self.keep_with_next),
+            ("keepLines", self.keep_lines),
+            ("widowOrphan", self.widow_orphan),
+            ("pageBreakBefore", self.page_break_before),
+        ]
+    }
+    /// True when no flag is requested, so it adds nothing to the request.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.flags().iter().all(|(_, value)| value.is_none())
+    }
+}
 
 fn definition(
     doc: &XmlDoc,
@@ -11,6 +50,7 @@ fn definition(
     id: &str,
     alignment: Option<Alignment>,
     line_spacing: Option<LineSpacing>,
+    pagination: Pagination,
 ) -> Result<Vec<u8>> {
     let mut cuts = vec![(
         attr(doc, p, "id")?.value_span.clone(),
@@ -18,6 +58,8 @@ fn definition(
     )];
     let mut align_count = 0;
     let mut line_count = 0;
+    let mut break_count = 0;
+    let flags = pagination.flags();
     for i in doc.descendants(p) {
         let e = doc.el(i);
         if e.is(NS_HH, "align") {
@@ -42,8 +84,26 @@ fn definition(
                 line_count += 1;
             }
         }
+        if e.is(NS_HH, "breakSetting") {
+            let mut touched = false;
+            for (name, value) in flags {
+                if let Some(value) = value {
+                    cuts.push((
+                        attr(doc, i, name)?.value_span.clone(),
+                        if value { b"1".to_vec() } else { b"0".to_vec() },
+                    ));
+                    touched = true;
+                }
+            }
+            if touched {
+                break_count += 1;
+            }
+        }
     }
-    if alignment.is_some() && align_count == 0 || line_spacing.is_some() && line_count == 0 {
+    if alignment.is_some() && align_count == 0
+        || line_spacing.is_some() && line_count == 0
+        || !pagination.is_empty() && break_count == 0
+    {
         return Err(unsupported("style lacks requested fields"));
     }
     let base = doc.el(p).outer();
@@ -71,9 +131,10 @@ pub(crate) fn check(
     p: usize,
     alignment: Option<Alignment>,
     line_spacing: Option<LineSpacing>,
+    pagination: Pagination,
     limits: &Limits,
 ) -> Result<bool> {
-    if alignment.is_none() && line_spacing.is_none() {
+    if alignment.is_none() && line_spacing.is_none() && pagination.is_empty() {
         return Err(fail("empty format request"));
     }
     if line_spacing.is_some_and(|l| !(1..=1000).contains(&l.value)) {
@@ -118,7 +179,7 @@ pub(crate) fn check(
         }
     }
     let current = current.ok_or_else(|| fail("unresolved original paraPrIDRef"))?;
-    let canonical = definition(&header, current, "", alignment, line_spacing)?;
+    let canonical = definition(&header, current, "", alignment, line_spacing, pagination)?;
     let mut reuse = None;
     for &i in &definitions {
         if without_id(&header, i)? == canonical {
@@ -133,7 +194,7 @@ pub(crate) fn check(
             .checked_add(1)
             .ok_or_else(|| unsupported("paragraph ID exhausted"))?
             .to_string();
-        let clone = definition(&header, current, &id, alignment, line_spacing)?;
+        let clone = definition(&header, current, &id, alignment, line_spacing, pagination)?;
         let end = header
             .el(props)
             .end

@@ -73,6 +73,10 @@ fn parse_oracle_op(op: &Value, candidate: &Archive) -> VerifyOperation {
                 path,
                 alignment,
                 line_spacing,
+                keep_with_next: op["keepWithNext"].as_bool(),
+                keep_lines: op["keepLines"].as_bool(),
+                widow_orphan: op["widowOrphan"].as_bool(),
+                page_break_before: op["pageBreakBefore"].as_bool(),
             }
         }
         "image.replace" => {

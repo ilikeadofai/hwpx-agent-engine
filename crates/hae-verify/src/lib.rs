@@ -56,6 +56,7 @@ pub use contract::{
     LineSpacingKind, Margins, PageNumbering, PageSettings, VerifyOperation, VerifyReport,
     VerifyScope, Visibility,
 };
+pub use format::Pagination;
 use hae_diag::{Budget, Code, EngineError, Limits, Result, Stage};
 use hae_package::{PackageInfo, PackageState, XmlMap, NS_HC, NS_HH, NS_HP, NS_HP10, NS_HS};
 use hae_xml::{Element, ParseOptions, XmlDoc};
@@ -696,6 +697,10 @@ fn verify_inner(
             VerifyOperation::ParagraphFormat {
                 alignment,
                 line_spacing,
+                keep_with_next,
+                keep_lines,
+                widow_orphan,
+                page_break_before,
                 ..
             } => {
                 if !hp(doc.el(target), "p") {
@@ -709,6 +714,12 @@ fn verify_inner(
                     target,
                     *alignment,
                     *line_spacing,
+                    Pagination {
+                        keep_with_next: *keep_with_next,
+                        keep_lines: *keep_lines,
+                        widow_orphan: *widow_orphan,
+                        page_break_before: *page_break_before,
+                    },
                     limits,
                 )? {
                     anchor(&mut anchors, entry, &doc, target)?;

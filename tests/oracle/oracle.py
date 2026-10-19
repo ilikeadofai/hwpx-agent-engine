@@ -27,6 +27,9 @@ OPF = 'http://www.idpf.org/2007/opf/'
 OCF = 'urn:oasis:names:tc:opendocument:xmlns:container'
 MAX_FILE = 32 * 1024 * 1024
 MAX_EXPANDED = 128 * 1024 * 1024
+# Optional flat pagination booleans carried by hh:paraPr/hh:breakSetting.
+# Serialized as 1/0 only; the attribute and its element are never synthesized.
+BREAK_FLAGS = ('keepWithNext', 'keepLines', 'widowOrphan', 'pageBreakBefore')
 
 
 class OracleError(Exception):
@@ -851,7 +854,7 @@ def expected_state(original, candidate, request):
         requirements = {
             'text.replace': (('range', 'text'), ('controls',)),
             'cell.setText': ((), ('text','paragraphs','controls')),
-            'paragraph.format': ((), ('alignment', 'lineSpacingPercent')),
+            'paragraph.format': ((), ('alignment', 'lineSpacingPercent') + BREAK_FLAGS),
             'image.replace': (('image',), ()),
             'equation.setScript': (('script',), ()),
             'equation.setProperties': (('props',), ()),
@@ -933,7 +936,15 @@ def expected_state(original, candidate, request):
             old = one([n for n in styles if n.attrs.get('id') == para.attrs.get('paraPrIDRef')], 'missing style')
             wanted = copy.deepcopy(old)
             alignment, spacing = op.get('alignment'), op.get('lineSpacingPercent')
-            need(alignment is not None or spacing is not None, 'INVALID_REQUEST', 'empty format request')
+            flags = {}
+            for name in BREAK_FLAGS:
+                value = op.get(name)
+                # Optional flat booleans: JSON null/absent means "unchanged", and
+                # JSON integers/strings are not booleans (strict type check).
+                need(value is None or type(value) is bool, 'INVALID_REQUEST', 'break flags require JSON booleans')
+                flags[name] = value
+            need(alignment is not None or spacing is not None or any(v is not None for v in flags.values()),
+                 'INVALID_REQUEST', 'empty format request')
             if alignment is not None:
                 values = {'left': 'LEFT', 'right': 'RIGHT', 'center': 'CENTER', 'justify': 'JUSTIFY',
                           'distribute': 'DISTRIBUTE', 'distributeSpace': 'DISTRIBUTE_SPACE'}
@@ -944,14 +955,24 @@ def expected_state(original, candidate, request):
                 line = one([n for n in wanted.children if n.tag == q(HH, 'lineSpacing')], 'missing lineSpacing')
                 line.set_attr('type', 'PERCENT')
                 line.set_attr('value', str(spacing))
-            intent.update(alignment=alignment, lineSpacingPercent=spacing)
-            changed = semantic(old, True) != semantic(wanted, True)
+            if any(v is not None for v in flags.values()):
+                # Fail closed: the native element and attribute must already exist;
+                # a malformed requested value is overwritten, never synthesized.
+                setting = one([n for n in wanted.children if n.tag == q(HH, 'breakSetting')], 'missing breakSetting')
+                for name in BREAK_FLAGS:
+                    if flags[name] is not None:
+                        setting.set_attr(name, '1' if flags[name] else '0')
+            intent.update(alignment=alignment, lineSpacingPercent=spacing, **flags)
+            canonical = semantic(wanted, True)
+            matches = [n for n in styles if semantic(n, True) == canonical]
+            changed = not matches or matches[0].attrs.get('id') != para.attrs.get('paraPrIDRef')
             if changed:
                 actual_para = candidate.xml[entry].root.at(path)
                 ref = actual_para.attrs.get('paraPrIDRef')
-                matches = [n for n in styles if semantic(n, True) == semantic(wanted, True)]
                 if matches:
-                    need(ref in {n.attrs['id'] for n in matches}, 'FORMAT_MISMATCH', 'must reuse equivalent paragraph style')
+                    # Byte-equivalent definition already exists: repoint, never add.
+                    need(ref in {n.attrs['id'] for n in matches} and ref != para.attrs.get('paraPrIDRef'),
+                         'FORMAT_MISMATCH', 'must reuse equivalent paragraph style')
                 else:
                     need(isinstance(ref, str) and ref.isdecimal() and ref not in {n.attrs['id'] for n in styles},
                          'FORMAT_MISMATCH', 'must allocate new paragraph style')

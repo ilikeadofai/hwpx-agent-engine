@@ -242,6 +242,10 @@ fn format_clones_opaque_definition_without_modifying_shared_source() {
         path: vec![0],
         alignment: Some(Alignment::Center),
         line_spacing: None,
+        keep_with_next: None,
+        keep_lines: None,
+        widow_orphan: None,
+        page_break_before: None,
     }];
     gate(&old, &new, &ops).unwrap();
     for (from, to) in [
@@ -350,6 +354,10 @@ fn existing_style_reuse_and_noop_do_not_allow_extra_clone() {
         path: vec![0],
         alignment: Some(Alignment::Center),
         line_spacing: None,
+        keep_with_next: None,
+        keep_lines: None,
+        widow_orphan: None,
+        page_break_before: None,
     }];
     gate(&old, &new, &ops).unwrap();
     let noop = [VerifyOperation::ParagraphFormat {
@@ -357,6 +365,10 @@ fn existing_style_reuse_and_noop_do_not_allow_extra_clone() {
         path: vec![0],
         alignment: Some(Alignment::Left),
         line_spacing: None,
+        keep_with_next: None,
+        keep_lines: None,
+        widow_orphan: None,
+        page_break_before: None,
     }];
     gate(&old, &old, &noop).unwrap();
     let mut bad = new;

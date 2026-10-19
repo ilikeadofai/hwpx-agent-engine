@@ -86,10 +86,15 @@ fn build_edit_op(doc: &Document, op: &Value, base_dir: &Path, limits: &Limits) -
             let line_spacing = args
                 .get("lineSpacing")
                 .map(|ls| serde_json::from_value::<LineSpacing>(ls.clone()).unwrap());
+            let flag = |name: &str| args.get(name).and_then(Value::as_bool);
             EditOp::ParagraphFormat {
                 target,
                 alignment,
                 line_spacing,
+                keep_with_next: flag("keepWithNext"),
+                keep_lines: flag("keepLines"),
+                widow_orphan: flag("widowOrphan"),
+                page_break_before: flag("pageBreakBefore"),
             }
         }
         "image.replace" => {

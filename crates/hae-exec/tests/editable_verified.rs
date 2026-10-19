@@ -823,3 +823,87 @@ fn multi_paragraph_cell_requires_composes_with_controls_and_dry_runs() {
     );
     assert!(r.ok, "{:?}", r.diagnostics);
 }
+
+/// `paragraph.format` pagination flags must execute through the session and the
+/// independent save gate, change only the requested `hh:breakSetting` values,
+/// leave `dryRun`/revision untouched, and restore the original ZIP bytes on
+/// Undo. A request whose source structure is missing must fail closed.
+#[test]
+fn paragraph_format_pagination_flags_execute_verify_and_undo_exactly() {
+    // The seed header's paraPr 0 carries every public breakSetting attribute.
+    const BREAK_SETTING: &str = r#"<hh:breakSetting breakLatinWord="KEEP_WORD" breakNonLatinWord="BREAK_WORD" widowOrphan="0" keepWithNext="0" keepLines="0" pageBreakBefore="0" lineWrap="BREAK"/>"#;
+    fn header_of(bytes: &[u8]) -> String {
+        let limits = Limits::default();
+        let archive = hae_zip::Archive::open(bytes.to_vec(), &limits).unwrap();
+        let state = hae_package::PackageState::from_archive(&archive);
+        String::from_utf8(state.get("Contents/header.xml").unwrap().to_vec()).unwrap()
+    }
+
+    let h = Harness::new();
+    let original = synthetic(&p("figure"));
+    let mut exec = h.open(&original);
+    let item = paragraphs(&mut exec).remove(0);
+    assert_eq!(
+        item["edits"]["paragraph.format"]["available"], true,
+        "{item}"
+    );
+
+    // dryRun: advertised request passes verification without touching anything.
+    let dry = exec.call(
+        "paragraph.format",
+        json!({"target":item["nodeId"],"keepWithNext":true,"keepLines":true}),
+        Some(0),
+        true,
+    );
+    assert!(dry.ok, "{:?}", dry.diagnostics);
+
+    let r = exec.call(
+        "paragraph.format",
+        json!({"target":item["nodeId"],"keepWithNext":true,"keepLines":true,"widowOrphan":false}),
+        Some(0),
+        false,
+    );
+    assert!(r.ok, "{:?}", r.diagnostics);
+    assert_eq!(r.result.unwrap()["afterVersion"], 1);
+
+    let edited = h.0.join("pagination.hwpx");
+    query(&mut exec, "document.export", json!({"path":edited}));
+    let header = header_of(&fs::read(&edited).unwrap());
+    // Exactly the requested spans moved; the shared source kept its bytes.
+    assert_eq!(header.matches("keepWithNext=\"1\"").count(), 1, "{header}");
+    assert_eq!(header.matches("keepLines=\"1\"").count(), 1, "{header}");
+    assert_eq!(header.matches(BREAK_SETTING).count(), 1, "{header}");
+    assert!(header.contains(r#"<hh:paraPr id="1""#), "{header}");
+
+    // Undo restores the complete original package bytes exactly.
+    let u = exec.call("history.undo", json!({}), Some(1), false);
+    assert!(u.ok, "{:?}", u.diagnostics);
+    let undone = h.0.join("pagination-undo.hwpx");
+    query(&mut exec, "document.export", json!({"path":undone}));
+    assert_eq!(fs::read(undone).unwrap(), original);
+
+    // Fail closed when the native element is absent: refuse, never synthesize.
+    let limits = Limits::default();
+    let archive = hae_zip::Archive::open(synthetic(&p("figure")), &limits).unwrap();
+    let mut state = hae_package::PackageState::from_archive(&archive);
+    let header = String::from_utf8(state.get("Contents/header.xml").unwrap().to_vec()).unwrap();
+    let stripped = header.replace(BREAK_SETTING, "");
+    assert!(stripped.len() < header.len());
+    state.set("Contents/header.xml", Arc::from(stripped.into_bytes()));
+    let no_break =
+        hae_zip::write(&archive, &hae_package::zip_plan(&archive, &state).unwrap()).unwrap();
+    let h = Harness::new();
+    let mut exec = h.open(&no_break);
+    let item = paragraphs(&mut exec).remove(0);
+    let refused = exec.call(
+        "paragraph.format",
+        json!({"target":item["nodeId"],"keepWithNext":true}),
+        Some(0),
+        true,
+    );
+    assert!(!refused.ok, "{:?}", refused.diagnostics);
+    assert_eq!(
+        query(&mut exec, "document.inspect", json!({"limit":1}))["revision"],
+        0
+    );
+}

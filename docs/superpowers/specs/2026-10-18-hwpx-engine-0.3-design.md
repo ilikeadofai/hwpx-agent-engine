@@ -101,7 +101,7 @@ cellSpacing=0, 1~1024 행·열, 완전하고 겹치지 않는 격자, 지원하�
 | `element.get` | nodeId의 outline·텍스트·원문·capability를 조회한다. |
 | `text.replace` | 0.2의 grapheme 범위 교체·위치 삽입·controls 규칙을 적용한다. preserve도 필드 경계를 통과하지 못한다. |
 | `text.replaceAll` | scope 안 정확한 일치를 겹치지 않게 고르고 지원 범위만 교체한다. 건너뜀과 maxMatches 초과를 구분하며 전체는 한 Undo 단위다. |
-| `paragraph.format` | 정렬·백분율 줄간격을 기존 모양 재사용 또는 단일 복제로 적용한다. |
+| `paragraph.format` | 정렬·백분율 줄간격·쪽 나눔 플래그(`keepWithNext`·`keepLines`·`widowOrphan`·`pageBreakBefore`, 선택적 flat boolean)를 기존 모양 재사용 또는 단일 복제로 적용한다. 플래그는 기존 `hh:breakSetting`의 같은 이름 속성 값만 `1`/`0`으로 바꾸고, 요소나 속성이 없으면 합성하지 않고 `UNSUPPORTED`/`paraPr_shape`로 거절한다. |
 | `cell.setText` | 기존 셀 문단의 텍스트를 바꾼다. 다문단은 정확히 같은 길이의 paragraphs 배열을 받고 문단 수를 바꾸지 않는다. |
 | `image.replace` | 검증해 고정한 정적 PNG/JPEG를 새 미디어로 추가하고 기존 그림 참조만 바꾼다. 위치·프레임은 보존한다. |
 | `command.batch` | 지원 편집 단계들을 순서대로 계획·검증하고 원자적으로 한 revision·Undo 단위에 commit한다. |

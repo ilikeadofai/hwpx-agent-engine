@@ -158,6 +158,10 @@ pub enum EditOp {
         target: String,
         alignment: Option<Alignment>,
         line_spacing: Option<LineSpacing>,
+        keep_with_next: Option<bool>,
+        keep_lines: Option<bool>,
+        widow_orphan: Option<bool>,
+        page_break_before: Option<bool>,
     },
     CellSetText {
         target: String,
@@ -387,6 +391,16 @@ pub enum Intent {
         alignment: Option<String>,
         #[serde(rename = "lineSpacingPercent")]
         line_spacing_percent: Option<u32>,
+        /// Flat pagination flags, always present (`null` when unrequested) to
+        /// match the oracle's independently derived intent shape.
+        #[serde(rename = "keepWithNext")]
+        keep_with_next: Option<bool>,
+        #[serde(rename = "keepLines")]
+        keep_lines: Option<bool>,
+        #[serde(rename = "widowOrphan")]
+        widow_orphan: Option<bool>,
+        #[serde(rename = "pageBreakBefore")]
+        page_break_before: Option<bool>,
     },
     #[serde(rename = "image.replace")]
     ImageReplace {
@@ -821,7 +835,22 @@ pub fn apply(doc: &Document, ops: &[EditOp]) -> Result<Applied> {
                 target,
                 alignment,
                 line_spacing,
-            } => format::paragraph_format(&mut d, target, *alignment, *line_spacing),
+                keep_with_next,
+                keep_lines,
+                widow_orphan,
+                page_break_before,
+            } => format::paragraph_format(
+                &mut d,
+                target,
+                *alignment,
+                *line_spacing,
+                format::Pagination {
+                    keep_with_next: *keep_with_next,
+                    keep_lines: *keep_lines,
+                    widow_orphan: *widow_orphan,
+                    page_break_before: *page_break_before,
+                },
+            ),
             EditOp::ImageReplace { target, image } => image::image_replace(&mut d, target, image),
             EditOp::ParagraphInsert {
                 target,
