@@ -82,8 +82,18 @@ fn plain(d: &XmlDoc, p: usize) -> Result<bool> {
     Ok(text)
 }
 
+/// The `t` QName that matches the copied run's QName, so the inserted text is
+/// bound in the run's own scope rather than an assumed `hp` prefix; a
+/// default-namespace run produces a bare `t`.
+fn text_tag(d: &XmlDoc, run: usize) -> String {
+    match d.el(run).qname.split_once(':') {
+        Some((prefix, _)) => format!("{prefix}:t"),
+        None => "t".to_string(),
+    }
+}
+
 /// New paragraph bytes: target start tag without `id`, first run start tag
-/// verbatim, and nothing or one `hp:t` (design §5.2).
+/// verbatim, and nothing or one `t` in the run's namespace (design §5.2).
 fn blank(d: &XmlDoc, p: usize, text: &str) -> Result<Vec<u8>> {
     if d.el(p).end.is_none() {
         return Err(unsupported("template paragraph is self-closing"));
@@ -111,6 +121,7 @@ fn blank(d: &XmlDoc, p: usize, text: &str) -> Result<Vec<u8>> {
         open.drain(from..to);
     }
     let run_start = d.raw(d.el(run).start.clone()).to_vec();
+    let tag = text_tag(d, run);
     let mut out = open;
     if d.el(run).end.is_none() {
         // Self-closing template run: drop the `/>` and reopen the tag.
@@ -119,13 +130,18 @@ fn blank(d: &XmlDoc, p: usize, text: &str) -> Result<Vec<u8>> {
             out.extend_from_slice(b"/>");
         } else {
             out.extend_from_slice(
-                format!("><hp:t>{}</hp:t></{}>", escape_text(text), d.el(run).qname).as_bytes(),
+                format!(
+                    "><{tag}>{}</{tag}></{}>",
+                    escape_text(text),
+                    d.el(run).qname
+                )
+                .as_bytes(),
             );
         }
     } else {
         out.extend_from_slice(&run_start);
         if !text.is_empty() {
-            out.extend_from_slice(format!("<hp:t>{}</hp:t>", escape_text(text)).as_bytes());
+            out.extend_from_slice(format!("<{tag}>{}</{tag}>", escape_text(text)).as_bytes());
         }
         out.extend_from_slice(format!("</{}>", d.el(run).qname).as_bytes());
     }

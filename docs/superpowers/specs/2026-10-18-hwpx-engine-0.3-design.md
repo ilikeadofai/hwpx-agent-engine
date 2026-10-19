@@ -257,3 +257,57 @@ reason=table_geometry_unsupported로 알린다. width만 요청한 cell.setSize�
 
 게이트의 실제 revision·명령·수치는 [계약 후속 검증 기록](../../decisions/0.3-contract-followup.md)에 둔다.
 이 설계서는 실행하지 않은 native 호환·사용자 문서 범용 성공을 완료로 올리지 않는다.
+
+
+## 11. 0.4 추가 계약 (2026-10-19)
+
+0.3 이후 추가된 개체 생성·조회 계약 중 이번 통합에서 확정한 경계다.
+
+### 11.1 `equation.measure`
+
+- 입력은 `script`(필수)와 `baseUnit`(선택, 기본 `1000`, `1..=1_000_000`)뿐이며, `script`는
+  `equation.insert`와 **같은** HWP 문법 게이트를 먼저 통과한다. LaTeX 변환·추정 fallback은 없다.
+- 문서를 열지 않는 읽기 전용 조회다. `requiresDocument=false`, `requiresExpectedVersion=false`,
+  이력·스냅샷·revision을 만들지 않으며, 성공·실패 모두 열린 문서 바이트를 바꾸지 않는다.
+- 결과는 `width`·`height`(HWPUNIT `1..=1_000_000`)·`baseUnit`·`source="rhwp"`·
+  `renderer`(이름·버전·바이너리/입력/출력 SHA-256·commit·sandbox·command·emittedFont)·
+  `nativeComparison="not_checked"`다. 상자 크기의 최종 권위는 여전히 `equation.insert` 인자다.
+- 렌더러 미설정은 `RENDERER_UNAVAILABLE`/`renderer_not_configured`이며 `command.list`의
+  `available`도 `false`다. 렌더러가 있으면 계측 실패를 추정값으로 가리지 않는다.
+- 측정은 합성 probe(수식 0개)와 렌더러 출력 1개만 사용하고, 메모리는 열린 문서·이력이
+  사용한 뒤 남은 세션 예산으로 제한한다.
+
+### 11.2 문단 쪽 나눔 플래그
+
+- `paragraph.format` 요청은 기존 `alignment`·`lineSpacing`에 flat camelCase 선택 필드
+  `keepWithNext`·`keepLines`·`widowOrphan`·`pageBreakBefore`(`Option<bool>`)를 더한다.
+  JSON 정수·문자열은 boolean이 아니며, 네 필드가 모두 null/생략이고 정렬·줄간격도 없으면
+  `INVALID_REQUEST`다.
+- 각 `true`/`false`는 대상 문단의 `hh:paraPr` 안 기존 `hh:breakSetting` 동명 속성 값만
+  `1`/`0`으로 바꾼다. 다른 속성·요소·엔티티 표기·다른 문단·공유 source 정의는 바이트 그대로다.
+- `hh:breakSetting` 또는 요청한 속성이 원본에 없으면 새로 만들지 않고
+  `UNSUPPORTED`/`paraPr_shape`로 거절한다. 요청한 속성의 기존 값이 malformed이면 값 span만
+  교체한다.
+- 정의 재사용·단일 복제·`itemCnt` 증가·ID 고갈 경계는 기존 `paragraph.format`과 같다.
+  Editor, Rust 검증기, Python oracle은 각자 원본+요청만으로 기대 바이트를 도출한다.
+- XML 플래그 저장은 조판 증명이 아니다. rhwp 0.8.7은 `pageBreakBefore`만 반영하므로
+  그림-캡션 묶임과 Windows 한컴 조판은 미확인이다.
+
+### 11.3 개체 삽입의 네임스페이스
+
+- `paragraph.insert`가 만드는 새 글자 요소의 QName은 복제한 run의 QName을 따른다:
+  `hp:run`→`hp:t`, 다른 선언 prefix→`prefix:t`, 기본 네임스페이스 bare run→`t`.
+  새 prefix·선언을 합성하지 않는다.
+- `table.insert`는 대상 scope에 문단 네임스페이스 prefix가 선언되어 있으면 그대로 쓴다.
+  기본 네임스페이스만 있으면 새 표 root에 대상 문단의 네이티브 문단 URI를 값으로 하는
+  `xmlns:hp`를 지역 선언하고 `hp:tbl`을 쓴다. 선언은 새 표 안에서만 유효하며 기존 문서
+  바이트를 바꾸지 않는다. scope에 문단 namespace가 전혀 없으면 방어적으로
+  `table_insert_namespace_unavailable`이다.
+
+### 11.4 독립 검증
+
+위 계약의 편집 후보는 `hae-verify`가 편집기와 무관하게 원본+요청으로 기대 바이트를 도출해
+검증한다. `equation.measure`는 문서를 바꾸지 않으므로 검증 대상이 아니며, 그 결과를 쓰는
+`equation.insert`가 기존 수식 golden·검증기 경로를 그대로 통과한다. Python oracle은
+`paragraph.format`의 네 플래그를 포함해 독립 도출하고, 네임스페이스 삽입은 Rust 편집기·검증기
+양쪽의 독립 literal 시험으로 확인한다.

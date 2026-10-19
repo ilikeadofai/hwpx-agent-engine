@@ -73,9 +73,20 @@ fn place(d: &XmlDoc, para: usize) -> Result<Place> {
     })
 }
 
+/// The `t` QName matching the copied run's own QName, so the new text element
+/// is bound in the run's scope instead of an assumed `hp` prefix. The run's
+/// prefix already resolves to the HWPML paragraph namespace there, and a
+/// default-namespace run yields a bare `t` (design §5.2).
+fn text_qname(d: &XmlDoc, run: usize) -> String {
+    match d.el(run).qname.split_once(':') {
+        Some((prefix, _)) => format!("{prefix}:t"),
+        None => "t".to_string(),
+    }
+}
+
 /// New paragraph bytes: the target's start tag without its `id`, plus its first
-/// run's start tag (attributes verbatim) and either nothing or one `hp:t`
-/// (design §5.2).
+/// run's start tag (attributes verbatim) and either nothing or one `t` in the
+/// run's namespace (design §5.2).
 fn blank_paragraph(d: &XmlDoc, para: usize, text: &str) -> Result<Vec<u8>> {
     let tpl = |m: &str| unsupported("paragraph_template_unsupported", m);
     if d.el(para).end.is_none() {
@@ -105,6 +116,7 @@ fn blank_paragraph(d: &XmlDoc, para: usize, text: &str) -> Result<Vec<u8>> {
         open.drain(from..to);
     }
     let run_start = d.raw(d.el(run).start.clone()).to_vec();
+    let tq = text_qname(d, run);
     let mut out = open;
     if d.el(run).end.is_none() {
         // Self-closing template run: drop the `/>` and reopen the tag.
@@ -113,13 +125,13 @@ fn blank_paragraph(d: &XmlDoc, para: usize, text: &str) -> Result<Vec<u8>> {
             out.extend_from_slice(b"/>");
         } else {
             out.extend_from_slice(
-                format!("><hp:t>{}</hp:t></{}>", escape_text(text), d.el(run).qname).as_bytes(),
+                format!("><{tq}>{}</{tq}></{}>", escape_text(text), d.el(run).qname).as_bytes(),
             );
         }
     } else {
         out.extend_from_slice(&run_start);
         if !text.is_empty() {
-            out.extend_from_slice(format!("<hp:t>{}</hp:t>", escape_text(text)).as_bytes());
+            out.extend_from_slice(format!("<{tq}>{}</{tq}>", escape_text(text)).as_bytes());
         }
         out.extend_from_slice(format!("</{}>", d.el(run).qname).as_bytes());
     }

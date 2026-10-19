@@ -238,10 +238,22 @@ fn ids(state: &PackageState, xml: &XmlDoc) -> Result<(u32, u32)> {
     Ok((bump(shapes)?, bump(paragraphs)?))
 }
 
+/// The namespace the generated table root uses: a prefix already declared in
+/// the target paragraph's scope when one exists, or a local `xmlns:hp`
+/// declaration otherwise.
+struct TableNamespace {
+    prefix: String,
+    /// `Some(uri)` when the new `tbl` root must declare `xmlns:hp="{uri}"`
+    /// because no non-empty paragraph prefix is in scope. The declaration
+    /// shadows any unrelated foreign `hp` binding inside the new table only.
+    local_xmlns: Option<String>,
+}
+
 /// Resolve a non-empty prefix bound to the paragraph namespace in the target
 /// paragraph's scope. The chosen prefix is guaranteed to be declared, so the
-/// generated fragment never relies on an unbound name.
-fn scope_prefix(xml: &XmlDoc, at: usize) -> Result<String> {
+/// generated fragment never relies on an unbound name. `None` when the scope
+/// declares no such prefix (a default-namespace section).
+fn declared_paragraph_prefix(xml: &XmlDoc, at: usize) -> Option<String> {
     let mut chain = Vec::new();
     let mut current = Some(at);
     while let Some(i) = current {
@@ -261,7 +273,7 @@ fn scope_prefix(xml: &XmlDoc, at: usize) -> Result<String> {
     for (prefix, uri) in &bindings {
         if uri == NS_HP {
             if prefix == "hp" {
-                return Ok(prefix.clone());
+                return Some(prefix.clone());
             }
             if fallback.is_none() {
                 fallback = Some(prefix.clone());
@@ -269,23 +281,45 @@ fn scope_prefix(xml: &XmlDoc, at: usize) -> Result<String> {
         }
     }
     if let Some(prefix) = fallback.take() {
-        return Ok(prefix);
+        return Some(prefix);
     }
     for (prefix, uri) in &bindings {
         if uri == NS_HP10 {
             if prefix == "hp" || prefix == "hp10" {
-                return Ok(prefix.clone());
+                return Some(prefix.clone());
             }
             if fallback.is_none() {
                 fallback = Some(prefix.clone());
             }
         }
     }
-    fallback.ok_or_else(|| {
-        unavailable(
-            "table_insert_namespace_unavailable",
-            "target paragraph has no non-empty prefix bound to the HWPX paragraph namespace",
-        )
+    fallback
+}
+
+/// Choose the namespace the generated table uses. A declared prefix keeps the
+/// existing deterministic preference and byte-for-byte output. When the scope
+/// declares no paragraph prefix, the new root declares `xmlns:hp` locally with
+/// the anchor's native HWPML paragraph URI (2011 or 2016), never a synthesized
+/// namespace.
+fn table_namespace(xml: &XmlDoc, paragraph: usize) -> Result<TableNamespace> {
+    if let Some(prefix) = declared_paragraph_prefix(xml, paragraph) {
+        return Ok(TableNamespace {
+            prefix,
+            local_xmlns: None,
+        });
+    }
+    let uri =
+        match xml.el(paragraph).ns.as_deref() {
+            Some(NS_HP) => NS_HP,
+            Some(NS_HP10) => NS_HP10,
+            _ => return Err(unavailable(
+                "table_insert_namespace_unavailable",
+                "target paragraph has no non-empty prefix bound to the HWPX paragraph namespace",
+            )),
+        };
+    Ok(TableNamespace {
+        prefix: "hp".to_string(),
+        local_xmlns: Some(uri.to_string()),
     })
 }
 
@@ -388,7 +422,7 @@ pub(crate) fn build(
         .map_err(|_| invalid("table.insert total table height exceeds the HWPUNIT range"))?;
 
     let refs = refs(state)?;
-    let prefix = scope_prefix(xml, paragraph)?;
+    let ns = table_namespace(xml, paragraph)?;
     let (shape_id, first_pid) = ids(state, xml)?;
     first_pid
         .checked_add((total_cells - 1) as u32)
@@ -406,7 +440,12 @@ pub(crate) fn build(
         column_widths.push(base + u32::from(c < extra));
     }
 
-    let p = prefix.as_str();
+    let p = ns.prefix.as_str();
+    let xmlns = ns
+        .local_xmlns
+        .as_deref()
+        .map(|uri| format!(" xmlns:hp=\"{uri}\""))
+        .unwrap_or_default();
     let bf = refs.border_fill.as_str();
     let cp = refs.char_pr.as_str();
     let pp = refs.para_pr.as_str();
@@ -415,7 +454,7 @@ pub(crate) fn build(
 
     write!(
         out,
-        "<{p}:tbl id=\"{shape_id}\" zOrder=\"0\" numberingType=\"TABLE\" \
+        "<{p}:tbl{xmlns} id=\"{shape_id}\" zOrder=\"0\" numberingType=\"TABLE\" \
          textWrap=\"TOP_AND_BOTTOM\" textFlow=\"BOTH_SIDES\" lock=\"0\" \
          dropcapstyle=\"None\" pageBreak=\"CELL\" repeatHeader=\"0\" \
          rowCnt=\"{rows}\" colCnt=\"{columns}\" cellSpacing=\"0\" \
@@ -710,16 +749,85 @@ merged=\"0\"><hp:run charPrIDRef=\"0\"><hp:t>가&lt;&amp;</hp:t></hp:run></hp:p>
         let _ = wrap("hpx", &out);
     }
 
+    /// A default-namespace section (no `xmlns:*` bound to the paragraph
+    /// namespace) now gets a local `xmlns:hp` declaration on the new root.
     #[test]
-    fn default_namespace_only_is_refused() {
+    fn default_namespace_gets_a_local_hp_declaration() {
         let source = format!(
             "<hs:sec xmlns:hs=\"{HS}\" xmlns=\"{NS_HP}\">\
              <p id=\"0\"><run charPrIDRef=\"0\"/></p></hs:sec>"
         );
         let (state, doc) = package(&header(), &source);
         let p = paragraph(&doc);
-        let err = build(&state, &doc, p, 1, 1, 3000, 900, &[]).unwrap_err();
-        assert_eq!(err.reason(), Some("table_insert_namespace_unavailable"));
+        let out = build(&state, &doc, p, 1, 1, 3000, 900, &[]).unwrap();
+        let text = std::str::from_utf8(&out).unwrap();
+        assert!(
+            text.starts_with(&format!("<hp:tbl xmlns:hp=\"{NS_HP}\" ")),
+            "{text}"
+        );
+        assert!(text.ends_with("</hp:tbl>"));
+        let d = wrap("hp", &out);
+        let (t, _) = d.iter().find(|(_, e)| e.local == "tbl").unwrap();
+        assert_eq!(d.el(t).attr_value("rowCnt"), Some("1"));
+    }
+
+    /// A foreign `hp` binding in scope is shadowed *inside* the new table only.
+    #[test]
+    fn foreign_hp_binding_is_shadowed_by_the_local_declaration() {
+        let foreign = "http://example.com/not-hwpml";
+        let source = format!(
+            "<hs:sec xmlns:hs=\"{HS}\" xmlns:hp=\"{foreign}\" xmlns=\"{NS_HP}\">\
+             <p id=\"0\"><run charPrIDRef=\"0\"/></p></hs:sec>"
+        );
+        let (state, doc) = package(&header(), &source);
+        let p = paragraph(&doc);
+        let out = build(&state, &doc, p, 1, 1, 3000, 900, &[]).unwrap();
+        let text = std::str::from_utf8(&out).unwrap();
+        assert!(
+            text.starts_with(&format!("<hp:tbl xmlns:hp=\"{NS_HP}\" ")),
+            "{text}"
+        );
+        // The declaration sits on the table root; the section binding is untouched.
+        assert!(!text.contains(&format!("xmlns:hp=\"{foreign}\"")));
+    }
+
+    /// A section whose default binding is the 2016 paragraph namespace declares
+    /// that same URI locally.
+    #[test]
+    fn default_2016_namespace_gets_a_local_hp10_declaration() {
+        let source = format!(
+            "<hs:sec xmlns:hs=\"{HS}\" xmlns=\"{NS_HP10}\">\
+             <p id=\"0\"><run charPrIDRef=\"0\"/></p></hs:sec>"
+        );
+        let (state, doc) = package(&header(), &source);
+        let p = doc
+            .iter()
+            .find(|(_, e)| e.local == "p")
+            .map(|(i, _)| i)
+            .unwrap();
+        let out = build(&state, &doc, p, 1, 1, 3000, 900, &[]).unwrap();
+        let text = std::str::from_utf8(&out).unwrap();
+        assert!(
+            text.starts_with(&format!("<hp:tbl xmlns:hp=\"{NS_HP10}\" ")),
+            "{text}"
+        );
+    }
+
+    /// `hp` rebound to a foreign URI while another prefix carries the paragraph
+    /// namespace keeps the declared-prefix path (no local declaration).
+    #[test]
+    fn rebound_foreign_hp_prefers_the_declared_paragraph_prefix() {
+        let foreign = "http://example.com/not-hwpml";
+        let body = "<hpx:p id=\"0\"><hpx:run charPrIDRef=\"0\"/></hpx:p>";
+        let source = format!(
+            "<hs:sec xmlns:hs=\"{HS}\" xmlns:hp=\"{foreign}\" xmlns:hpx=\"{NS_HP}\">{body}</hs:sec>"
+        );
+        let (state, doc) = package(&header(), &source);
+        let p = paragraph(&doc);
+        let out = build(&state, &doc, p, 1, 1, 3000, 900, &[]).unwrap();
+        let text = std::str::from_utf8(&out).unwrap();
+        assert!(text.starts_with("<hpx:tbl "), "{text}");
+        assert!(!text.contains("xmlns:hp="), "{text}");
     }
 
     #[test]

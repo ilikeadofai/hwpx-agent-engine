@@ -175,8 +175,11 @@ hp:tr (rows)
   (`http://www.hancom.co.kr/hwpml/2011/paragraph` 또는 `.../2016/paragraph`)에
   묶인 **비어 있지 않은** prefix를 재사용한다. `hp`가 있으면 `hp`를 우선하고,
   없으면 사전순 첫 prefix를 쓴다.
-- 기본 네임스페이스만 문단 네임스페이스에 묶인 경우는 이름 없는 요소를 내보내지
-  않도록 명시적으로 거절한다(`table_insert_namespace_unavailable`).
+- 기본 네임스페이스만 문단 네임스페이스에 묶인 경우: 새 표 root에 대상 문단의 네이티브
+  문단 네임스페이스(`2011` 또는 `2016`)를 값으로 하는 `xmlns:hp`를 **지역 선언**하고
+  `hp:tbl`을 쓴다. 선언은 새 표 안에서만 유효하므로 scope의 다른 외부 `hp` 결합을
+  가리지 않고, 기존 문서 바이트는 바뀌지 않는다. scope에 문단 namespace가 전혀 없으면
+  방어적으로 `table_insert_namespace_unavailable`을 유지한다.
 - 출력의 모든 요소 이름은 그 prefix를 쓰고, 속성은 모두 unprefixed다.
   새 네임스페이스 선언이나 다른 prefix를 합성하지 않는다.
 - 텍스트는 `hae_xml::escape_text`로 이스케이프한다(`&`, `<`, `>`).
