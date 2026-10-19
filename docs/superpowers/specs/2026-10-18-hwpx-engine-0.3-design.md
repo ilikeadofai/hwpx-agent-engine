@@ -46,6 +46,7 @@ Windows 한컴 열기·저장·재열기는 각각 별도의 상태다. 명령�
 | `picture.list` | 기존 그림과 포함 위치·크기·미디어 참조를 조회한다. 외부 미디어는 읽거나 내장 미디어로 가장하지 않는다. |
 | `field.list` | 필드의 이름·ID·원문 Command·현재 값·채움 가능 여부를 조회한다. 불명확하거나 불투명한 필드는 사유를 남긴다. |
 | `document.exportText` | 현재 문서를 Markdown 또는 HTML 새 파일로 내보낸다. scope는 구역, includeNotes 기본값은 true다. 원본 HWPX와 이력을 바꾸지 않으며 조판 보존 형식으로 취급하지 않는다. |
+| `equation.measure` | 설정된 격리 rhwp로 수식 스크립트 하나의 HWPUNIT 상자 크기를 재어 `equation.insert`에 넘길 폭·높이를 제안한다. 문서가 필요 없고 열린 문서·revision·이력·스냅샷을 바꾸지 않으며, 추정·한컴 조판 보증(`nativeComparison=not_checked`)이 아니다. 렌더러 미설정은 `RENDERER_UNAVAILABLE`이다. |
 
 `bookmark.list`·`memo.list`는 `{documentId, revision, bookmarks|memos, total, nextCursor}`를
 반환한다. 두 명령의 MCP hint는 readOnly=true, idempotent=true, destructive=false,

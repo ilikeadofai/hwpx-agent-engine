@@ -1107,7 +1107,7 @@ external은 null로 남기되 ZIP payload가 있으면 해시는 제공합니다
 
 구역 직속 문단의 `nodeId`를 먼저 조회하고, 그 문단의 `before` 또는 `after` 위치에 독립 문단과 새 객체를 만듭니다. 원문에 같은 종류의 객체가 없어도 됩니다. 첫 문단이 구역 속성(`secPr`)을 소유하면 그 문단 앞에는 삽입할 수 없습니다. 표 셀·각주·글상자 안을 기준으로 한 새 객체 삽입은 지원하지 않습니다.
 
-다음은 각 명령의 `params` 예시입니다. MCP 도구 이름은 각각 `table_insert`, `image_insert`, `equation_insert`, `table_delete`이며 `expectedVersion`을 현재 버전으로 지정합니다. CLI·JSONL에서는 점이 들어간 명령 이름을 씁니다.
+다음은 각 명령의 `params` 예시입니다. MCP 도구 이름은 각각 `table_insert`, `image_insert`, `equation_insert`, `equation_measure`, `table_delete`이며 `expectedVersion`을 현재 버전으로 지정합니다. CLI·JSONL에서는 점이 들어간 명령 이름을 씁니다.
 
 ```json
 {"target":"기준 문단 nodeId","position":"after","rows":2,"columns":2,"width":28000,"rowHeight":2400,"cells":[["방법","결과"],["정확값","1/3"]]}
@@ -1127,6 +1127,12 @@ external은 null로 남기되 ZIP payload가 있으면 해시는 제공합니다
 
 `equation.insert`는 HWP 전용 스크립트를 가진 네이티브 수식 개체를 만듭니다. `a over b`, `sqrt {x}`, `sum _ {i=1} ^ {N} x _ i` 같은 HWP 문법을 사용합니다. 기존 편집 명령과 같은 제한에 따라 역슬래시·따옴표 escape, 마크업·제어 문자, 불균형 중괄호 표기는 거절합니다. LaTeX를 자동 번역하지 않습니다. 상자 크기는 명시한 요청값이며 실제 글리프 측정이나 한컴 조판 보장값이 아닙니다. 짧은 분수에 지나치게 넓은 상자를 주면 rhwp 프리뷰에서 가로로 늘어나는 현상을 확인했으므로 수식에 맞는 치수를 지정하고 실제 문서 프로그램에서 확인합니다. 새 수식의 속성을 바꾸려면 생성된 수식 ID를 조회한 다음 `equation.setProperties`를 호출합니다.
 
+```json
+{"script":"a over b","baseUnit":1000}
+```
+
+`equation.measure`는 `equation.insert`에 넘길 상자 크기를 설정된 격리 rhwp 렌더러로 미리 재어 봅니다. `script`는 `equation.insert`와 똑같은 HWP 문법 제한을 통과해야 하고, `baseUnit`은 기본 `1000`이며 `1..=1_000_000`입니다. 응답의 `width`·`height`(HWPUNIT)를 그대로 `equation.insert`에 넣을 수 있습니다. 이 값은 rhwp 0.8.7 기준의 렌더러 일치 제안이며 한컴오피스 조판과 같다는 보증이 아니고(`nativeComparison: "not_checked"`), 추정값으로 대체하지도 않습니다. 문서를 열 필요가 없고 문서 바이트·revision·이력·스냅샷을 바꾸지 않습니다. 렌더러가 설정되지 않았으면 `RENDERER_UNAVAILABLE`(`renderer_not_configured`)로 실패합니다.
+
 치수 단위는 모두 HWPUNIT(1/7200인치)입니다. 그림·수식의 `width`와 `height`, 표의 `width`와 `rowHeight`는 각각 `1..=1_000_000`이며 각 열 너비도 양수여야 합니다. 긴 셀 내용의 실제 높이와 페이지 나눔은 문서 프로그램이 재계산합니다.
 
 ```json
@@ -1141,9 +1147,9 @@ external은 null로 남기되 ZIP payload가 있으면 해시는 제공합니다
 
 지도교사 이름·실험 수치 등 누락된 사실은 입력으로 받아야 합니다. 객체 생성은 내용의 정확성이나 실제 연구 수행을 확인하는 기능이 아닙니다. 검증 계획·구현 경계는 [보고서 객체 생성 계획](decisions/report-object-creation-plan.md), 이전 스크립트 출처는 [워크벤치 참고 기록](decisions/new-node-prior-art.md)에 있습니다.
 
-## 부록. 명령 65개 색인
+## 부록. 명령 66개 색인
 
-`hae run --command command.list --params '{}'`로 얻은 65개 명령 전체입니다. 「문서를 바꿈」이 「예」인 명령만 현재 상태를 편집합니다(이력 명령 `history.undo`·`history.redo`도 문서 상태를 복원하므로 「예」). 「아니오」인 명령 중 `document.exportText`, `document.export`, `document.create`, `project.save`는 문서가 아니라 새 파일을 만듭니다. 「문서를 바꿈」이 「아니오」여도 `document.validate`는 문서를 읽고 아무것도 쓰지 않습니다. 분류는 `command.list`의 `category`를 풀어 쓴 것이며, 같은 이름의 내부 정책과 인자는 `command.describe`로 확인합니다.
+`hae run --command command.list --params '{}'`로 얻은 66개 명령 전체입니다. 「문서를 바꿈」이 「예」인 명령만 현재 상태를 편집합니다(이력 명령 `history.undo`·`history.redo`도 문서 상태를 복원하므로 「예」). 「아니오」인 명령 중 `document.exportText`, `document.export`, `document.create`, `project.save`는 문서가 아니라 새 파일을 만듭니다. 「문서를 바꿈」이 「아니오」여도 `document.validate`는 문서를 읽고 아무것도 쓰지 않습니다. 분류는 `command.list`의 `category`를 풀어 쓴 것이며, 같은 이름의 내부 정책과 인자는 `command.describe`로 확인합니다.
 
 | 명령 | MCP 도구 | 분류 | 문서를 바꿈 | 설명 위치 |
 |---|---|---|---|---|
@@ -1175,6 +1181,7 @@ external은 null로 남기되 ZIP payload가 있으면 해시는 제공합니다
 | `table.insert` | `table_insert` | 편집 | 예 | 새 객체 생성 |
 | `table.delete` | `table_delete` | 편집 | 예 | 새 객체 생성 |
 | `equation.insert` | `equation_insert` | 편집 | 예 | 새 객체 생성 |
+| `equation.measure` | `equation_measure` | 조회 | 아니오 | 새 객체 생성 |
 | `image.insert` | `image_insert` | 편집 | 예 | 새 객체 생성 |
 | `link.list` | `link_list` | 조회 | 아니오 | 링크와 변경 추적 |
 | `trackchange.list` | `trackchange_list` | 조회 | 아니오 | 링크와 변경 추적 |

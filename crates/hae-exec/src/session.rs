@@ -6,11 +6,11 @@ use crate::registry::{
     command_describe, command_list, BatchStepParam, BookmarkListParams, CellSetFormatParams,
     CellSetSizeParams, CellSetTextParams, CommandBatchParams, CommandDescriptor,
     DocumentCreateParams, DocumentDiffParams, DocumentExportParams, DocumentExportTextParams,
-    DocumentOpenParams, DocumentPreviewParams, EquationInsertParams, EquationSetPropertiesParams,
-    EquationSetScriptParams, ExportTextFormat, FormFillParams, HeaderSetTextParams,
-    Hwp5FileHeaderShape, Hwp5InspectParams, Hwp5InspectResultShape, Hwp5ParagraphShape,
-    Hwp5SectionShape, ImageFitParams, ImageInsertParams, ImageReplaceParams, LineSpacingParam,
-    LinkListParams, MemoListParams, ParagraphDeleteParams, ParagraphFormatParams,
+    DocumentOpenParams, DocumentPreviewParams, EquationInsertParams, EquationMeasureParams,
+    EquationSetPropertiesParams, EquationSetScriptParams, ExportTextFormat, FormFillParams,
+    HeaderSetTextParams, Hwp5FileHeaderShape, Hwp5InspectParams, Hwp5InspectResultShape,
+    Hwp5ParagraphShape, Hwp5SectionShape, ImageFitParams, ImageInsertParams, ImageReplaceParams,
+    LineSpacingParam, LinkListParams, MemoListParams, ParagraphDeleteParams, ParagraphFormatParams,
     ParagraphInsertParams, ParagraphSetStyleParams, ParsedCommand, ProjectSaveParams,
     SectionSetPageNumberingParams, SectionSetPageParams, SectionSetVisibilityParams,
     SnapshotCreateParams, SnapshotReleaseParams, TableDeleteColumnParams, TableDeleteParams,
@@ -27,7 +27,7 @@ use hae_model::{
 };
 use hae_package::{sha256_hex, PackageState, NS_HH};
 use hae_project::{IoRoots, ProjectBinding};
-use hae_render_rhwp::{AdapterConfig, RhwpAdapter};
+use hae_render_rhwp::{AdapterConfig, EquationMeasureOptions, RhwpAdapter, EQUATION_FONT};
 use hae_verify::{
     verify_archive, verify_candidate, Alignment as VerifyAlignment,
     LineSpacing as VerifyLineSpacing, LineSpacingKind as VerifyLineSpacingKind, VerifyOperation,
@@ -643,7 +643,10 @@ impl SessionExecutor {
     }
 
     fn configured_descriptor(&self, mut descriptor: CommandDescriptor) -> CommandDescriptor {
-        if descriptor.name == "document.preview" {
+        // Renderer-backed commands are available exactly when a sandboxed rhwp
+        // adapter is configured; runtime discovery updates `available` without
+        // changing the historical stage-1 metadata.
+        if matches!(descriptor.name, "document.preview" | "equation.measure") {
             descriptor.available = self.renderer.is_some();
             descriptor.unsupported_reason = if descriptor.available {
                 None
@@ -1737,6 +1740,7 @@ impl SessionExecutor {
                     params: serde_json::to_value(p).unwrap(),
                 }],
             ),
+            ParsedCommand::EquationMeasure(p) => self.handle_equation_measure(&p),
             ParsedCommand::ImageInsert(p) => self.handle_edit_steps(
                 req,
                 &[BatchStepParam {
@@ -1801,6 +1805,83 @@ impl SessionExecutor {
             &preview_limits,
             Some(&self.roots),
         )
+    }
+
+    /// `equation.measure`: document-free and read-only. It applies the exact
+    /// bounded HWP-script gate `equation.insert` uses and then asks the
+    /// configured rhwp adapter for a renderer-consistent suggested box. No
+    /// document is opened: the open document's bytes, revision, Undo/Redo
+    /// history and snapshots are unchanged on success or failure.
+    fn handle_equation_measure(
+        &mut self,
+        p: &EquationMeasureParams,
+    ) -> Result<(Value, Vec<Diagnostic>)> {
+        // Identical notation gate as `equation.insert`, before any renderer
+        // work, so a script the insert would later reject can never be measured.
+        hae_edit::validate_script(&p.script)?;
+        if !(1..=crate::registry::MAX_EQUATION_BASE_UNIT).contains(&p.base_unit) {
+            return Err(EngineError::new(
+                Code::InvalidRequest,
+                Stage::Validate,
+                "baseUnit must be positive HWPUNIT in 1..=1000000",
+            )
+            .with_reason("equation_measure_base_unit"));
+        }
+        let Some(adapter) = self.renderer.clone() else {
+            return Err(self.renderer_unavailable.clone().unwrap_or_else(|| {
+                EngineError::new(
+                    Code::RendererUnavailable,
+                    Stage::Render,
+                    "no rhwp renderer adapter is configured: set HAE_RHWP to the rhwp renderer \
+                     executable, or enable discovery and place it beside this application or on PATH",
+                )
+                .with_reason("renderer_not_configured")
+            }));
+        };
+        // Remaining session allowance after the open document, Undo/Redo history
+        // and explicit snapshots are charged (zero means none is open), the same
+        // discipline as `document.preview`. The adapter budgets internally from
+        // `AdapterConfig::limits.max_session_memory`, so a scoped clone of the
+        // configured adapter carries exactly the remaining allowance instead of
+        // the uncharged maximum.
+        let budget = self
+            .limits
+            .max_session_memory
+            .saturating_sub(self.memory_used_bytes());
+        if budget == 0 {
+            return Err(EngineError::new(
+                Code::ResourceLimit,
+                Stage::Render,
+                "no session memory remains for equation measurement",
+            )
+            .with_reason("equation_measure_memory_limit"));
+        }
+        let mut cfg = adapter.config().clone();
+        cfg.limits.max_session_memory = budget.min(cfg.limits.max_session_memory);
+        let scoped = RhwpAdapter::new(cfg);
+        // Deterministic synthetic probe: identical on every call, zero equations,
+        // built by the renderer crate so the adapter's invariants are met.
+        let probe = hae_render_rhwp::equation_measure::equation_probe(&self.limits)?;
+        let measurement = scoped.measure_equation(
+            &probe,
+            &p.script,
+            &EquationMeasureOptions {
+                base_unit: p.base_unit,
+                font: EQUATION_FONT.to_string(),
+            },
+            None,
+        )?;
+        Ok((
+            json!({
+                "width": measurement.width,
+                "height": measurement.height,
+                "baseUnit": measurement.base_unit,
+                "source": measurement.source,
+                "renderer": measurement.renderer,
+                "nativeComparison": measurement.native_comparison,
+            }),
+            Vec::new(),
+        ))
     }
 
     fn read_para_format_props(

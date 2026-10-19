@@ -448,6 +448,41 @@ pub struct EquationInsertParams {
     pub width: u32,
     pub height: u32,
 }
+/// Default `baseUnit` for `equation.measure`, matching the value
+/// `equation.insert` writes into every new equation.
+fn default_base_unit() -> u32 {
+    1000
+}
+/// Largest accepted `baseUnit` for `equation.measure`; the measured box and the
+/// base unit share the HWPUNIT bound used by `equation.insert`.
+pub(crate) const MAX_EQUATION_BASE_UNIT: u32 = 1_000_000;
+/// `equation.measure`: read-only, document-free measurement of a bounded HWP
+/// equation script. `baseUnit` defaults to 1000 and must be positive and
+/// `<= 1000000`, matching the value `equation.insert` will write.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EquationMeasureParams {
+    pub script: String,
+    #[serde(default = "default_base_unit")]
+    pub base_unit: u32,
+}
+/// Result of `equation.measure`: a renderer-consistent suggested HWPUNIT box
+/// (`1..=1000000`), never a heuristic estimate. `nativeComparison` is always
+/// `"not_checked"` — this is not a Hancom Office sizing claim.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct EquationMeasureResultShape {
+    pub width: u32,
+    pub height: u32,
+    pub base_unit: u32,
+    /// Measurement origin; `"rhwp"` for the configured renderer oracle.
+    pub source: String,
+    /// Renderer provenance: name, version, binary/probe/output SHA-256, commit,
+    /// sandbox metadata and the emitted font.
+    pub renderer: Value,
+    /// Always `"not_checked"`: renderer-consistent only, no native comparison.
+    pub native_comparison: String,
+}
 /// `image.insert`: read `path` once under the input root and freeze the bytes.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -1129,6 +1164,7 @@ pub enum ParsedCommand {
     TableInsert(TableInsertParams),
     TableDelete(TableDeleteParams),
     EquationInsert(EquationInsertParams),
+    EquationMeasure(EquationMeasureParams),
     ImageInsert(ImageInsertParams),
     LinkList(LinkListParams),
     TrackChangeList(TrackChangeListParams),
@@ -1295,6 +1331,41 @@ fn schema_json<T: JsonSchema>() -> Value {
             "description":"Empty/omitted for a blank grid, or exactly rows * columns cell strings in row-major order."
         });
     }
+    if schema["title"] == "EquationMeasureParams" {
+        schema["required"] = serde_json::json!(["script"]);
+        schema["properties"]["script"] = serde_json::json!({
+            "type":"string","minLength":1,
+            "description":"Bounded HWP equation notation, validated exactly like equation.insert."
+        });
+        schema["properties"]["baseUnit"] = serde_json::json!({
+            "type":"integer","minimum":1,"maximum":1000000,"default":1000,
+            "description":"Equation base unit written by equation.insert; positive, <= 1000000, default 1000."
+        });
+    }
+    if schema["title"] == "ParagraphFormatParams" {
+        for (key, description) in [
+            (
+                "keepWithNext",
+                "Keep this paragraph on the same page as the next one; writes the existing hh:breakSetting attribute as 1/0",
+            ),
+            (
+                "keepLines",
+                "Do not split this paragraph's lines across pages; writes the existing hh:breakSetting attribute as 1/0",
+            ),
+            (
+                "widowOrphan",
+                "Avoid widow/orphan lines; writes the existing hh:breakSetting attribute as 1/0",
+            ),
+            (
+                "pageBreakBefore",
+                "Start this paragraph on a new page; writes the existing hh:breakSetting attribute as 1/0",
+            ),
+        ] {
+            schema["properties"][key] = serde_json::json!({
+                "type": ["boolean", "null"], "default": null, "description": description
+            });
+        }
+    }
     if schema["title"] == "DocumentCreateParams" {
         schema["properties"]["paragraphs"] = serde_json::json!({
             "type":"array","maxItems":65535,"items":{"type":"string"},
@@ -1359,6 +1430,7 @@ mod schema_tests {
             ("equation_get", [true, false, true, false]),
             ("equation_set_script", [false, true, false, false]),
             ("equation_set_properties", [false, true, false, false]),
+            ("equation_measure", [true, false, true, false]),
             ("link_list", [true, false, true, false]),
             ("trackchange_list", [true, false, true, false]),
             ("bookmark_list", [true, false, true, false]),
@@ -1768,6 +1840,12 @@ define_commands! {
         summary: "Insert one native HWP equation on a new carrier paragraph before/after a top-level `target`; explicit script (bounded HWP notation, never Unicode/LaTeX substitution) and positive HWPUNIT width/height (<=1000000); no existing equation is required; creates a new carrier-paragraph node and equation node with new nodeIds; refuses nested anchors", category: Mutation,
         mutates: true, doc: true, ver: true, seq: true, dry: true, hist: true,
         stage1: true, reason: None, params: EquationInsertParams, output: ObjectStructureResultShape,
+    },
+    EquationMeasure {
+        name: "equation.measure", cli: "equation-measure", mcp: "equation_measure",
+        summary: "Measure a bounded HWP equation script with the configured rhwp renderer and return a suggested HWPUNIT width/height (1..=1000000), baseUnit, renderer identity/hash and nativeComparison not_checked; document-free, read-only, never changes a document, no heuristic fallback; requires the sandboxed renderer", category: Query,
+        mutates: false, doc: false, ver: false, seq: false, dry: false, hist: false,
+        stage1: true, reason: None, params: EquationMeasureParams, output: EquationMeasureResultShape,
     },
     ImageInsert {
         name: "image.insert", cli: "image-insert", mcp: "image_insert",

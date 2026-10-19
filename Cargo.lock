@@ -460,6 +460,7 @@ dependencies = [
  "hae-model",
  "hae-package",
  "hae-xml",
+ "hae-zip",
  "quick-xml",
  "resvg",
  "rustix",

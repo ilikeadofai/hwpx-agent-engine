@@ -109,6 +109,9 @@ fn equation_set_script() -> &'static str {
 fn equation_set_properties() -> &'static str {
     "Set only supplied props on equation target: baseLine (uint32), textColor (#RRGGBB), font, baseUnit (positive uint32), lineMode (CHAR or LINE), version. At least one property; strings must be nonempty XML text without controls. Script and size remain byte-identical; no size recalculation or equation creation. Requires current expectedVersion; supports dryRun, command_batch and byte-exact history_undo."
 }
+fn equation_measure() -> &'static str {
+    "Measure a bounded HWP equation script with the configured sandboxed `rhwp` renderer and return a suggested HWPUNIT `width`/`height` (`1..=1000000`) for `equation.insert`. `script` uses the same bounded HWP equation notation as `equation_insert` (validated identically; Unicode/LaTeX bodies are refused, never converted) and `baseUnit` (default 1000, positive, <= 1000000) is the value the insert will write. The reply carries `width`, `height`, `baseUnit`, `source` (`rhwp`), `renderer` provenance (name, version, binary/probe/output SHA-256, commit, sandbox) and `nativeComparison` (`not_checked`). This is a renderer-consistent suggestion, not a Hancom Office sizing claim and never a heuristic estimate; the dimensions `equation_insert` receives stay authoritative. Document-free and read-only: no open document is required and no document bytes, revision, history or snapshots change on success or failure. Fails with `RENDERER_UNAVAILABLE` (`renderer_not_configured`) when the renderer is not configured and never falls back to an estimate."
+}
 
 fn text_format() -> &'static str {
     "Apply character properties only to a non-empty half-open grapheme range in paragraph target (nodeId). props requires one or more of bold, italic, underline, strikeout (booleans), heightHwpunit (integer 100..100000), textColor (#RRGGBB). fontRef is unsupported. Split run/text carriers while preserving other attributes, original text/entity bytes and unselected shapes. Reuse an identical charPr or append at most one new charPr; requests needing multiple new definitions fail with UNSUPPORTED (multiple_charPr_required). controls=reject by default; preserve leaves tabs/objects in their original shape and position, but field boundary crossings and opaque markup fail. Requires documentId and current expectedVersion; on VERSION_CONFLICT re-query. dryRun validates without changing document/history. Supported in command_batch; one call/batch is one undo unit."
@@ -278,6 +281,7 @@ pub const TABLE: &[(&str, Describe)] = &[
     ("equation.get", equation_get),
     ("equation.setScript", equation_set_script),
     ("equation.setProperties", equation_set_properties),
+    ("equation.measure", equation_measure),
     ("text.replace", text_replace),
     ("text.replaceAll", text_replace_all),
     ("paragraph.format", paragraph_format),

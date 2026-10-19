@@ -19,7 +19,10 @@
 //!
 //! Script notation limits deliberately mirror the existing validators in
 //! `crate::equation` (and `hae-verify::equation`); that private validator is
-//! not made public and this module re-derives the same bounded subset.
+//! not made public, and this module's [`validate_script`] re-derives the same
+//! bounded subset. It is the shared public gate for document-free callers such
+//! as `equation.measure`; only the predicate is shared, never the element
+//! serialization.
 
 use hae_diag::{Code, EngineError, Result, Stage};
 use hae_model::is_hp;
@@ -76,7 +79,12 @@ fn invalid_script(message: &str) -> EngineError {
 
 /// Same bounded subset as `crate::equation::validate_script`: no LaTeX,
 /// no backslash/quoted escapes, no markup, no controls, balanced `{}`.
-fn validate_script(s: &str) -> Result<()> {
+///
+/// Public so document-free callers (`equation.measure`) can apply the exact
+/// same notation gate as `equation.insert` before asking a renderer to
+/// measure. It shares only this predicate: the element serialization stays
+/// private and `build`'s output is unchanged.
+pub fn validate_script(s: &str) -> Result<()> {
     if s.trim().is_empty() || s.chars().any(|c| !is_xml_char(c)) {
         return Err(invalid("script must be nonempty XML character data"));
     }

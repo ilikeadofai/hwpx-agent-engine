@@ -27,8 +27,14 @@
 //! `render_tree_NNN.json` set determined by dump-pages, rejects extra entries,
 //! and records exact file lengths before any tree read. This exception applies
 //! only to that command; SVG paths must always come from rhwp's manifest.
+//!
+//! [`equation_measure`] adds one read-only query on the same plumbing: it
+//! measures the renderer-natural HWPUNIT box of one bounded equation script by
+//! running the pinned CLI against a synthetic, zero-equation probe and reading
+//! back exactly one equation. It is document-free and mutates nothing.
 
 pub mod discovery;
+pub mod equation_measure;
 pub mod fonts;
 pub mod pages;
 pub mod png;
@@ -38,6 +44,10 @@ pub mod unsandboxed;
 pub mod worker;
 
 use discovery::{DiscoveryFailure, ProbeOutcome, ResolvedTools, SearchPaths};
+pub use equation_measure::{
+    EquationMeasureOptions, EquationMeasurement, RendererMeasurement, DEFAULT_BASE_UNIT,
+    EQUATION_FONT, MAX_HWPUNIT, RENDERER_EQUATION_FONT,
+};
 use fonts::{referenced_families, FontFile, FontSet};
 use hae_diag::{Code, Diagnostic, EngineError, Limits, Result, Stage};
 use hae_model::Document;
@@ -1258,6 +1268,239 @@ impl RhwpAdapter {
         }
         Ok(join_pages(doc, &trees, &dump))
     }
+
+    /// Measure the renderer-natural HWPUNIT box of one bounded equation script
+    /// (`equation.measure`). Read-only: the session, the open document and every
+    /// user path are untouched. Only a synthetic probe and the renderer's
+    /// bounded `/out` output exist, and only inside the per-run temporary
+    /// directory, which is removed on drop.
+    ///
+    /// `probe_hwpx` must be a synthetic HWPX snapshot with at least one
+    /// paragraph and **zero** equations; [`equation_measure::equation_probe`]
+    /// builds one. `script` must already be accepted by `equation.insert` and is
+    /// re-checked here so the renderer is never handed a refused script.
+    /// `options.base_unit` is written explicitly (`--font-size`) and read back
+    /// from both the CLI envelope and the output `hp:sz`, so a renderer that
+    /// ignores it is refused rather than assumed.
+    pub fn measure_equation(
+        &self,
+        probe_hwpx: &[u8],
+        script: &str,
+        options: &EquationMeasureOptions,
+        cancel: Option<&CancelToken>,
+    ) -> Result<EquationMeasurement> {
+        use crate::equation_measure as em;
+        if self.cfg.rhwp_path.as_os_str().is_empty() {
+            return Err(self.cfg.unconfigured_error());
+        }
+        // Every bounded input is validated before any heavy work.
+        em::validate_options(options)?;
+        em::validate_script(script)?;
+        if probe_hwpx.is_empty() {
+            return Err(em::probe_error("the synthetic probe is empty"));
+        }
+        if probe_hwpx.len() as u64 > self.cfg.limits.max_hwpx_bytes {
+            return Err(em::probe_error(format!(
+                "the synthetic probe is {} bytes; the limit is {}",
+                probe_hwpx.len(),
+                self.cfg.limits.max_hwpx_bytes
+            )));
+        }
+        em::check_probe(probe_hwpx, &self.cfg.limits)?;
+        let memory_budget = self.cfg.limits.max_session_memory;
+        let mut budget = MemoryBudget {
+            remaining: memory_budget,
+        };
+        // Fixed metadata, staging buffers, the bounded output read and the
+        // bounded JSON envelope are reserved up front.
+        budget.reserve(
+            (probe_hwpx.len() as u64)
+                .checked_mul(4)
+                .and_then(|n| n.checked_add(2 * 1024 * 1024))
+                .ok_or_else(|| {
+                    unavailable("memory_limit", "equation measure request size overflow")
+                })?,
+        )?;
+        // Stage (and hash) the probe and the renderer before verifying the
+        // sandbox, so a missing renderer is `renderer_missing` on every host.
+        let st = self.stage(probe_hwpx)?;
+        let runner = self.runner()?;
+        let deadline = Instant::now() + Duration::from_secs(self.cfg.limits.renderer_timeout_secs);
+        // Pin the renderer version for metadata; the exact binary hash came from
+        // the staged copy.
+        let version_out = self.preview_run(
+            &runner,
+            &st,
+            &["/in/rhwp", "--version"],
+            cancel,
+            &budget,
+            deadline,
+        )?;
+        let version = String::from_utf8_lossy(&version_out.stdout)
+            .trim()
+            .to_string();
+        if !version.starts_with("rhwp") || version.len() > 200 || version.contains('\n') {
+            return Err(unavailable(
+                "invalid_output",
+                "unrecognised renderer version output",
+            ));
+        }
+        drop(version_out);
+        // Explicit argv: never rely on CLI defaults for script, placement,
+        // baseUnit, output path or dry-run.
+        let base_unit = options.base_unit.to_string();
+        let insert_out = self.preview_run(
+            &runner,
+            &st,
+            &[
+                "/in/rhwp",
+                "edit",
+                "insert-equation",
+                "/in/doc.hwpx",
+                "--script",
+                script,
+                "--section",
+                "0",
+                "--para",
+                "0",
+                "--offset",
+                "0",
+                "--font-size",
+                base_unit.as_str(),
+                "-o",
+                "/out/measured.hwpx",
+                "--json",
+            ],
+            cancel,
+            &budget,
+            deadline,
+        )?;
+        if cancel.is_some_and(CancelToken::is_cancelled) {
+            return Err(run_error(RunError::Cancelled));
+        }
+        // The CLI envelope proves the flags were honoured; the output package is
+        // the authoritative size.
+        em::check_cli_envelope(&insert_out.stdout, script, options)?;
+        drop(insert_out);
+        let out_len = measure_output_len(&st.out_dir)?;
+        let read_cap = out_len.min(MAX_OUT_FILE_BYTES).min(self.cfg.out_cap_bytes);
+        budget.reserve(
+            read_cap
+                .checked_mul(4)
+                .and_then(|n| n.checked_add(65536))
+                .ok_or_else(|| {
+                    unavailable("memory_limit", "equation measure output size overflow")
+                })?,
+        )?;
+        let out_bytes = read_out_file_bounded(
+            &st.out_dir,
+            &format!("/out/{}", equation_measure::MEASURE_OUT_NAME),
+            Some(out_len),
+            read_cap,
+        )
+        .map_err(|m| unavailable("equation_measure_output", m))?;
+        let output_sha256 = sha256_hex(&out_bytes);
+        let measured = em::checked_measurement(out_bytes, script, options, &self.cfg.limits)?;
+        let sandbox_meta = if runner.is_verified_sandbox() {
+            json!({
+                "tool": "bubblewrap",
+                "version": bwrap_version(&self.cfg.bwrap_path, &st.out_dir, deadline, cancel, &budget),
+                "selfTest": "passed",
+                "memoryLimit": {
+                    "tool": "/usr/bin/prlimit",
+                    "resource": "RLIMIT_AS",
+                    "scope": "per-process virtual address space; inherited by descendants",
+                    "bytesAtMost": memory_budget,
+                },
+            })
+        } else {
+            unsandboxed::describe(
+                memory_budget,
+                Duration::from_secs(self.cfg.limits.renderer_timeout_secs),
+            )
+        };
+        Ok(EquationMeasurement {
+            width: measured.width,
+            height: measured.height,
+            base_unit: options.base_unit,
+            font: options.font.clone(),
+            source: "rhwp",
+            renderer: RendererMeasurement {
+                name: "rhwp",
+                version,
+                sha256: st.rhwp_sha256.clone(),
+                commit: self.cfg.renderer_commit.clone(),
+                sandbox: sandbox_meta,
+                command: equation_measure::MEASURE_COMMAND,
+                emitted_font: measured.emitted_font,
+                probe_sha256: st.input_sha256.clone(),
+                output_sha256,
+            },
+            native_comparison: "not_checked",
+        })
+    }
+}
+
+/// Inventory the measurement `/out`: exactly one regular file, the declared
+/// `measured.hwpx`. Returns its exact byte length. Extra or non-regular entries
+/// are refused instead of silently ignored.
+fn measure_output_len(out_dir: &Path) -> Result<u64> {
+    let mut len = None;
+    let rd = fs::read_dir(out_dir).map_err(|e| {
+        unavailable(
+            "equation_measure_output",
+            format!("cannot read the renderer output directory: {e}"),
+        )
+    })?;
+    for entry in rd {
+        let entry = entry
+            .map_err(|e| unavailable("equation_measure_output", format!("renderer output: {e}")))?;
+        let name = entry
+            .file_name()
+            .to_str()
+            .ok_or_else(|| {
+                unavailable(
+                    "equation_measure_output",
+                    "the renderer output has a non-UTF-8 name",
+                )
+            })?
+            .to_string();
+        if name != equation_measure::MEASURE_OUT_NAME {
+            return Err(unavailable(
+                "equation_measure_ambiguous",
+                format!("the renderer wrote an unexpected output entry {name:?}"),
+            ));
+        }
+        let ft = entry
+            .file_type()
+            .map_err(|e| unavailable("equation_measure_output", format!("renderer output: {e}")))?;
+        if !ft.is_file() {
+            return Err(unavailable(
+                "equation_measure_output",
+                format!("the renderer output {name:?} is not a regular file"),
+            ));
+        }
+        if len.is_some() {
+            return Err(unavailable(
+                "equation_measure_ambiguous",
+                "the renderer wrote the output file more than once",
+            ));
+        }
+        len = Some(
+            entry
+                .metadata()
+                .map_err(|e| {
+                    unavailable("equation_measure_output", format!("renderer output: {e}"))
+                })?
+                .len(),
+        );
+    }
+    len.ok_or_else(|| {
+        unavailable(
+            "equation_measure_output",
+            "the renderer wrote no output file",
+        )
+    })
 }
 
 /// Narrow protocol adapter for pinned rhwp's manifestless tree export. The

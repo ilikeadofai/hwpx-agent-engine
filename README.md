@@ -18,9 +18,9 @@ AI 에이전트와 사람이 같은 명령으로 기존 `.hwpx` 문서를 안전
 - **한컴오피스 없이 동작**:
   한컴오피스·SDK·COM 설치 없이 전 경로가 독립 실행됩니다.
 
-## 2. 할 수 있는 것 (0.4 명령 65개)
+## 2. 할 수 있는 것 (0.4 명령 66개)
 
-단일 레지스트리에 등록된 65개 명령을 모든 인터페이스가 공유합니다([0.3 설계서 §2·§3](docs/superpowers/specs/2026-10-18-hwpx-engine-0.3-design.md)).
+단일 레지스트리에 등록된 66개 명령을 모든 인터페이스가 공유합니다([0.3 설계서 §2·§3](docs/superpowers/specs/2026-10-18-hwpx-engine-0.3-design.md)).
 
 - **조회 (12개)**:
   `document.inspect`(구조 개요·편집 가능 여부), `document.stats`(요소·글자 수 통계), `document.validate`(공개 OWPML 사전 대조 — 알 수 없는 요소·속성, 미해결 참조, 카운트 불일치를 오류·경고·정보로 보고), `element.query`, `element.get`, `section.list`, `style.list`(`header.xml` 스타일·글자/문단 모양·테두리 조회), `note.list`(각주·미주), `link.list`(하이퍼링크), `trackchange.list`(변경 추적 표식·작성자), `bookmark.list`(책갈피), `memo.list`(메모), `document.validate`(OWPML 사전 대조 문서 검사)
@@ -30,8 +30,8 @@ AI 에이전트와 사람이 같은 명령으로 기존 `.hwpx` 문서를 안전
   `text.format`(자소 범위 굵게·기울임·밑줄·취소선·크기·글자색, `charPr` 재사용·단일 추가), `paragraph.format`(정렬·백분율 줄간격), `paragraph.setStyle`(기존 `styleIDRef` 변경)
 - **표 (12개)**:
   `table.get`(격자·병합·셀 조회), `table.insert`(새 직사각형 표), `table.delete`(표 부분 트리 삭제), `cell.setText`(단일·다문단 `paragraphs`·병합 기준 셀), `cell.setFormat`(기존 `borderFill`·배경색·여백), `cell.setSize`(비병합 셀 열·행 크기), `table.setColumnWidths`, `table.setRowHeights`, `table.insertRow`, `table.deleteRow`, `table.insertColumn`, `table.deleteColumn`
-- **수식 (5개)**:
-  `equation.list`, `equation.get`, `equation.insert`(새 네이티브 HWP 수식), `equation.setScript`(일반 텍스트 수식 스크립트 교체), `equation.setProperties`(`baseLine`·`textColor`·`font`·`baseUnit`·`lineMode`·`version`)
+- **수식 (6개)**:
+  `equation.list`, `equation.get`, `equation.insert`(새 네이티브 HWP 수식), `equation.measure`(설정된 rhwp 렌더러로 수식 스크립트의 HWPUNIT 상자 크기 측정 — 문서 불필요·읽기 전용), `equation.setScript`(일반 텍스트 수식 스크립트 교체), `equation.setProperties`(`baseLine`·`textColor`·`font`·`baseUnit`·`lineMode`·`version`)
 - **필드·양식 (3개)**:
   `field.list`, `field.setText`(`CLICK_HERE`·`HYPERLINK` 표시 텍스트 채우기), `form.fill`(라벨 셀 오른쪽·아래 빈 셀 일괄 채우기)
 - **쪽 설정·머리말 (5개)**:
@@ -125,7 +125,7 @@ codex mcp add hwpx-engine \
   표준 입출력 한 줄 JSON 요청·응답 서버입니다.
   단일 요청 1 MiB·응답 4 MiB 상한과 `writerId`·`requestSequence` 순서·재전송 검사를 적용합니다.
 - **MCP (`hae-mcp`)**:
-  stdio JSON-RPC 2.0 서버입니다. 65개 명령을 개별 도구(`text_replace` 등)와 `outputSchema`·4종 annotations로 노출합니다.
+  stdio JSON-RPC 2.0 서버입니다. 66개 명령을 개별 도구(`text_replace` 등)와 `outputSchema`·4종 annotations로 노출합니다.
   세션형 리비전(`2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`)과 요청별 `_meta`·`server/discover`를 사용하는 `2026-07-28` 리비전을 지원합니다.
 
 ## 6. 검증 상태
