@@ -181,7 +181,8 @@ hp:tr (rows)
   가리지 않고, 기존 문서 바이트는 바뀌지 않는다. scope에 문단 namespace가 전혀 없으면
   방어적으로 `table_insert_namespace_unavailable`을 유지한다.
 - 출력의 모든 요소 이름은 그 prefix를 쓰고, 속성은 모두 unprefixed다.
-  새 네임스페이스 선언이나 다른 prefix를 합성하지 않는다.
+  기본 네임스페이스 구역의 지역 `xmlns:hp` 선언 외에는 새 네임스페이스 선언이나 다른
+  prefix를 합성하지 않는다.
 - 텍스트는 `hae_xml::escape_text`로 이스케이프한다(`&`, `<`, `>`).
 
 ## 9. 독립 구현

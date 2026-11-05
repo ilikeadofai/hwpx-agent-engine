@@ -11,6 +11,17 @@
 
 ### 추가
 
+- 0.4 기능 2호 — 수식 크기 측정·문단 쪽 나눔: `equation.measure`(문서 없이 설정된 격리
+  rhwp로 HWP 전용 스크립트의 HWPUNIT 상자를 측정, `nativeComparison=not_checked`, 추정
+  fallback 없음)와 `paragraph.format`의 선택 플래그 `keepWithNext`·`keepLines`·
+  `widowOrphan`·`pageBreakBefore`(기존 `hh:breakSetting` 값만 `1`/`0`; 요소·속성이 없으면
+  `UNSUPPORTED`/`paraPr_shape`). 삽입 네임스페이스도 고쳤다: `paragraph.insert`는 복제한
+  run의 prefix로 `t`를 만들고, `table.insert`는 기본 네임스페이스 구역에 지역 `xmlns:hp`를
+  선언한다.
+- `scripts/benchmark_object_batch.py`: 설치 릴리스 바이너리로 개체 일괄 삽입 시나리오를
+  한 호출로 측정·검증하는 하네스(출처 manifest·출력 바이트 상한·재열기·리비전 검증).
+  속도 개선을 주장하지 않는다.
+- 게이트·미검증 기록: `docs/decisions/perfection-integration-2026-10-19.md`.
 - `document.validate`(카탈로그 MT-13): 열린 문서를 한컴의 공개 OWPML 모델
   (`hancom-io/hwpx-owpml-model`, Apache-2.0)의 요소·속성 이름과 대조하고, 참조 무결성
   (`charPrIDRef`·`paraPrIDRef`·`styleIDRef`·`nextStyleIDRef`·`borderFillIDRef`), 패키지 필수 항목,
