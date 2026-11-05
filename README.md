@@ -130,14 +130,21 @@ codex mcp add hwpx-engine \
 
 ## 6. 검증 상태
 
-2026-10-18 기준 최신 게이트 수치는 [0.3 계약 검토 후속 검증](docs/decisions/0.3-contract-followup.md)(Rust 리비전 `8c2fcd4`, Python 오라클 `2ae4d7d`)에 기록되어 있습니다.
+2026-11-05 고정 소스 `198a47e`의 시험 자료 분리·이식성 결과는
+[시험 이식성 검증 기록](docs/decisions/test-portability-2026-11-05.md)에 있습니다.
 
 | 게이트 | 결과 |
 |---|---|
-| `bash scripts/check.sh` (렌더러 없음) | 종료 0 — fmt·Clippy 통과, Rust **766 passed / 0 failed / 13 ignored(SKIP)**, `scripts/tests` **33/33** |
-| `bash scripts/check.sh` (렌더러 있음) | 종료 0 — Rust 총 **779 passed / 0 failed**(실제 렌더러 **13/13** 포함), `scripts/tests` **33/33** |
-| 독립 Python 오라클 (`tests/oracle`) | 종료 0 — **111/111 passed / 0 failed** |
-| 실제 stdio MCP 평가 (`scripts/evaluate_mcp.py`) | 종료 0 — **146/146 passed / 0 failed** (`nativeComparison=not_checked`) |
+| 깨끗한 소스의 `bash scripts/check.sh` (렌더러 없음) | 종료 0 — fmt·Clippy 통과, Rust **1,007 passed / 0 failed / 37 ignored**, `scripts/tests` **73 passed** |
+| 같은 소스의 실제 렌더러 명시 시험 | **18 passed / 0 failed** — preview 4·수식 측정 1·adapter 10·전송 계층 3 |
+| 독립 Python 오라클 (`tests/oracle`) | 종료 0 — **153 passed / 0 failed** |
+| 실제 Windows MSVC CI | 전체 시험 타깃 컴파일, 핵심 7개 크레이트 **424 passed**, 경로 정책 **5 passed** |
+
+37개 ignored는 로컬 자료 시험 19개와 별도 실행하는 실제 렌더러 시험 18개입니다.
+실행·자료 경계는 [시험 안내](docs/testing.md)를 참고하세요. 실제 stdio MCP는 별도
+평가로 기록하며, `37e6dff` 소스의 기존 평가 **146/146**과 새 기능 평가 **47/47**은
+[통합 웨이브 기록](docs/decisions/perfection-integration-2026-10-19.md)에 있습니다.
+이후 `198a47e`까지 제품 Rust 소스와 Cargo 의존성 파일 바이트는 같습니다.
 
 - Python 오라클의 독립 구현 범위는 `text.replace`·`text.replaceAll`·`cell.setText`·`paragraph.format`·`image.replace`와 0.3의 `equation.setScript`·`equation.setProperties` 7개 명령입니다. 나머지 편집은 `hae-verify` 독립 검증 게이트로 검사합니다.
 - 실제 문서 읽기·편집·Undo 원본 바이트 일치와 Linux 한컴 2020 Beta 게이트·화면 관찰은 [0.3 최종 통합 검증](docs/decisions/0.3-final-verification.md)에 기록했습니다.
