@@ -113,3 +113,31 @@ Gemini Argon 재검토 위임은 `Endpoint is unavailable`로 실패했다. 모�
 
 현재 재검토는 다른 모델의 독립 승인과 구분한다. Rust 전체 게이트·새 기능 실제 MCP
 조합 시험·설치 릴리스 갱신·브랜치 push는 후속 검증 단계다.
+
+
+### 2026-11-05 고정 소스 전체 게이트와 실제 MCP 결과
+
+검증 커밋 `37e6dff825a4530e2826cefd7446d55cba781b0d`에서
+`bash scripts/check.sh`가 종료 0으로 완료되었다. 실행 전후 커밋은 같고 작업 트리는
+깨끗했다. 소스 고정 receipt·로그 해시·종료 코드를
+`spikes/work/perfection-20261105/gate-37e6dff/`에 보관했다.
+
+- fmt 및 Clippy(`-D warnings`) 통과.
+- Rust 통과 1,033개, 실패 0. workspace 1,018개와 명시적 실제 렌더러 15개를 합한 수다.
+- 검사 스크립트의 Python 시험 73개 통과. 독립 Python 오라클은 별도 실행 153개 통과.
+- 실제 stdio MCP 기존 평가 146/146 통과(`existing-mcp/summary.json`).
+- 새 기능 실제 stdio MCP 평가 47/47 통과(`feature-mcp/summary.json`): 66개 도구 발견,
+  문서 없는 수식 측정, typed 인자 거절, 측정의 문서·이력 불변성, 측정 상자로 삽입한
+  분수의 SVG 글자 표시와 가로 배율, 문단 플래그 dry-run·복제·정확한 Undo/Redo·재열기.
+- 실제 MCP 바이너리 SHA-256:
+  `ffe432f73a6e1b521b1a23b57c8ae08c1b8d5e2dd948364aa5fca28f90f57981`.
+
+별도 디스크 캐시 `/home/mattc/.cache/hwpx-perfection-20261105/`에서 Cargo jobs=3,
+`CARGO_PROFILE_DEV_DEBUG=0`, `CARGO_PROFILE_TEST_DEBUG=0`,
+`CARGO_PROFILE_TEST_OPT_LEVEL=1`로 실행했다. 테스트 최적화를 적용했으며 명시적으로
+오버플로 검사나 debug assertion을 끄지는 않았다. 빌드와 전체 실행은 1,818.502초였다.
+
+이 결과는 위 커밋의 Linux/설정된 rhwp 검증이다. PR #9 head `4d235d08`은 별도 소스이므로
+이 수치로 해당 PR을 승인하거나 Windows 한글 호환성을 주장하지 않는다. 깨끗한 clone의
+기본 CI에는 저장소 밖 로컬 fixture 의존성(#7)이 남아 있으므로, 이번 로컬 게이트 통과와
+원격 CI 재현성도 구분한다. 기존 설치 릴리스는 이 기록 시점에 아직 `6c332ea`다.
