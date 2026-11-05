@@ -1,4 +1,6 @@
 //! Report editing gaps exercised through the real executor and save verifier.
+mod common;
+
 use hae_diag::Limits;
 use hae_exec::{ResponseEnvelope, SessionExecutor};
 use hae_model::{Document, Kind};
@@ -21,11 +23,7 @@ impl Drop for Case {
 }
 impl Case {
     fn new() -> Self {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../spikes/work/object-creation/test-runs")
-            .join(hae_model::new_id("case-").unwrap());
-        fs::create_dir_all(&root).unwrap();
-        let root = root.canonicalize().unwrap();
+        let root = common::temp_dir("hae-object-");
         let mut exec = SessionExecutor::new(&root, &root, Limits::default()).unwrap();
         let source = root.join("source.hwpx");
         let r = exec.call(

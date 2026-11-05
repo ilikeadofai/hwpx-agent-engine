@@ -49,15 +49,31 @@ fn hae() -> Command {
     Command::new(HAE)
 }
 
+/// `hae <mode>` with explicit, existing input/output roots. Introspection and
+/// rejection paths touch no document, but the process still builds its session
+/// from the roots, and the product default (`/tmp`) is not a valid root on
+/// every platform. Pass roots instead of relying on that default.
+fn hae_mode(mode: &str, roots: &Path) -> Command {
+    let mut command = hae();
+    command
+        .arg(mode)
+        .arg("--input-root")
+        .arg(roots)
+        .arg("--output-root")
+        .arg(roots);
+    command
+}
+
 // ---------------------------------------------------------------------------
 // Test 1: one-shot history commands are rejected with SESSION_REQUIRED.
 // ---------------------------------------------------------------------------
 
 #[test]
 fn one_shot_history_commands_are_rejected_with_session_required() {
+    let roots = TempDir::new("one-shot-history");
     for command in ["history.undo", "history.redo", "history.clear"] {
-        let output = hae()
-            .args(["run", "--command", command])
+        let output = hae_mode("run", roots.path())
+            .args(["--command", command])
             .output()
             .expect("run hae");
 
@@ -88,13 +104,14 @@ fn one_shot_history_commands_are_rejected_with_session_required() {
 }
 
 // ---------------------------------------------------------------------------
-// Test 2: one-shot introspection commands run without input/output roots.
+// Test 2: one-shot introspection commands need no document, only valid roots.
 // ---------------------------------------------------------------------------
 
 #[test]
 fn one_shot_introspection_commands_return_json() {
-    let listed = hae()
-        .args(["run", "--command", "command.list"])
+    let roots = TempDir::new("one-shot-introspection");
+    let listed = hae_mode("run", roots.path())
+        .args(["--command", "command.list"])
         .output()
         .expect("run command.list");
     assert!(
@@ -109,9 +126,8 @@ fn one_shot_introspection_commands_return_json() {
         .expect("commands array");
     assert_eq!(commands.len(), hae_exec::command_list().len());
 
-    let described = hae()
+    let described = hae_mode("run", roots.path())
         .args([
-            "run",
             "--command",
             "command.describe",
             "--params",
@@ -258,8 +274,8 @@ fn script_runs_representative_stage1_scenario_end_to_end() {
 
 #[test]
 fn script_accepts_newline_delimited_json_from_stdin() {
-    let mut child = hae()
-        .arg("script")
+    let roots = TempDir::new("stdin-script");
+    let mut child = hae_mode("script", roots.path())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -307,7 +323,10 @@ fn script_rejects_unregistered_commands_before_running_anything() {
     )
     .expect("write script");
 
-    let output = hae().arg("script").arg(&script).output().expect("run hae");
+    let output = hae_mode("script", temp.path())
+        .arg(&script)
+        .output()
+        .expect("run hae");
     assert!(!output.status.success(), "must exit non-zero");
     assert!(
         output.stdout.is_empty(),
@@ -626,8 +645,9 @@ fn resource_query_cli_aliases_preserve_export_bytes() {
 fn one_shot_run_accepts_cli_aliases_as_canonical_names() {
     // One-shot `run` resolves the CLI alias exactly like `script` does. No
     // document is open, but the envelope must already carry the registry name.
-    let output = hae()
-        .args(["run", "--command", "style-list"])
+    let roots = TempDir::new("one-shot-alias");
+    let output = hae_mode("run", roots.path())
+        .args(["--command", "style-list"])
         .output()
         .expect("run hae");
     assert!(!output.status.success(), "no document is open");
@@ -688,8 +708,8 @@ fn annotation_query_cli_aliases_resolve_and_preserve_export_bytes() {
         ("bookmark-list", "bookmark.list"),
         ("memo-list", "memo.list"),
     ] {
-        let output = hae()
-            .args(["run", "--command", alias])
+        let output = hae_mode("run", t.path())
+            .args(["--command", alias])
             .output()
             .expect("run hae");
         assert!(!output.status.success(), "{alias} needs a document");

@@ -6,6 +6,8 @@ use hae_exec::{ResponseEnvelope, SessionExecutor};
 use serde_json::{json, Value};
 use std::{fs, path::PathBuf};
 
+mod common;
+
 struct Tmp(PathBuf);
 impl Tmp {
     fn new(tag: &str) -> Self {
@@ -21,10 +23,7 @@ impl Drop for Tmp {
 }
 
 fn corpus_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/fixtures/corpus")
-        .canonicalize()
-        .unwrap()
+    common::fixture("tests/fixtures/corpus")
 }
 
 const HEADER: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes" ?><hh:head xmlns:hh="http://www.hancom.co.kr/hwpml/2011/head" version="1.2" secCnt="1"><hh:refList><hh:charProperties itemCnt="1"><hh:charPr id="0"/></hh:charProperties><hh:paraProperties itemCnt="1"><hh:paraPr id="0"><hh:align horizontal="LEFT" vertical="BASELINE"/><hh:lineSpacing type="PERCENT" value="160"/></hh:paraPr></hh:paraProperties><hh:styles itemCnt="1"><hh:style id="0"/></hh:styles></hh:refList></hh:head>"#;

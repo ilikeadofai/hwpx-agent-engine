@@ -57,7 +57,8 @@ pub fn sibling_bin(package: &str, bin: &str) -> PathBuf {
     static BUILT: OnceLock<()> = OnceLock::new();
     let exe = std::env::current_exe().unwrap();
     let dir = exe.parent().unwrap().parent().unwrap().to_path_buf();
-    let path = dir.join(bin);
+    // Cargo names binaries `<bin>.exe` on Windows; `EXE_SUFFIX` is empty on Unix.
+    let path = dir.join(format!("{bin}{}", std::env::consts::EXE_SUFFIX));
     BUILT.get_or_init(|| {
         let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
         let mut cmd = Command::new(cargo);

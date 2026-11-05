@@ -8,19 +8,17 @@ use hae_diag::{Code, Limits};
 use hae_exec::SessionExecutor;
 use serde_json::{json, Value};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
+
+mod common;
 
 fn base_bytes() -> Vec<u8> {
     include_bytes!("../../../tests/fixtures/adversarial/valid_base.hwpx").to_vec()
 }
 
 fn corpus_path(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/fixtures/corpus")
-        .join(name)
-        .canonicalize()
-        .expect("corpus fixture must exist")
+    common::fixture("tests/fixtures/corpus").join(name)
 }
 
 struct Tmp(PathBuf);

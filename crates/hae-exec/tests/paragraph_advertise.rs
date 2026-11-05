@@ -3,6 +3,8 @@
 //! (UNSUPPORTED) with the advertised reason and the revision is unchanged;
 //! `available=true` => a default-argument dryRun succeeds (or is refused only
 //! for the documented per-request boundaries).
+mod common;
+
 use hae_diag::{Code, Limits};
 use hae_exec::SessionExecutor;
 use serde_json::{json, Value};
@@ -72,11 +74,7 @@ fn paragraph_commands_execute_exactly_when_advertised() {
     let mut checked = [0usize; 2]; // [unavailable, available]
     let mut per_request_only = 0usize;
     for (name, bytes) in fixtures {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../spikes/work/paragraph-structure/test-runs")
-            .join(hae_model::new_id("adv-").unwrap());
-        fs::create_dir_all(&root).unwrap();
-        let root = root.canonicalize().unwrap();
+        let root = common::temp_dir("hae-para-adv-");
         let _guard = Run(root.clone());
         fs::write(root.join("in.hwpx"), bytes).unwrap();
         let mut exec = SessionExecutor::new(&root, &root, Limits::default()).unwrap();

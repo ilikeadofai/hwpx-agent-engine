@@ -1,6 +1,8 @@
 //! Paragraph insertion/deletion and `document.create` through the executor:
 //! node ids, Undo/Redo byte identity, dryRun, batch path shifting, refusals,
 //! file publication rules and determinism.
+mod common;
+
 use hae_diag::{Code, Limits};
 use hae_exec::{ResponseEnvelope, SessionExecutor};
 use serde_json::{json, Value};
@@ -27,11 +29,7 @@ fn reason(r: &ResponseEnvelope) -> Option<&str> {
 }
 
 fn run_root(tag: &str) -> PathBuf {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../spikes/work/paragraph-structure/test-runs")
-        .join(format!("{tag}-{}", hae_model::new_id("run-").unwrap()));
-    fs::create_dir_all(&root).unwrap();
-    root.canonicalize().unwrap()
+    common::temp_dir(&format!("hae-para-{tag}-"))
 }
 
 impl Case {

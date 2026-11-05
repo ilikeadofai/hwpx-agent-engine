@@ -2,6 +2,9 @@ use hae_diag::Limits;
 use hae_exec::SessionExecutor;
 use serde_json::{json, Value};
 use std::{fs, path::PathBuf};
+
+mod common;
+
 const INPUT: &[u8] = include_bytes!("../../../tests/fixtures/editing/narrow_edits.hwpx");
 struct Harness {
     root: PathBuf,
@@ -12,12 +15,8 @@ impl Harness {
         Self::from_bytes(INPUT)
     }
     fn from_bytes(input: &[u8]) -> Self {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target")
-            .join(hae_model::new_id("narrow-").unwrap());
-        fs::create_dir_all(&root).unwrap();
+        let root = common::temp_dir("hae-narrow-");
         fs::write(root.join("input.hwpx"), input).unwrap();
-        let root = root.canonicalize().unwrap();
         let mut exec = SessionExecutor::new(&root, &root, Limits::default()).unwrap();
         let r = exec.call(
             "document.open",

@@ -10,6 +10,8 @@ use serde_json::{json, Value};
 use std::fs;
 use std::path::PathBuf;
 
+mod common;
+
 struct Dirs {
     root: PathBuf,
     input: PathBuf,
@@ -18,14 +20,14 @@ struct Dirs {
 
 impl Dirs {
     fn new() -> Dirs {
-        let root = std::env::temp_dir().join(hae_model::new_id("hae-hwp5-").unwrap());
+        let root = common::temp_dir("hae-hwp5-");
         let (input, output) = (root.join("in"), root.join("out"));
         fs::create_dir_all(&input).unwrap();
         fs::create_dir_all(&output).unwrap();
         Dirs {
             root,
-            input: input.canonicalize().unwrap(),
-            output: output.canonicalize().unwrap(),
+            input,
+            output,
         }
     }
 

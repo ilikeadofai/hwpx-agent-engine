@@ -8,6 +8,8 @@ use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::{fs, path::PathBuf};
 
+mod common;
+
 struct OutputDir(PathBuf);
 impl Drop for OutputDir {
     fn drop(&mut self) {
@@ -16,11 +18,7 @@ impl Drop for OutputDir {
 }
 
 fn sweep(dir_name: &str, max_files: usize, max_candidates: usize) -> (usize, usize, usize, usize) {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/fixtures")
-        .join(dir_name)
-        .canonicalize()
-        .unwrap();
+    let root = common::fixture("tests/fixtures").join(dir_name);
     let out =
         OutputDir(std::env::temp_dir().join(hae_model::new_id("hae-replace-all-sweep-").unwrap()));
     fs::create_dir(&out.0).unwrap();

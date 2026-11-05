@@ -14,12 +14,14 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+mod common;
+
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
 fn corpus_dir() -> PathBuf {
-    root().join("tests/fixtures/corpus").canonicalize().unwrap()
+    common::fixture("tests/fixtures/corpus")
 }
 
 fn rhwp_path() -> PathBuf {

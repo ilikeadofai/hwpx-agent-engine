@@ -1,6 +1,8 @@
 //! Capability advertisement and execution must agree for every table/cell command:
 //! `available=false` => dryRun and real calls are rejected (UNSUPPORTED) and leave the
 //! revision unchanged; `available=true` => the default-argument dryRun succeeds.
+mod common;
+
 use hae_diag::{Code, Limits};
 use hae_exec::SessionExecutor;
 use serde_json::{json, Value};
@@ -126,11 +128,7 @@ fn table_and_cell_commands_execute_exactly_when_advertised() {
         .copied()
         .chain([("structure_unrepresentable_width", mutated.as_slice())]);
     for (name, bytes) in fixtures {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../spikes/work/tables/test-runs")
-            .join(hae_model::new_id("adv-").unwrap());
-        fs::create_dir_all(&root).unwrap();
-        let root = root.canonicalize().unwrap();
+        let root = common::temp_dir("hae-table-adv-");
         let _guard = Run(root.clone());
         fs::write(root.join("in.hwpx"), bytes).unwrap();
         let mut exec = SessionExecutor::new(&root, &root, Limits::default()).unwrap();

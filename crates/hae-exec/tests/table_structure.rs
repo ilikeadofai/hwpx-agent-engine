@@ -1,5 +1,7 @@
 //! Table row/column insertion and deletion through the executor: node ids,
 //! Undo/Redo, dryRun, batch, merged-cell refusals, address/size consistency.
+mod common;
+
 use hae_diag::{Code, Limits};
 use hae_exec::{ResponseEnvelope, SessionExecutor};
 use hae_model::{Document, Kind};
@@ -35,11 +37,7 @@ impl Case {
         Self::with(SOURCE)
     }
     fn with(source: &'static [u8]) -> Self {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../spikes/work/table-structure/test-runs")
-            .join(hae_model::new_id("run-").unwrap());
-        fs::create_dir_all(&root).unwrap();
-        let root = root.canonicalize().unwrap();
+        let root = common::temp_dir("hae-table-structure-");
         fs::write(root.join("in.hwpx"), source).unwrap();
         let mut exec = SessionExecutor::new(&root, &root, Limits::default()).unwrap();
         assert!(

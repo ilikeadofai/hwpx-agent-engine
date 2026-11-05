@@ -9,6 +9,100 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
+/// A working Python 3 interpreter for the independent oracle scripts.
+///
+/// `HAE_PYTHON` is authoritative: when it is set it must name a Python 3
+/// interpreter (one path argument, never split on spaces) and it is never
+/// silently replaced by another one; if it is unusable the test fails and says
+/// so. Without it, try `python3`, `python` and, on Windows, the `py -3`
+/// launcher. Every candidate must pass a probe run under `-I`, which rejects
+/// the Windows Store alias stubs (they print a hint and exit non-zero instead
+/// of starting Python) and Python 2. The result is cached per test process.
+/// The returned command is only the interpreter: callers add `-I` and the
+/// script, so the isolation of every oracle run is unchanged. If nothing
+/// works the test fails; it is never skipped.
+fn python() -> Command {
+    use std::ffi::{OsStr, OsString};
+    use std::process::Stdio;
+    use std::sync::OnceLock;
+
+    struct Interpreter {
+        program: OsString,
+        args: &'static [&'static str],
+    }
+    const NO_ARGS: &[&str] = &[];
+    const PY_LAUNCHER_ARGS: &[&str] = &["-3"];
+    const MARKER: &str = "hae-python3-ok";
+    const PROBE: &str =
+        "import sys; sys.exit(1) if sys.version_info[0] != 3 else print('hae-python3-ok')";
+
+    fn probe(program: &OsStr, args: &[&str]) -> Result<(), String> {
+        let out = Command::new(program)
+            .args(args)
+            .args(["-I", "-c", PROBE])
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("could not be started: {e}"))?;
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        if out.status.success() && stdout.trim() == MARKER {
+            return Ok(());
+        }
+        let shorten = |bytes: &str| bytes.trim().chars().take(200).collect::<String>();
+        Err(format!(
+            "is not a working Python 3 interpreter (exit {}; stdout {:?}; stderr {:?})",
+            out.status,
+            shorten(&stdout),
+            shorten(&String::from_utf8_lossy(&out.stderr))
+        ))
+    }
+
+    fn detect() -> Result<Interpreter, String> {
+        if let Some(explicit) = std::env::var_os("HAE_PYTHON") {
+            return match probe(&explicit, NO_ARGS) {
+                Ok(()) => Ok(Interpreter {
+                    program: explicit,
+                    args: NO_ARGS,
+                }),
+                Err(why) => Err(format!(
+                    "HAE_PYTHON={explicit:?} {why}; HAE_PYTHON is authoritative, so no other \
+                     interpreter was tried. Point it at a working Python 3 or unset it"
+                )),
+            };
+        }
+        let mut candidates: Vec<(&str, &'static [&'static str])> =
+            vec![("python3", NO_ARGS), ("python", NO_ARGS)];
+        if cfg!(windows) {
+            candidates.push(("py", PY_LAUNCHER_ARGS));
+        }
+        let mut tried = Vec::new();
+        for (program, args) in candidates {
+            match probe(OsStr::new(program), args) {
+                Ok(()) => {
+                    return Ok(Interpreter {
+                        program: program.into(),
+                        args,
+                    })
+                }
+                Err(why) => tried.push(format!("`{program} {}` {why}", args.join(" "))),
+            }
+        }
+        Err(format!(
+            "Python 3 not found; install it or set HAE_PYTHON to a working interpreter. Tried: {}",
+            tried.join("; ")
+        ))
+    }
+
+    static PYTHON: OnceLock<Result<Interpreter, String>> = OnceLock::new();
+    match PYTHON.get_or_init(detect) {
+        Ok(found) => {
+            let mut command = Command::new(&found.program);
+            command.args(found.args);
+            command
+        }
+        Err(message) => panic!("{message}"),
+    }
+}
+
 fn parse_oracle_op(op: &Value, candidate: &Archive) -> VerifyOperation {
     let kind = op["op"].as_str().unwrap();
     if kind == "text.replaceAll" {
@@ -82,7 +176,7 @@ fn parse_oracle_op(op: &Value, candidate: &Archive) -> VerifyOperation {
         "image.replace" => {
             // Decode the expected new PNG from the fixture's base64 or use the fixed fixture PNG
             let _ = candidate;
-            let py = Command::new("python3")
+            let py = python()
                 .args([
                     "-I",
                     "-c",
@@ -109,7 +203,7 @@ fn hae_verify_rejects_all_30_independent_oracle_mutations() {
     let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let out_dir = std::env::temp_dir().join(format!("hae-oracle-mut-{}", std::process::id()));
     let _ = fs::remove_dir_all(&out_dir);
-    let status = Command::new("python3")
+    let status = python()
         .arg("-I")
         .arg(repo_root.join("tests/oracle/mutations.py"))
         .arg(&out_dir)
@@ -155,7 +249,7 @@ fn hae_verify_rejects_all_30_independent_oracle_mutations() {
 fn v02_independent_python_candidates_pass_and_all_mutants_fail() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let out = std::env::temp_dir().join(format!("hae-v02-oracle-{}", std::process::id()));
-    let status = Command::new("python3")
+    let status = python()
         .arg("-I")
         .arg(root.join("tests/oracle/fixtures_v02.py"))
         .arg(&out)

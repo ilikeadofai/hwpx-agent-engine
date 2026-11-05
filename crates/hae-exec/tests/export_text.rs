@@ -9,6 +9,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+mod common;
+
 const NS: &str = r#"xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core""#;
 
 /// paraPr 0 / charPr 0 exist, so the document can also pass the save gate.
@@ -22,14 +24,14 @@ struct Dirs {
 
 impl Dirs {
     fn new() -> Dirs {
-        let root = std::env::temp_dir().join(hae_model::new_id("hae-export-text-").unwrap());
+        let root = common::temp_dir("hae-export-text-");
         let (input, output) = (root.join("in"), root.join("out"));
         fs::create_dir_all(&input).unwrap();
         fs::create_dir_all(&output).unwrap();
         Dirs {
-            root: root.canonicalize().unwrap(),
-            input: input.canonicalize().unwrap(),
-            output: output.canonicalize().unwrap(),
+            root,
+            input,
+            output,
         }
     }
 

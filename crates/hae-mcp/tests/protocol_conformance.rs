@@ -4,6 +4,52 @@ use common::{McpClient, TempDir, HAE_MCP};
 use serde_json::{json, Value};
 use std::process::Command;
 
+/// Stand-ins for the preview tools (`rhwp`, `hae-raster`, `bwrap`).
+///
+/// `doctor` only inspects these paths: it requires a regular file (plus an
+/// execute bit on Unix; Windows has no such bit and the report says the launch
+/// was not verified) and never runs them. A plain file named with the platform
+/// executable suffix is therefore a faithful stand-in on every platform and,
+/// unlike `/bin/true`, does not depend on where the host keeps its binaries.
+/// They live in their own directory because several tests use the input/output
+/// root as `HAE_FONT_DIR`, whose file count and size are asserted.
+struct FakeTools {
+    _dir: TempDir,
+    rhwp: std::path::PathBuf,
+    raster: std::path::PathBuf,
+    bwrap: std::path::PathBuf,
+}
+
+impl FakeTools {
+    fn new(tag: &str) -> Self {
+        let dir = TempDir::new(tag);
+        let rhwp = fake_tool(dir.path(), "rhwp");
+        let raster = fake_tool(dir.path(), "hae-raster");
+        let bwrap = fake_tool(dir.path(), "bwrap");
+        FakeTools {
+            _dir: dir,
+            rhwp,
+            raster,
+            bwrap,
+        }
+    }
+}
+
+fn fake_tool(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
+    let path = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    #[cfg(unix)]
+    let body: &[u8] = b"#!/bin/sh\nexit 0\n";
+    #[cfg(not(unix))]
+    let body: &[u8] = b"fake preview tool for hae doctor tests; never executed\n";
+    std::fs::write(&path, body).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    path
+}
+
 fn meta(version: &str) -> Value {
     json!({"io.modelcontextprotocol/protocolVersion":version,
         "io.modelcontextprotocol/clientCapabilities":{},
@@ -441,6 +487,7 @@ fn doctor_checks_dependencies_and_roots_without_starting_stdio() {
 #[test]
 fn doctor_reports_healthy_paths_and_invalid_roots() {
     let t = TempDir::new("doctor-paths");
+    let tools = FakeTools::new("doctor-paths-tools");
     for missing in [false, true] {
         let output = if missing {
             t.path().join("missing")
@@ -455,9 +502,9 @@ fn doctor_reports_healthy_paths_and_invalid_roots() {
                 "--output-root",
                 output.to_str().unwrap(),
             ])
-            .env("HAE_RHWP", "/bin/true")
-            .env("HAE_RASTER", "/bin/true")
-            .env("HAE_BWRAP", "/bin/true")
+            .env("HAE_RHWP", &tools.rhwp)
+            .env("HAE_RASTER", &tools.raster)
+            .env("HAE_BWRAP", &tools.bwrap)
             .env("HAE_FONT_DIR", t.path())
             .output()
             .unwrap();
@@ -486,6 +533,7 @@ fn doctor_reports_where_each_preview_tool_came_from() {
     let fake = t.path().join("rhwp");
     fs::write(&fake, b"#!/bin/sh\nexit 0\n").unwrap();
     fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+    let tools = FakeTools::new("doctor-discovery-tools");
 
     // Discovery off, nothing configured for the renderer: the report says what
     // is missing, what to do, and which switch turned the search off.
@@ -499,8 +547,8 @@ fn doctor_reports_where_each_preview_tool_came_from() {
         ])
         .env_remove("HAE_RHWP")
         .env("HAE_RENDERER_DISCOVERY", "0")
-        .env("HAE_RASTER", "/bin/true")
-        .env("HAE_BWRAP", "/bin/true")
+        .env("HAE_RASTER", &tools.raster)
+        .env("HAE_BWRAP", &tools.bwrap)
         .env("HAE_FONT_DIR", &fonts)
         .output()
         .unwrap();
@@ -556,8 +604,8 @@ fn doctor_reports_where_each_preview_tool_came_from() {
         ])
         .env("HAE_RHWP", &fake)
         .env_remove("HAE_RENDERER_DISCOVERY")
-        .env("HAE_RASTER", "/bin/true")
-        .env("HAE_BWRAP", "/bin/true")
+        .env("HAE_RASTER", &tools.raster)
+        .env("HAE_BWRAP", &tools.bwrap)
         .env("HAE_FONT_DIR", &fonts)
         .output()
         .unwrap();
@@ -580,8 +628,8 @@ fn doctor_reports_where_each_preview_tool_came_from() {
         ])
         .env_remove("HAE_RHWP")
         .env_remove("HAE_RENDERER_DISCOVERY")
-        .env("HAE_RASTER", "/bin/true")
-        .env("HAE_BWRAP", "/bin/true")
+        .env("HAE_RASTER", &tools.raster)
+        .env("HAE_BWRAP", &tools.bwrap)
         .env("HAE_FONT_DIR", &fonts)
         .output()
         .unwrap();
@@ -654,6 +702,7 @@ fn legacy_batch_wire_budget_preserves_each_request_id() {
 
 // Removing the shared font preflight would make these accept oversized folders.
 fn doctor_fonts(dir: &std::path::Path) -> (Value, bool) {
+    let tools = FakeTools::new("doctor-fonts-tools");
     let result = Command::new(HAE_MCP)
         .args([
             "doctor",
@@ -662,9 +711,9 @@ fn doctor_fonts(dir: &std::path::Path) -> (Value, bool) {
             "--output-root",
             dir.to_str().unwrap(),
         ])
-        .env("HAE_RHWP", "/bin/true")
-        .env("HAE_RASTER", "/bin/true")
-        .env("HAE_BWRAP", "/bin/true")
+        .env("HAE_RHWP", &tools.rhwp)
+        .env("HAE_RASTER", &tools.raster)
+        .env("HAE_BWRAP", &tools.bwrap)
         .env("HAE_FONT_DIR", dir)
         .output()
         .unwrap();
