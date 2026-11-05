@@ -141,3 +141,28 @@ Gemini Argon 재검토 위임은 `Endpoint is unavailable`로 실패했다. 모�
 이 수치로 해당 PR을 승인하거나 Windows 한글 호환성을 주장하지 않는다. 깨끗한 clone의
 기본 CI에는 저장소 밖 로컬 fixture 의존성(#7)이 남아 있으므로, 이번 로컬 게이트 통과와
 원격 CI 재현성도 구분한다. 기존 설치 릴리스는 이 기록 시점에 아직 `6c332ea`다.
+
+
+### 2026-11-05 릴리스 설치 활성화
+
+소스 `d71e710bfd18ca1ccf02c6fb18357b126cb2debd`의 릴리스 빌드가 종료 0으로 끝났다
+(170.846초). 검증 소스 `37e6dff`와의 차이는 이 기록 문서뿐이며 실행 코드는 동일하다.
+실행 전후 소스와 작업 트리를 확인한 `release-d71e710/build-receipt.json`을 남겼다.
+
+새 런타임은 `/home/mattc/.local/lib/hwpx-agent-engine/20261105-d71e710b-runtime/bin`이다.
+CLI·JSONL·MCP·PNG 작업자·rhwp 및 폰트 3개를 별도 폴더로 복사하고 8개 파일의 해시를
+원본과 대조했다. 실행 링크를 바꾸기 전에 다음 검증을 수행했다.
+
+- 모든 HAE_* 환경 변수를 제거한 `/tmp` 실행: doctor, CLI 22단계, 앱 폰트 및 렌더러
+  탐색, 측정 상자 사용 수식 삽입, 문단 플래그, 실제 SVG/PNG, 표 삭제 Undo 및 프로젝트
+  재열기의 바이트 일치. 런타임 검사 27개 통과.
+- 같은 릴리스의 실제 MCP 새 기능 47/47, 기존 평가146/146 통과.
+- Inspector2.11.0 strict tools/list 종료0, 도구66개. 최초 npx offline 시도는 npm 캐시에
+  의존성이 없어 ENOTCACHED로 도구 실행 전 실패했다. 이 실패 기록을 보존하고, 이미
+  설치된 같은2.11.0 패키지 launcher로 직접 재실행해 strict 관문을 통과했다.
+
+검증 후 `~/.local/bin/{hae,hae-jsonl,hae-mcp,hae-raster,rhwp}` 링크를 새 폴더로 갱신했다.
+이전 버전은 보관했고 기존 서버 프로세스를 종료하지 않았다. 활성 경로를 통해 다시
+환경 변수 없는 doctor/command.list를 실행해 새 폴더의 폰트·렌더러와66개 명령을 확인했다.
+근거는 `release-d71e710/validation-summary.json`, `post-activation.json`, 설치 manifest다.
+네이티브 Windows 한글 조판 검증이나 PR#9 병합을 수행했다는 뜻은 아니다.

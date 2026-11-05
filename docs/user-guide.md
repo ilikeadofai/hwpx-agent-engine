@@ -1108,7 +1108,7 @@ external은 null로 남기되 ZIP payload가 있으면 해시는 제공합니다
 
 구역 직속 문단의 `nodeId`를 먼저 조회하고, 그 문단의 `before` 또는 `after` 위치에 독립 문단과 새 객체를 만듭니다. 원문에 같은 종류의 객체가 없어도 됩니다. 첫 문단이 구역 속성(`secPr`)을 소유하면 그 문단 앞에는 삽입할 수 없습니다. 표 셀·각주·글상자 안을 기준으로 한 새 객체 삽입은 지원하지 않습니다.
 
-다음은 각 명령의 `params` 예시입니다. MCP 도구 이름은 각각 `table_insert`, `image_insert`, `equation_insert`, `equation_measure`, `table_delete`이며 `expectedVersion`을 현재 버전으로 지정합니다. CLI·JSONL에서는 점이 들어간 명령 이름을 씁니다.
+다음은 각 명령의 `params` 예시입니다. MCP 도구 이름은 각각 `table_insert`, `image_insert`, `equation_insert`, `equation_measure`, `table_delete`입니다. 삽입·삭제에는 `expectedVersion`을 현재 버전으로 지정합니다. 문서 없는 읽기 조회인 `equation_measure`에는 `expectedVersion`이 필요하지 않습니다. CLI·JSONL에서는 점이 들어간 명령 이름을 씁니다.
 
 ```json
 {"target":"기준 문단 nodeId","position":"after","rows":2,"columns":2,"width":28000,"rowHeight":2400,"cells":[["방법","결과"],["정확값","1/3"]]}
@@ -1132,7 +1132,7 @@ external은 null로 남기되 ZIP payload가 있으면 해시는 제공합니다
 {"script":"a over b","baseUnit":1000}
 ```
 
-`equation.measure`는 `equation.insert`에 넘길 상자 크기를 설정된 격리 rhwp 렌더러로 미리 재어 봅니다. `script`는 `equation.insert`와 똑같은 HWP 문법 제한을 통과해야 하고, `baseUnit`은 기본 `1000`이며 `1..=1_000_000`입니다. 응답의 `width`·`height`(HWPUNIT)를 그대로 `equation.insert`에 넣을 수 있습니다. 이 값은 rhwp 0.8.7 기준의 렌더러 일치 제안이며 한컴오피스 조판과 같다는 보증이 아니고(`nativeComparison: "not_checked"`), 추정값으로 대체하지도 않습니다. 문서를 열 필요가 없고 문서 바이트·revision·이력·스냅샷을 바꾸지 않습니다. 렌더러가 설정되지 않았으면 `RENDERER_UNAVAILABLE`(`renderer_not_configured`)로 실패합니다.
+`equation.measure`는 `equation.insert`에 넘길 상자 크기를 설정된 격리 rhwp 렌더러로 미리 재어 봅니다. `script`는 `equation.insert`와 똑같은 HWP 문법 제한을 통과해야 하고, `baseUnit`은 기본 `1000`이며 `1..=1_000_000`입니다. 기본 `baseUnit=1000`으로 측정한 응답의 `width`·`height`(HWPUNIT)를 그대로 `equation.insert`에 넣을 수 있습니다. 현재 `equation.insert`는 `baseUnit=1000`으로 생성하므로, 다른 단위로 측정한 값만 넘겨도 그 단위가 삽입 속성에 자동 반영되지는 않습니다. 이 값은 rhwp 0.8.7 기준의 렌더러 일치 제안이며 한컴오피스 조판과 같다는 보증이 아니고(`nativeComparison: "not_checked"`), 추정값으로 대체하지도 않습니다. 문서를 열 필요가 없고 문서 바이트·revision·이력·스냅샷을 바꾸지 않습니다. 렌더러가 설정되지 않았으면 `RENDERER_UNAVAILABLE`(`renderer_not_configured`)로 실패합니다.
 
 치수 단위는 모두 HWPUNIT(1/7200인치)입니다. 그림·수식의 `width`와 `height`, 표의 `width`와 `rowHeight`는 각각 `1..=1_000_000`이며 각 열 너비도 양수여야 합니다. 긴 셀 내용의 실제 높이와 페이지 나눔은 문서 프로그램이 재계산합니다.
 

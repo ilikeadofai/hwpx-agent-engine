@@ -2,6 +2,27 @@
 
 이 문서는 다른 세션에서 기존 보고서 HWPX를 수정할 때 사용할 로컬 실행 경로와 절차다. 개발 작업과 실제 보고서 본문 수정은 분리한다.
 
+## 현재 설치 상태 (2026-11-05)
+
+설치 소스는 `d71e710bfd18ca1ccf02c6fb18357b126cb2debd`이며, 릴리스 빌드의 명령은
+66개다. 실제 버전 폴더는
+`/home/mattc/.local/lib/hwpx-agent-engine/20261105-d71e710b-runtime/bin`이고 아래의
+안정된 실행 경로들이 이 폴더를 가리킨다. 새 서버 프로세스 또는 클라이언트 재연결부터
+새 도구 목록을 사용한다. 기존 서버 프로세스는 자동으로 종료하거나 교체하지 않았다.
+
+- 새 수식의 크기는 문서 없는 조회 `equation.measure`로 먼저 얻고, 반환된 `width`와
+  `height`를 `equation.insert`에 넣을 수 있다. 기본 `baseUnit=1000` 기준이며, 조회에는
+  `expectedVersion`이 필요 없다. 실제 삽입에는 현재 문서의 `expectedVersion`이 필요하다.
+- `paragraph.format`은 기존 `breakSetting`의 `keepWithNext`·`keepLines`·`widowOrphan`·
+  `pageBreakBefore`를 바꿀 수 있다. 누락된 구조는 만들지 않는다. rhwp 0.8.7에서 실제로
+  반영되는 것은 `pageBreakBefore`이며 그림-캡션 묶임은 아직 보장하지 않는다.
+- `/tmp`에서 모든 `HAE_*` 변수를 제거한 CLI 22단계, 앱 폰트/렌더러 탐색, 실제 PNG,
+  정확한 Undo·프로젝트 재열기, strict 도구 66개, 새 기능 MCP 47개·기존 MCP 146개를
+  통과했다. 바이너리·폰트 8개 해시를 대조했고 이전 버전 폴더도 보관했다.
+
+근거: `spikes/work/perfection-20261105/release-d71e710/validation-summary.json`과
+설치 폴더 상위의 `manifest.json`. Windows 한글 열기·저장·재열기는 여전히 미확인이다.
+
 ## 실행 파일
 
 로컬 설치 후 사용할 절대 경로:
@@ -84,7 +105,7 @@ document.inspect / element.query / element.get으로 구조와 현재 내용을 
 
 ## 새 객체 생성 설치 갱신 (2026-10-19)
 
-현재 설치 소스는 `6c332ea6895747038e89a84273f4afa8976ee177`이며 릴리스 빌드다. 명령은 65개다. 다른 세션에서 이미 서버를 실행 중이면 작업을 먼저 내보내거나 프로젝트로 저장한 다음 `/home/mattc/.local/bin/hae-mcp`로 다시 연결해야 네 새 도구가 노출된다.
+당시 설치 소스는 `6c332ea6895747038e89a84273f4afa8976ee177`이며 릴리스 빌드다. 명령은 65개다. 다른 세션에서 이미 서버를 실행 중이면 작업을 먼저 내보내거나 프로젝트로 저장한 다음 `/home/mattc/.local/bin/hae-mcp`로 다시 연결해야 네 새 도구가 노출된다.
 
 새 표·그림·수식 생성 및 표 삭제의 전체 관문은 Rust 935 + 명시 실행한 렌더러 13 = 948 passed, Python 33 passed다. 설치본의 실제 MCP 시나리오 155개 검증, 환경변수 없이 실행한 CLI 20단계, doctor 및 strict 도구 65개 검사를 통과했다. Undo/Redo와 프로젝트 재열기 뒤 ID 집합·대상 메타데이터도 비교했다.
 
