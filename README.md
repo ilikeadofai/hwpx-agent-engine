@@ -146,6 +146,7 @@ codex mcp add hwpx-engine \
 ## 7. 문서 링크
 
 - 사용 안내서: [docs/user-guide.md](docs/user-guide.md)
+- 시험 실행·공개/로컬 자료 경계: [docs/testing.md](docs/testing.md)
 - 변경 이력: [CHANGELOG.md](CHANGELOG.md)
 - 설계서: [0.3 설계서](docs/superpowers/specs/2026-10-18-hwpx-engine-0.3-design.md) · [0.2 설계서](docs/superpowers/specs/2026-10-18-hwpx-engine-0.2-design.md) · [0.1 설계서](docs/superpowers/specs/2026-10-16-hwpx-engine-0.1-design.md)
 - 검증 기록: [0.3 계약 검토 후속 검증](docs/decisions/0.3-contract-followup.md) · [0.3 최종 통합 검증](docs/decisions/0.3-final-verification.md)

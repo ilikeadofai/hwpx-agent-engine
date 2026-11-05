@@ -41,15 +41,25 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           bwrap --ro-bind / / --unshare-all true
 
+      - name: clean checkout has no ignored test inputs
+        run: |
+          test ! -e spikes/work
+          test ! -e spikes/vendor
+
       # scripts/check.sh runs, in order: cargo fmt --check, clippy -D warnings,
       # build of hae-raster, scripts/tests (python unittest) and cargo test --workspace.
       # There is no rhwp binary in CI (spikes/vendor is not tracked), so check.sh prints
-      # "RENDERER: unavailable" and explicitly SKIPs the 13 real renderer tests
-      # (4 executor preview + 9 adapter). A green run does not prove rendering.
+      # "RENDERER: unavailable" and explicitly SKIPs the 15 real renderer tests
+      # (4 executor preview + 1 equation measurement + 10 adapter). A green run does not prove rendering.
       - name: scripts/check.sh (renderer unavailable)
         env:
           HAE_RHWP: ${{ github.workspace }}/spikes/vendor/rhwp-src/target/release/rhwp
         run: bash scripts/check.sh
+
+      - name: default tests did not create an ignored input tree
+        run: |
+          test ! -e spikes/work
+          test ! -e spikes/vendor
 
       - name: Python oracle
         run: python3 -m unittest discover -s tests/oracle
@@ -59,15 +69,9 @@ jobs:
       # which exist on a hosted runner. Run it locally; the result belongs to the release gate.
 
   windows:
-    name: windows (build only)
+    name: windows (test compile and portable core)
     runs-on: windows-latest
     timeout-minutes: 60
-    # Not yet confirmed: no Windows toolchain was available when this workflow was written.
-    # Locally only `cargo check --workspace --target x86_64-pc-windows-gnu` passed (the
-    # mingw dlltool/linker needed for a real build is missing there), see
-    # docs/superpowers/plans/2026-10-18-0.3-feature-backlog.md (Windows build milestone, 7e008c1).
-    # Remove continue-on-error once this job has been green on a real runner.
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
 
@@ -75,8 +79,16 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      # Build only. Windows has no sandboxed preview (renderer isolation fails closed with
-      # RENDERER_UNAVAILABLE(sandbox_unverified)), and the Windows tests were only
-      # compile-checked so far, so they are not run here.
-      - name: cargo build --workspace
-        run: cargo build --workspace
+      # Compile every test target. This also covers Windows-only branches that
+      # a normal workspace build never compiles.
+      - name: cargo test --workspace --no-run
+        run: cargo test --workspace --no-run
+
+      # These crates do not use the project publication/sync path. The full
+      # Windows save/lock suite remains separate while issues #1/#8 are open.
+      - name: portable core tests
+        run: cargo test -p hae-model -p hae-edit -p hae-verify -p hae-package -p hae-zip -p hae-xml -p hae-hwp5
+
+      # Test-helper path conversion must not widen the product's accepted roots.
+      - name: Windows root policy
+        run: cargo test -p hae-exec --test path_policy

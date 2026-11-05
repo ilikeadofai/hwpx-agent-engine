@@ -1,3 +1,5 @@
+mod common;
+
 use hae_diag::{Code, Limits};
 use hae_exec::SessionExecutor;
 use hae_model::{Document, Kind};
@@ -21,11 +23,7 @@ impl Case {
         Self::with(SOURCE)
     }
     fn with(source: &[u8]) -> Self {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../spikes/work/tables/test-runs")
-            .join(hae_model::new_id("run-").unwrap());
-        fs::create_dir_all(&root).unwrap();
-        let root = root.canonicalize().unwrap();
+        let root = common::temp_dir("hae-tables-");
         fs::write(root.join("in.hwpx"), source).unwrap();
         let mut exec = SessionExecutor::new(&root, &root, Limits::default()).unwrap();
         assert!(
@@ -608,19 +606,35 @@ fn native_layout_height_structure_commands_preserve_other_axis_and_undo() {
     }
 }
 
-/// Local-only: never embeds or copies a user's input into the public fixtures.
-#[test]
-fn local_native_document_columns_and_undo_when_present() {
+/// The explicit local path is passed to the product unchanged (an absolute
+/// plain path is required); it is not canonicalized or stripped here.
+fn local_table_document() -> PathBuf {
     let path = std::env::var_os("HAE_LOCAL_TABLE_DOCUMENT")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../../spikes/work/stage4-e2e/inputs/04_complex.hwpx")
+            panic!(
+                "local table tests are ignored by default; set HAE_LOCAL_TABLE_DOCUMENT \
+                 to the local .hwpx and run with --ignored"
+            )
         });
-    if !path.is_file() {
-        eprintln!("SKIP: optional local table document absent");
-        return;
-    }
+    assert!(
+        path.is_absolute(),
+        "HAE_LOCAL_TABLE_DOCUMENT must be an absolute plain path: {}",
+        path.display()
+    );
+    assert!(
+        path.is_file(),
+        "HAE_LOCAL_TABLE_DOCUMENT must be an existing file: {}",
+        path.display()
+    );
+    path
+}
+
+/// Local-only: never embeds or copies a user's input into the public fixtures.
+#[test]
+#[ignore = "local table document: set HAE_LOCAL_TABLE_DOCUMENT and run with --ignored"]
+fn local_native_document_columns_and_undo_when_present() {
+    let path = local_table_document();
     let source = fs::read(path).unwrap();
     let mut s = Case::with(&source);
     let tables = s

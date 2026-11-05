@@ -1,5 +1,7 @@
-//! Local-only discovery/real-dryRun property check. No documents or text logs
-//! are copied into fixtures. Set HAE_EDITABLE_INPUT_DIR to replay other inputs.
+//! Opt-in local-document discovery/dry-run property checks. No documents or
+//! text logs are copied into fixtures and nothing here runs by default.
+mod common;
+
 use hae_diag::{Code, Limits};
 use hae_exec::SessionExecutor;
 use serde_json::{json, Value};
@@ -10,6 +12,58 @@ impl Drop for OutputDir {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
+}
+
+impl OutputDir {
+    fn new(tag: &str) -> Self {
+        Self(common::temp_dir(tag))
+    }
+}
+
+/// Local documents are never part of the checkout. The directory must be an
+/// explicit plain absolute path accepted by the product; it is not
+/// canonicalized or otherwise rewritten here.
+fn local_dir() -> PathBuf {
+    let dir = std::env::var_os("HAE_LOCAL_DOCUMENTS_DIR")
+        .or_else(|| std::env::var_os("HAE_EDITABLE_INPUT_DIR"))
+        .unwrap_or_else(|| {
+            panic!(
+                "local document tests are ignored by default; set HAE_LOCAL_DOCUMENTS_DIR \
+                 (or HAE_EDITABLE_INPUT_DIR) and run with --ignored"
+            )
+        });
+    let path = PathBuf::from(dir);
+    assert!(
+        path.is_absolute(),
+        "HAE_LOCAL_DOCUMENTS_DIR must be an absolute plain path: {}",
+        path.display()
+    );
+    assert!(
+        path.is_dir(),
+        "HAE_LOCAL_DOCUMENTS_DIR must be an existing directory: {}",
+        path.display()
+    );
+    path
+}
+
+fn local_stage4_dir() -> PathBuf {
+    let dir = std::env::var_os("HAE_LOCAL_STAGE4_DIR").unwrap_or_else(|| {
+        panic!(
+            "stage4 replay is ignored by default; set HAE_LOCAL_STAGE4_DIR and run with --ignored"
+        )
+    });
+    let path = PathBuf::from(dir);
+    assert!(
+        path.is_absolute(),
+        "HAE_LOCAL_STAGE4_DIR must be an absolute plain path: {}",
+        path.display()
+    );
+    assert!(
+        path.join("inputs").is_dir() && path.join("runs").is_dir(),
+        "HAE_LOCAL_STAGE4_DIR must contain inputs/ and runs/: {}",
+        path.display()
+    );
+    path
 }
 
 fn query(exec: &mut SessionExecutor, command: &str, params: Value) -> Value {
@@ -27,26 +81,17 @@ fn query(exec: &mut SessionExecutor, command: &str, params: Value) -> Value {
 }
 
 #[test]
+#[ignore = "local documents: set HAE_LOCAL_DOCUMENTS_DIR (or HAE_EDITABLE_INPUT_DIR) and run with --ignored"]
 fn local_documents_advertised_spans_match_real_dry_runs() {
-    let explicit = std::env::var_os("HAE_EDITABLE_INPUT_DIR");
-    let input = explicit.as_ref().map(PathBuf::from).unwrap_or_else(|| {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../spikes/work/stage4-e2e/inputs")
-    });
-    if !input.is_dir() && explicit.is_none() {
-        eprintln!("SKIP local document property check: optional inputs absent");
-        return;
-    }
-    let input = input.canonicalize().expect("input directory must exist");
+    let input = local_dir();
     let mut paths: Vec<_> = fs::read_dir(&input)
         .unwrap()
         .map(|e| e.unwrap().path())
         .filter(|p| p.extension().is_some_and(|ext| ext == "hwpx"))
         .collect();
     paths.sort();
-    assert!(!paths.is_empty(), "no .hwpx inputs");
-    let output =
-        OutputDir(std::env::temp_dir().join(hae_model::new_id("hae-capabilities-").unwrap()));
-    fs::create_dir(&output.0).unwrap();
+    assert!(!paths.is_empty(), "no .hwpx inputs in {}", input.display());
+    let output = OutputDir::new("hae-capabilities-");
     let (mut nodes, mut paragraphs, mut spans_checked, mut rejects, mut formats, mut cells) =
         (0, 0, 0, 0, 0, 0);
     let mut largest_page = 0;
@@ -219,28 +264,20 @@ fn local_documents_advertised_spans_match_real_dry_runs() {
 }
 
 // Each actual edit crosses the independent verification gate, then Undo must
-// restore the complete original ZIP bytes. Missing local documents are optional.
+// restore the complete original ZIP bytes. This runs only when the local
+// document directory is explicitly configured.
 #[test]
+#[ignore = "local documents: set HAE_LOCAL_DOCUMENTS_DIR (or HAE_EDITABLE_INPUT_DIR) and run with --ignored"]
 fn v02_all_local_control_paragraphs_empty_paragraphs_and_complex_cells_undo_exactly() {
-    let input = std::env::var_os("HAE_EDITABLE_INPUT_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../spikes/work/stage4-e2e/inputs")
-        });
-    if !input.is_dir() {
-        eprintln!("SKIP v02 local property: optional inputs absent");
-        return;
-    }
-    let input = input.canonicalize().unwrap();
-    let out =
-        OutputDir(std::env::temp_dir().join(hae_model::new_id("hae-v02-properties-").unwrap()));
-    fs::create_dir(&out.0).unwrap();
+    let input = local_dir();
+    let out = OutputDir::new("hae-v02-properties-");
     let mut paths: Vec<_> = fs::read_dir(&input)
         .unwrap()
         .map(|e| e.unwrap().path())
         .filter(|p| p.extension().is_some_and(|e| e == "hwpx"))
         .collect();
     paths.sort();
+    assert!(!paths.is_empty(), "no .hwpx inputs in {}", input.display());
     let (mut controls, mut empty, mut multi, mut merged, mut undo) = (0, 0, 0, 0, 0);
     let mut field_rejected = 0;
     let (mut control_success, mut cell_success, mut control_rejected, mut cell_rejected) =
@@ -370,16 +407,11 @@ fn resolve_local_reference(
 }
 
 #[test]
+#[ignore = "local stage4 evidence: set HAE_LOCAL_STAGE4_DIR and run with --ignored"]
 fn v02_retry_24_recorded_stage4_rejections_and_undo_exactly() {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../spikes/work/stage4-e2e");
-    if !root.join("inputs").is_dir() || !root.join("runs").is_dir() {
-        eprintln!("SKIP stage4 retry: optional local evidence absent");
-        return;
-    }
-    let root = root.canonicalize().unwrap();
+    let root = local_stage4_dir();
     let input = root.join("inputs");
-    let out = OutputDir(std::env::temp_dir().join(hae_model::new_id("hae-v02-retry-").unwrap()));
-    fs::create_dir(&out.0).unwrap();
+    let out = OutputDir::new("hae-v02-retry-");
     let (mut seen, mut retried, mut expanded, mut excluded) = (0, 0, 0, 0);
     let mut field_rejected = 0;
     let mut no_fragment_rejected = 0;

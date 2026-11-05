@@ -1,17 +1,17 @@
 //! `bookmark.list` and `memo.list`: marker discovery on synthetic fixtures, the
-//! local real memo input, cursor/scope rules, and byte-identity checks (a query
-//! must never change the document).
+//! opt-in local real memo input, cursor/scope rules, and byte-identity checks (a
+//! query must never change the document).
+mod common;
+
 use hae_diag::{Code, Limits};
 use hae_exec::{command_describe, CommandCategory, ResponseEnvelope, SessionExecutor};
 use serde_json::{json, Value};
-use std::{fs, path::Path, path::PathBuf};
+use std::{fs, path::PathBuf};
 
 struct Tmp(PathBuf);
 impl Tmp {
     fn new(tag: &str) -> Self {
-        let p = std::env::temp_dir().join(hae_model::new_id(tag).unwrap());
-        fs::create_dir(&p).unwrap();
-        Self(p)
+        Self(common::temp_dir(tag))
     }
 }
 impl Drop for Tmp {
@@ -20,24 +20,44 @@ impl Drop for Tmp {
     }
 }
 
-fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
 fn fixture_path(rel: &str) -> PathBuf {
-    root().join(rel).canonicalize().expect("fixture must exist")
+    common::fixture(rel)
 }
 
-/// The complex local input is not part of the repository, so tests that need it
-/// skip when it is absent (same rule as `tables.rs`).
-fn local_complex() -> Option<PathBuf> {
-    let p = root().join("spikes/work/stage4-e2e/inputs/04_complex.hwpx");
-    if p.is_file() {
-        Some(p.canonicalize().unwrap())
-    } else {
-        eprintln!("SKIP: optional local complex document absent");
-        None
-    }
+/// Local documents are never part of the checkout. The directory must be an
+/// explicit plain absolute path accepted by the product; it is not
+/// canonicalized or otherwise rewritten here.
+fn local_dir() -> PathBuf {
+    let dir = std::env::var_os("HAE_LOCAL_DOCUMENTS_DIR")
+        .or_else(|| std::env::var_os("HAE_EDITABLE_INPUT_DIR"))
+        .unwrap_or_else(|| {
+            panic!(
+                "local document tests are ignored by default; set HAE_LOCAL_DOCUMENTS_DIR \
+                 (or HAE_EDITABLE_INPUT_DIR) and run with --ignored"
+            )
+        });
+    let path = PathBuf::from(dir);
+    assert!(
+        path.is_absolute(),
+        "HAE_LOCAL_DOCUMENTS_DIR must be an absolute plain path: {}",
+        path.display()
+    );
+    assert!(
+        path.is_dir(),
+        "HAE_LOCAL_DOCUMENTS_DIR must be an existing directory: {}",
+        path.display()
+    );
+    path
+}
+
+fn local_document(name: &str) -> PathBuf {
+    let path = local_dir().join(name);
+    assert!(
+        path.is_file(),
+        "local document missing: {} (from HAE_LOCAL_DOCUMENTS_DIR)",
+        path.display()
+    );
+    path
 }
 
 const HEADER: &str = r##"<?xml version="1.0" encoding="UTF-8" standalone="yes" ?><hh:head xmlns:hh="http://www.hancom.co.kr/hwpml/2011/head" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" version="1.2" secCnt="1"><hh:refList><hh:charProperties itemCnt="1"><hh:charPr id="0"/></hh:charProperties><hh:paraProperties itemCnt="1"><hh:paraPr id="0"><hh:align horizontal="LEFT" vertical="BASELINE"/><hh:lineSpacing type="PERCENT" value="160"/></hh:paraPr></hh:paraProperties><hh:styles itemCnt="1"><hh:style id="0"/></hh:styles><hh:borderFills itemCnt="1"><hh:borderFill id="1"><hh:leftBorder type="SOLID"/><hh:rightBorder type="SOLID"/><hh:topBorder type="SOLID"/><hh:bottomBorder type="SOLID"/></hh:borderFill></hh:borderFills><hh:memoProperties itemCnt="2"><hh:memoPr id="7" width="15024" lineWidth="1" lineType="SOLID" lineColor="#000000" fillColor="#CCFF99" activeColor="#FFFF99" memoType="NOMAL"/><hh:memoPr id="8" width="14000" lineWidth="0.6mm" lineType="DOT" lineColor="#C0504D" fillColor="#FDE9E9" activeColor="#F6D8D8" memoType="NORMAL"/></hh:memoProperties></hh:refList></hh:head>"##;
@@ -94,8 +114,27 @@ fn memo_section() -> String {
     )
 }
 
+/// Two field memos anchored in one paragraph; the second is a reply to the
+/// first through `Contents/memoExtended.xml`. The second shape id (65535)
+/// names no `hh:memoPr` in the header.
+fn reply_memo_section() -> String {
+    let first = memo_field("memo1", 4, "홍길동", "7", false, "첫째 문단.|둘째 문단.");
+    let second = memo_field("memo2", 5, "이순신", "65535", false, "짧은 메모.");
+    let anchor = p(1, &format!("<hp:t>메모가 달린 자리 </hp:t>{first}{second}"));
+    let plain = p(2, "<hp:t>메모 없는 문단</hp:t>");
+    format!(
+        r#"<hs:sec xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core">{anchor}{plain}<hp:p id="9" paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0"><hp:t>편집 대상 문단</hp:t></hp:run><hp:linesegarray><hp:lineseg textpos="0"/></hp:linesegarray></hp:p></hs:sec>"#
+    )
+}
+
 /// Rebuild the minimal valid base package with the given section/header.
 fn hwpx(section: &str, header: &str) -> Vec<u8> {
+    hwpx_with_entries(section, header, &[])
+}
+
+/// Rebuild the minimal valid base package and add extra package entries (for
+/// example `Contents/memoExtended.xml` reply links).
+fn hwpx_with_entries(section: &str, header: &str, extra: &[(&str, &str)]) -> Vec<u8> {
     let base = include_bytes!("../../../tests/fixtures/adversarial/valid_base.hwpx").to_vec();
     let limits = Limits::default();
     let archive = hae_zip::Archive::open(base, &limits).unwrap();
@@ -112,6 +151,13 @@ fn hwpx(section: &str, header: &str) -> Vec<u8> {
             }
             _ => {}
         }
+    }
+    for (name, body) in extra {
+        plan.push(hae_zip::OutEntry::Add {
+            name: (*name).to_string(),
+            payload: std::sync::Arc::from(body.as_bytes()),
+            method: 0,
+        });
     }
     hae_zip::write(&archive, &plan).unwrap()
 }
@@ -635,15 +681,105 @@ fn memo_list_answer_is_empty_for_a_document_without_memos() {
     assert_eq!(result["total"], 0);
 }
 
+#[test]
+fn memo_list_reports_two_synthetic_memos_and_a_reply() {
+    let dir = Tmp::new("hae-memo-reply-");
+    let bytes = hwpx_with_entries(
+        &reply_memo_section(),
+        HEADER,
+        &[(
+            "Contents/memoExtended.xml",
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes" ?><he:memosEx xmlns:he="http://www.hancom.co.kr/hwpml/2011/head"><he:memo id="9005" parentId="9004"/></he:memosEx>"#,
+        )],
+    );
+    let (mut exec, source) = open(&dir, &bytes, "reply.hwpx");
+    let original = fs::read(&source).unwrap();
+
+    let before = dir.0.join("before.hwpx");
+    assert!(
+        exec.call("document.export", json!({ "path": before }), None, false)
+            .ok
+    );
+    assert_eq!(fs::read(&before).unwrap(), original);
+
+    let result = query(&mut exec, "memo.list", json!({}));
+    assert_eq!(result["revision"], 0);
+    assert_eq!(result["total"], 2);
+    assert_eq!(result["nextCursor"], Value::Null);
+    let memos = result["memos"].as_array().unwrap();
+    assert_eq!(memos.len(), 2);
+
+    let first = &memos[0];
+    assert_eq!(first["source"], "field");
+    assert_eq!(first["id"], "memo1");
+    assert_eq!(first["beginId"], "9004");
+    assert_eq!(first["fieldId"], "777");
+    assert_eq!(first["number"], 4);
+    assert_eq!(first["rawNumber"], "4");
+    assert_eq!(first["author"], "홍길동");
+    assert_eq!(first["createdAt"], "2026-10-17T20:09:54Z");
+    assert_eq!(first["memoShapeIdRef"], "7");
+    assert_eq!(first["shape"]["memoType"], "NOMAL");
+    assert_eq!(first["shape"]["fillColor"], "#CCFF99");
+    assert!(first["hidden"].is_null());
+    assert_eq!(first["paragraphCount"], 2);
+    assert_eq!(first["text"], "첫째 문단.\n둘째 문단.");
+    assert_eq!(first["paragraphs"][0]["text"], "첫째 문단.");
+    assert_eq!(first["paragraphs"][1]["text"], "둘째 문단.");
+    assert!(first["parentBeginId"].is_null());
+
+    let second = &memos[1];
+    assert_eq!(second["source"], "field");
+    assert_eq!(second["id"], "memo2");
+    assert_eq!(second["beginId"], "9005");
+    assert_eq!(second["author"], "이순신");
+    assert_eq!(second["number"], 5);
+    assert_eq!(second["rawNumber"], "5");
+    assert_eq!(second["paragraphCount"], 1);
+    assert_eq!(second["text"], "짧은 메모.");
+    assert_eq!(second["paragraphs"][0]["text"], "짧은 메모.");
+    // `MemoShapeIDRef=65535` names no hh:memoPr: the raw value is kept and the
+    // resolved shape stays null.
+    assert_eq!(second["memoShapeIdRef"], "65535");
+    assert!(second["shape"].is_null());
+    // `Contents/memoExtended.xml` names 9004 as the parent of 9005.
+    assert_eq!(second["parentBeginId"], first["beginId"]);
+    assert_eq!(second["parentBeginId"], "9004");
+
+    // Both memos hang off the same paragraph and each offset addresses that
+    // memo's control placeholder in the paragraph text.
+    let anchor = first["paragraphNodeId"].as_str().unwrap();
+    assert_eq!(second["paragraphNodeId"], first["paragraphNodeId"]);
+    let holder = query(&mut exec, "element.get", json!({ "target": anchor }));
+    let text = holder["text"].as_str().unwrap();
+    for memo in memos {
+        let offset = memo["graphemeOffset"].as_u64().unwrap() as usize;
+        assert_eq!(text.chars().nth(offset), Some('\u{FFFC}'), "{offset}");
+    }
+
+    let after = dir.0.join("after.hwpx");
+    assert!(
+        exec.call("document.export", json!({ "path": after }), None, false)
+            .ok
+    );
+    assert_eq!(fs::read(&after).unwrap(), original);
+    assert_eq!(exec.current_revision().unwrap(), 0);
+    assert_eq!(
+        exec.call("history.undo", json!({}), Some(0), false)
+            .diagnostics[0]
+            .code,
+        Code::HistoryEmpty
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Real local input and cross-cutting rules
 // ---------------------------------------------------------------------------
 
 #[test]
+#[ignore = "local documents: set HAE_LOCAL_DOCUMENTS_DIR (or HAE_EDITABLE_INPUT_DIR) and run with --ignored"]
 fn real_memo_document_lists_both_memos_and_preserves_the_bytes() {
-    let Some(doc) = local_complex() else {
-        return;
-    };
+    let doc = local_document("04_complex.hwpx");
     let original = fs::read(&doc).unwrap();
     let dir = Tmp::new("hae-memo-real-");
     let mut exec = SessionExecutor::new(doc.parent().unwrap(), &dir.0, Limits::default()).unwrap();
@@ -784,25 +920,18 @@ fn annotation_queries_registry_policies_schemas_and_names() {
     }
 }
 
+/// Human inspection output only; this function has no assertions and is not
+/// coverage. The local document is read only when deliberately opted in.
 #[test]
+#[ignore = "human diagnostics: set HAE_LOCAL_DOCUMENTS_DIR (or HAE_EDITABLE_INPUT_DIR) and run with --ignored"]
 fn print_real_document_annotation_summaries() {
-    for (name, path) in [
-        (
-            "04_complex.hwpx",
-            "spikes/work/stage4-e2e/inputs/04_complex.hwpx",
-        ),
+    for (name, doc) in [
+        ("04_complex.hwpx", local_document("04_complex.hwpx")),
         (
             "research-school-plan-reference.hwpx",
-            "tests/fixtures/corpus/research-school-plan-reference.hwpx",
+            fixture_path("tests/fixtures/corpus/research-school-plan-reference.hwpx"),
         ),
     ] {
-        let doc = match name {
-            "04_complex.hwpx" => local_complex(),
-            _ => Some(fixture_path(path)),
-        };
-        let Some(doc) = doc else {
-            continue;
-        };
         let dir = Tmp::new("hae-annotations-print-");
         let mut exec =
             SessionExecutor::new(doc.parent().unwrap(), &dir.0, Limits::default()).unwrap();

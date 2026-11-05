@@ -1,6 +1,7 @@
-//! Local-only text.replaceAll property check on the real stage-4 user documents.
-//! Nothing read here is copied into fixtures or logs: only counts are printed.
-//! Missing inputs skip the test. HAE_EDITABLE_INPUT_DIR replays other inputs.
+//! Opt-in text.replaceAll property check on local user documents. Nothing read
+//! here is copied into fixtures or logs: only counts are printed. The test is
+//! ignored by default and needs HAE_LOCAL_DOCUMENTS_DIR (or the compatibility
+//! name HAE_EDITABLE_INPUT_DIR).
 //!
 //! For several words that really occur in each document the expected result is
 //! computed here from the original paragraph texts (plain leftmost,
@@ -8,6 +9,8 @@
 //! paragraph by paragraph. Matches the engine reports as skipped are excluded
 //! from the expectation by their reported location; every other match must be
 //! replaced. Undo must restore the original ZIP bytes exactly.
+mod common;
+
 use hae_diag::Limits;
 use hae_exec::SessionExecutor;
 use serde_json::{json, Value};
@@ -19,6 +22,32 @@ impl Drop for OutputDir {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
+}
+
+/// Local documents are never part of the checkout. The directory must be an
+/// explicit plain absolute path accepted by the product; it is not
+/// canonicalized or otherwise rewritten here.
+fn local_dir() -> PathBuf {
+    let dir = std::env::var_os("HAE_LOCAL_DOCUMENTS_DIR")
+        .or_else(|| std::env::var_os("HAE_EDITABLE_INPUT_DIR"))
+        .unwrap_or_else(|| {
+            panic!(
+                "local document tests are ignored by default; set HAE_LOCAL_DOCUMENTS_DIR \
+                 (or HAE_EDITABLE_INPUT_DIR) and run with --ignored"
+            )
+        });
+    let path = PathBuf::from(dir);
+    assert!(
+        path.is_absolute(),
+        "HAE_LOCAL_DOCUMENTS_DIR must be an absolute plain path: {}",
+        path.display()
+    );
+    assert!(
+        path.is_dir(),
+        "HAE_LOCAL_DOCUMENTS_DIR must be an existing directory: {}",
+        path.display()
+    );
+    path
 }
 
 fn ok(exec: &mut SessionExecutor, command: &str, params: Value) -> Value {
@@ -93,30 +122,17 @@ fn choose_words(paragraphs: &[String]) -> Vec<String> {
 }
 
 #[test]
+#[ignore = "local documents: set HAE_LOCAL_DOCUMENTS_DIR (or HAE_EDITABLE_INPUT_DIR) and run with --ignored"]
 fn local_documents_replace_all_matches_independent_expectation_and_undoes_exactly() {
-    let input = std::env::var_os("HAE_EDITABLE_INPUT_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../spikes/work/stage4-e2e/inputs")
-        });
-    if !input.is_dir() {
-        eprintln!("SKIP replaceAll local property: optional inputs absent");
-        return;
-    }
-    let input = input.canonicalize().unwrap();
-    let out =
-        OutputDir(std::env::temp_dir().join(hae_model::new_id("hae-replace-all-local-").unwrap()));
-    fs::create_dir(&out.0).unwrap();
+    let input = local_dir();
+    let out = OutputDir(common::temp_dir("hae-replace-all-local-"));
     let mut paths: Vec<_> = fs::read_dir(&input)
         .unwrap()
         .map(|e| e.unwrap().path())
         .filter(|p| p.extension().is_some_and(|e| e == "hwpx"))
         .collect();
     paths.sort();
-    if paths.is_empty() {
-        eprintln!("SKIP replaceAll local property: no .hwpx inputs");
-        return;
-    }
+    assert!(!paths.is_empty(), "no .hwpx inputs in {}", input.display());
     let replacements = ["교체&<>\"", "", "ＸＹ"];
     let (mut runs, mut found, mut replaced, mut skipped, mut scoped, mut refused, mut undo) =
         (0, 0, 0, 0, 0, 0, 0);
