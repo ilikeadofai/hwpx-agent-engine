@@ -13,6 +13,7 @@ use hae_render_rhwp::sandbox::TempDir;
 use hae_render_rhwp::unsandboxed::ALLOW_ENV;
 use hae_render_rhwp::{AdapterConfig, RenderRequest, RhwpAdapter};
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
 fn set(key: &str, value: &str) {
@@ -99,6 +100,17 @@ fn environment_values_win_and_a_disabled_search_refuses_cleanly() {
     // 4. An unsandboxed Windows opt-in changes nothing on Linux: an
     //    unverifiable bubblewrap still refuses, and the reason says the
     //    switch is Windows-only.
+    // The preceding disabled-discovery check cleared HAE_RHWP. Supply an
+    // executable owned by this test so the isolation checks work in a clean
+    // checkout with no renderer on PATH or in a vendor directory.
+    let renderer = work.path().join("rhwp-discovery-standin");
+    fs::write(
+        &renderer,
+        b"#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then printf 'rhwp vdiscovery-test\\n'; exit 0; fi\nexit 1\n",
+    )
+    .unwrap();
+    fs::set_permissions(&renderer, fs::Permissions::from_mode(0o755)).unwrap();
+    set("HAE_RHWP", &renderer.display().to_string());
     unset(DISCOVERY_ENV);
     set(ALLOW_ENV, "1");
     set("HAE_BWRAP", "/nonexistent/bwrap");
@@ -114,7 +126,7 @@ fn environment_values_win_and_a_disabled_search_refuses_cleanly() {
 
     // 5. The same configuration with a working bwrap gets past the isolation
     //    self-test (proving 4 failed for isolation, not for a typo). What
-    //    happens next depends on whether a renderer is discoverable here, so
+    //    happens next is the deliberately failing stand-in renderer, so
     //    assert only that isolation is no longer the reason.
     set("HAE_BWRAP", "/usr/bin/bwrap");
     let cfg = AdapterConfig::from_env_detailed().expect("explicit values build a config");

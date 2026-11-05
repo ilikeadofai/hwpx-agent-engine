@@ -63,6 +63,20 @@ Cargo target과 TMPDIR는 `/home/mattc/.cache/hwpx-issue7-20261105/` 아래 별�
 디스크 경로다. 로컬 근거는 `spikes/work/perfection-20261105/clean-198a47ef-r2/receipt.json`,
 `issue7-integration/real-renderer-18-summary.json` 및 명령별 로그에 보존했다.
 
+## Hosted Ubuntu에서 발견한 환경 의존성 후속 수정
+
+위 소스의 GitHub Ubuntu 실행은 `hae-render-rhwp/tests/discovery_env.rs`에서
+실패했다. 시험 2단계가 `HAE_RHWP`를 지운 뒤 4·5단계에서 다시 명시하지 않아,
+PATH에 설치된 rhwp가 있는 로컬에서는 통과하고 설치가 없는 hosted runner에서는
+`renderer executable not found`로 실패하는 시험 준비 문제였다.
+
+부모는 같은 기존 시험 바이너리를 깨끗한 소스 디렉터리에서
+`PATH=/usr/bin:/bin`으로 실행해 종료 101을 재현했다. 후속 수정은 시험이 직접
+만든 실행 파일을 4·5단계에 명시하고, bad-bwrap 거절과 good-bwrap 통과 검사를
+유지한다. 수정 후 해당 시험은 일반 실행과 같은 제한 PATH 실행에서 모두 통과했다.
+이는 위 고정 소스의 로컬 성공과 hosted Ubuntu 실패를 함께 기록한 것이다.
+후속 커밋의 전체 CI 결과는 별도 실행으로 확인한다.
+
 ## 실제 Windows MSVC 실행
 
 [GitHub CI의 Windows 작업](https://github.com/ilikeadofai/hwpx-agent-engine/actions/runs/42020109033/job/127220434085)은

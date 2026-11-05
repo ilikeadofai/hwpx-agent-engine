@@ -140,6 +140,9 @@ codex mcp add hwpx-engine \
 | 독립 Python 오라클 (`tests/oracle`) | 종료 0 — **153 passed / 0 failed** |
 | 실제 Windows MSVC CI | 전체 시험 타깃 컴파일, 핵심 7개 크레이트 **424 passed**, 경로 정책 **5 passed** |
 
+Hosted Ubuntu에서는 탐색 시험의 설치 의존성이 드러나 시험 소유 실행 파일로
+후속 수정했습니다. 재현과 검증 범위는 위 검증 기록에 함께 남겼습니다.
+
 37개 ignored는 로컬 자료 시험 19개와 별도 실행하는 실제 렌더러 시험 18개입니다.
 실행·자료 경계는 [시험 안내](docs/testing.md)를 참고하세요. 실제 stdio MCP는 별도
 평가로 기록하며, `37e6dff` 소스의 기존 평가 **146/146**과 새 기능 평가 **47/47**은
