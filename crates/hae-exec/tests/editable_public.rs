@@ -65,6 +65,8 @@ fn public_editing_fixtures_advertised_spans_match_dry_runs() {
     paths.push(common::fixture("tests/fixtures/paragraph/paragraphs.hwpx"));
     let out = common::temp_dir("hae-editable-public-");
     let (mut files, mut paragraphs, mut spans_checked) = (0, 0, 0);
+    let (mut rejected_ranges, mut empty_paragraphs, mut format_dry_runs) = (0, 0, 0);
+    let mut verification_refusals = 0;
     for path in paths {
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
         let original = fs::read(&path).unwrap();
@@ -113,7 +115,17 @@ fn public_editing_fixtures_advertised_spans_match_dry_runs() {
         }
         assert!(!items.is_empty(), "{name}: inspect returned no nodes");
 
+        let queried = exec.call("element.query", json!({}), None, false);
+        assert!(queried.ok, "{name}: {:?}", queried.diagnostics);
+        assert_eq!(queried.result.unwrap()["matches"], json!(items), "{name}");
+        let fixture_paragraphs = paragraphs;
         for item in &items {
+            let edits = item["edits"].as_object().unwrap();
+            assert_eq!(
+                item["editable"],
+                edits.values().any(|edit| edit["available"] == true),
+                "{name}"
+            );
             if item["kind"] != "paragraph" {
                 continue;
             }
@@ -156,6 +168,102 @@ fn public_editing_fixtures_advertised_spans_match_dry_runs() {
                 );
                 spans_checked += 1;
             }
+            if item["textSpansTruncated"] == false {
+                for i in 0..len {
+                    if spans.iter().any(|span| {
+                        span["start"].as_u64().unwrap() <= i && i < span["end"].as_u64().unwrap()
+                    }) {
+                        continue;
+                    }
+                    let crossing = spans
+                        .iter()
+                        .filter_map(|span| span["start"].as_u64())
+                        .filter(|&start| start < i)
+                        .max()
+                        .unwrap_or(i);
+                    for start in std::collections::BTreeSet::from([i, crossing]) {
+                        let response = exec.call(
+                            "text.replace",
+                            json!({"target":node_id,"range":{"start":start,"end":i+1},"text":"X"}),
+                            Some(0),
+                            true,
+                        );
+                        assert!(
+                            !response.ok,
+                            "{name}/{node_id}: unadvertised range {start}..{} accepted",
+                            i + 1
+                        );
+                        let diagnostic = &response.diagnostics[0];
+                        if diagnostic.code == Code::VerifyFailed {
+                            // Discovery advertises the independently verified
+                            // subset. CDATA and field markup can be handled by
+                            // the edit layer yet deliberately refused by the
+                            // independent save gate. Pin its documented
+                            // unsupported reason and stage, not any verifier
+                            // failure (a mismatch/corruption must fail here).
+                            assert_eq!(diagnostic.stage, hae_diag::Stage::Save);
+                            assert_eq!(
+                                diagnostic.reason.as_deref(),
+                                Some("unsupported_verification")
+                            );
+                            rejected_ranges += 1;
+                            verification_refusals += 1;
+                            continue;
+                        }
+                        assert!(
+                            matches!(
+                                diagnostic.code,
+                                Code::RangeCrossesControl
+                                    | Code::UnsupportedContentInRange
+                                    | Code::Unsupported
+                            ),
+                            "{name}/{node_id}: {:?}",
+                            response.diagnostics
+                        );
+                        if diagnostic.code == Code::RangeCrossesControl {
+                            assert_eq!(
+                                diagnostic.detail.as_ref().unwrap()["textSpans"],
+                                item["textSpans"],
+                                "{name}/{node_id}"
+                            );
+                        }
+                        rejected_ranges += 1;
+                    }
+                }
+            }
+            if len == 0 {
+                let response = exec.call(
+                    "text.replace",
+                    json!({"target":node_id,"range":{"start":0,"end":0},"text":"X"}),
+                    Some(0),
+                    true,
+                );
+                assert_eq!(
+                    response.ok,
+                    !spans.is_empty(),
+                    "{name}/{node_id}: empty paragraph: {:?}",
+                    response.diagnostics
+                );
+                empty_paragraphs += 1;
+            }
+            if edits["paragraph.format"]["available"] == true {
+                let alignment = exec.call(
+                    "paragraph.format",
+                    json!({"target":node_id,"alignment":"center"}),
+                    Some(0),
+                    true,
+                );
+                if !alignment.ok {
+                    let spacing = exec.call(
+                        "paragraph.format",
+                        json!({"target":node_id,"lineSpacing":{"kind":"percent","value":160}}),
+                        Some(0),
+                        true,
+                    );
+                    assert!(spacing.ok, "{name}/{node_id}: advertised paragraph.format unavailable: alignment={:?}, spacing={:?}", alignment.diagnostics, spacing.diagnostics);
+                }
+                format_dry_runs += 1;
+            }
             assert_eq!(
                 item["edits"]["text.replace"]["available"],
                 !spans.is_empty()
@@ -168,6 +276,15 @@ fn public_editing_fixtures_advertised_spans_match_dry_runs() {
             );
         }
 
+        assert!(
+            paragraphs > fixture_paragraphs,
+            "{name}: no paragraph inspected"
+        );
+        assert_eq!(
+            fs::read(&path).unwrap(),
+            original,
+            "{name}: source file changed"
+        );
         let after_path = out.join(format!("{files}-after.hwpx"));
         let exported = exec.call(
             "document.export",
@@ -199,8 +316,11 @@ fn public_editing_fixtures_advertised_spans_match_dry_runs() {
     assert_eq!(files, EDITING_FIXTURES.len() + 1);
     assert!(paragraphs > 0, "no paragraph was inspected");
     assert!(spans_checked > 0, "no advertised span was exercised");
+    assert!(rejected_ranges > 0, "no excluded range was checked");
+    assert!(empty_paragraphs > 0, "no empty paragraph was checked");
+    assert!(format_dry_runs > 0, "no format dry run was checked");
     eprintln!(
-        "PUBLIC_EDITING_PROPERTY files={files} paragraphs={paragraphs} advertised_spans={spans_checked}"
+        "PUBLIC_EDITING_PROPERTY files={files} paragraphs={paragraphs} advertised_spans={spans_checked} rejected_ranges={rejected_ranges} verification_refusals={verification_refusals} empty_paragraphs={empty_paragraphs} format_dry_runs={format_dry_runs}"
     );
     let _ = fs::remove_dir_all(&out);
 }

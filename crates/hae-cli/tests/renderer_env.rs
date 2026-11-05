@@ -7,7 +7,7 @@
 //! `RENDERER_UNAVAILABLE(renderer_not_configured)`.
 //!
 //! The rendering tests need the rhwp renderer and bubblewrap; when either is
-//! missing they print a note and skip instead of failing.
+//! missing, explicit execution fails. Real-renderer tests are ignored by default.
 
 use serde_json::{json, Value};
 use std::fs;
@@ -129,16 +129,18 @@ fn run_script_with(
 }
 
 #[test]
+#[ignore = "requires configured rhwp and bubblewrap; scripts/check.sh runs this when the renderer is available"]
 fn preview_renders_page_one_when_hae_rhwp_is_set() {
     let rhwp = rhwp_path();
-    if !rhwp.is_file() || !Path::new(BWRAP).is_file() {
-        eprintln!(
-            "skipping preview_renders_page_one_when_hae_rhwp_is_set: \
-             {} or {BWRAP} is missing",
-            rhwp.display()
-        );
-        return;
-    }
+    assert!(
+        rhwp.is_file(),
+        "configured rhwp is missing: {}",
+        rhwp.display()
+    );
+    assert!(
+        Path::new(BWRAP).is_file(),
+        "bubblewrap is required: {BWRAP}"
+    );
 
     let (_temp, input, output, script) = prepare("render");
     let (code, responses, stderr) = run_script(&input, &output, &script, Some(&rhwp));
@@ -215,10 +217,10 @@ fn preview_without_hae_rhwp_reports_renderer_not_configured() {
 /// can pin deterministically.)
 #[test]
 fn discovery_finds_an_in_tree_renderer_without_hae_rhwp() {
-    if !Path::new(BWRAP).is_file() {
-        eprintln!("skipping discovery_finds_an_in_tree_renderer_without_hae_rhwp: {BWRAP} missing");
-        return;
-    }
+    assert!(
+        Path::new(BWRAP).is_file(),
+        "bubblewrap is required: {BWRAP}"
+    );
     let (temp, input, output, script) = prepare("discovery-devtree");
     // SVG only: the PNG worker beside the `hae` binary may not be built when
     // this test file runs on its own.
@@ -296,10 +298,10 @@ fn discovery_finds_an_in_tree_renderer_without_hae_rhwp() {
 /// depend on the fonts installed on the machine.)
 #[test]
 fn unset_font_dir_skips_an_oversized_candidate_and_reports_the_choice() {
-    if !Path::new(BWRAP).is_file() {
-        eprintln!("skipping unset_font_dir_skips_an_oversized_candidate: {BWRAP} missing");
-        return;
-    }
+    assert!(
+        Path::new(BWRAP).is_file(),
+        "bubblewrap is required: {BWRAP}"
+    );
     let (temp, input, output, script) = prepare("font-fallback");
     fs::write(
         &script,

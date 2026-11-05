@@ -20,7 +20,7 @@ python3 -m unittest discover -s tests/oracle
 
 `scripts/check.sh`는 fmt, Clippy, raster 작업자 빌드, Python 스크립트 시험,
 Rust 워크스페이스 시험을 실행한다. 위 명령은 렌더러 없는 실행이며 실제 rhwp
-시험 15개를 실행하지 않는다. `HAE_RHWP`를 생략하면 로컬 vendor 렌더러를 찾을
+시험 18개를 실행하지 않는다. `HAE_RHWP`를 생략하면 로컬 vendor 렌더러를 찾을
 수 있으므로, 렌더러 없는 검증에서는 존재하지 않는 경로를 명시한다.
 
 실제 렌더링 검증은 실행 가능한 rhwp 경로를 `HAE_RHWP`에 지정하고 같은 스크립트를
@@ -32,6 +32,7 @@ Rust 워크스페이스 시험을 실행한다. 위 명령은 렌더러 없는 �
 `hae-exec`의 `editable_public` 시험은 `tests/fixtures/editing/*.hwpx` 전체와
 `tests/fixtures/paragraph/paragraphs.hwpx`를 순회한다. 광고된 텍스트 범위의
 정확한 dry run, 내보내기 원본 바이트 보존, 버전 0과 빈 이력을 검사한다.
+광고되지 않은 범위의 거절과 빈 문단·문단 서식 dry run, 원본 파일의 바이트도 검사한다.
 fixture 목록이 바뀌면 시험의 명시적 목록도 검토해야 한다. 실제 편집·Undo와
 독립 검증기는 다른 기본 회귀 시험에서 다루며, dry run만으로 이를 대체하지 않는다.
 
@@ -83,6 +84,7 @@ Linux에서 Windows GNU 타깃으로 확인한 결과 역시 MSVC나 네이티�
 테스트용 경로 변환은 시험이 만든 임시 디렉터리와 공개 fixture 루트에만 적용한다.
 제품의 UNC·device·verbatim 경로 거절 정책은 그대로 검사한다.
 
+Python 오라클의 Rust 실행 도우미는 `-X utf8`을 명시해 격리 모드에서도 한글 출력의 UTF-8을 유지한다.
 Python 오라클을 실행하는 Rust 시험은 `HAE_PYTHON`이 있으면 해당 값 전체를 하나의
 실행 파일 경로로 사용한다. 옵션 문자열을 넣지 않는다. 이 값이 잘못되면 다른 Python으로
 대체하지 않고 실패한다. 설정이 없으면 `python3`, `python`, Windows의 `py -3` 순으로

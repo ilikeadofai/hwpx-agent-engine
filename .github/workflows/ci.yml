@@ -49,8 +49,8 @@ jobs:
       # scripts/check.sh runs, in order: cargo fmt --check, clippy -D warnings,
       # build of hae-raster, scripts/tests (python unittest) and cargo test --workspace.
       # There is no rhwp binary in CI (spikes/vendor is not tracked), so check.sh prints
-      # "RENDERER: unavailable" and explicitly SKIPs the 15 real renderer tests
-      # (4 executor preview + 1 equation measurement + 10 adapter). A green run does not prove rendering.
+      # "RENDERER: unavailable" and explicitly SKIPs the 18 real renderer tests
+      # (4 executor preview + 1 equation measurement + 10 adapter + 3 transport). A green run does not prove rendering.
       - name: scripts/check.sh (renderer unavailable)
         env:
           HAE_RHWP: ${{ github.workspace }}/spikes/vendor/rhwp-src/target/release/rhwp
@@ -79,6 +79,8 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      # Native execution of this expanded job is still unverified; failures
+      # intentionally block instead of appearing as successful advisory checks.
       # Compile every test target. This also covers Windows-only branches that
       # a normal workspace build never compiles.
       - name: cargo test --workspace --no-run

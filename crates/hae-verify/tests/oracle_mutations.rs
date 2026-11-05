@@ -18,7 +18,7 @@ use std::process::Command;
 /// launcher. Every candidate must pass a probe run under `-I`, which rejects
 /// the Windows Store alias stubs (they print a hint and exit non-zero instead
 /// of starting Python) and Python 2. The result is cached per test process.
-/// The returned command is only the interpreter: callers add `-I` and the
+/// The returned command enables UTF-8 explicitly: callers add `-I` and the
 /// script, so the isolation of every oracle run is unchanged. If nothing
 /// works the test fails; it is never skipped.
 fn python() -> Command {
@@ -39,7 +39,7 @@ fn python() -> Command {
     fn probe(program: &OsStr, args: &[&str]) -> Result<(), String> {
         let out = Command::new(program)
             .args(args)
-            .args(["-I", "-c", PROBE])
+            .args(["-I", "-X", "utf8", "-c", PROBE])
             .stdin(Stdio::null())
             .output()
             .map_err(|e| format!("could not be started: {e}"))?;
@@ -96,11 +96,26 @@ fn python() -> Command {
     match PYTHON.get_or_init(detect) {
         Ok(found) => {
             let mut command = Command::new(&found.program);
-            command.args(found.args);
+            command.args(found.args).args(["-X", "utf8"]);
             command
         }
         Err(message) => panic!("{message}"),
     }
+}
+
+#[test]
+fn isolated_oracle_interpreter_emits_utf8_for_korean_and_emoji() {
+    let output = python()
+        .args([
+            "-I",
+            "-c",
+            "import sys; sys.stdout.write('한글 😀'); assert sys.stdout.encoding.lower().replace('-', '') == 'utf8'",
+        ])
+        .env("PYTHONIOENCODING", "ascii")
+        .output()
+        .expect("run isolated Python with an explicit UTF-8 mode");
+    assert!(output.status.success(), "{:?}", output.stderr);
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "한글 😀");
 }
 
 fn parse_oracle_op(op: &Value, candidate: &Archive) -> VerifyOperation {

@@ -6,7 +6,7 @@
 //! `RENDERER_UNAVAILABLE(renderer_not_configured)`.
 //!
 //! The rendering test needs the rhwp renderer and bubblewrap; when either is
-//! missing it prints a note and skips instead of failing.
+//! missing, explicit execution fails. Real-renderer tests are ignored by default.
 
 use serde_json::{json, Value};
 use std::fs;
@@ -157,16 +157,18 @@ fn open_corpus(server: &mut Server, dir: &Path) -> String {
 }
 
 #[test]
+#[ignore = "requires configured rhwp and bubblewrap; scripts/check.sh runs this when the renderer is available"]
 fn preview_renders_page_one_when_hae_rhwp_is_set() {
     let rhwp = rhwp_path();
-    if !rhwp.is_file() || !Path::new(BWRAP).is_file() {
-        eprintln!(
-            "skipping preview_renders_page_one_when_hae_rhwp_is_set: \
-             {} or {BWRAP} is missing",
-            rhwp.display()
-        );
-        return;
-    }
+    assert!(
+        rhwp.is_file(),
+        "configured rhwp is missing: {}",
+        rhwp.display()
+    );
+    assert!(
+        Path::new(BWRAP).is_file(),
+        "bubblewrap is required: {BWRAP}"
+    );
 
     let temp = TempDir::new("render");
     let mut server = Server::start(temp.path(), Some(&rhwp));

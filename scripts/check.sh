@@ -8,12 +8,12 @@ renderer="${HAE_RHWP:-$PWD/spikes/vendor/rhwp-src/target/release/rhwp}"
 if [[ -f "$renderer" && -x "$renderer" ]]; then
   export HAE_RHWP="$renderer"
   renderer_available=1
-  echo "RENDERER: available ($renderer); 15 real renderer tests (4 executor preview + 1 executor equation.measure + 10 adapter) will run"
+  echo "RENDERER: available ($renderer); 18 real renderer tests (4 executor preview + 1 executor equation.measure + 10 adapter + 3 transport) will run"
 else
   renderer_available=0
   echo "RENDERER: unavailable ($renderer)"
   echo "NOTE: renderer-free mode needs HAE_RHWP set to a nonexistent path; unsetting HAE_RHWP still finds the vendor default if it is built"
-  echo "SKIP: 15 real renderer tests (4 executor preview + 1 executor equation.measure + 10 adapter); green means core/sandbox gates passed, rendering untested"
+  echo "SKIP: 18 real renderer tests (4 executor preview + 1 executor equation.measure + 10 adapter + 3 transport); green means core/sandbox gates passed, rendering untested"
 fi
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
@@ -26,7 +26,8 @@ if [[ "$renderer_available" == 1 ]]; then
   cargo test -p hae-exec --test preview -- --ignored --nocapture
   cargo test -p hae-exec --test equation_measure -- --ignored --nocapture
   cargo test -p hae-render-rhwp -- --ignored --nocapture
-  echo "RENDERER: 15 real renderer tests passed (4 executor preview + 1 executor equation.measure + 10 adapter)"
+  cargo test -p hae-cli -p hae-jsonl -p hae-mcp --test renderer_env -- --ignored --nocapture
+  echo "RENDERER: 18 real renderer tests passed (4 executor preview + 1 executor equation.measure + 10 adapter + 3 transport)"
 else
-  echo "RENDERER: unavailable; 15 real renderer tests SKIPPED (4 executor preview + 1 executor equation.measure + 10 adapter)"
+  echo "RENDERER: unavailable; 18 real renderer tests SKIPPED (4 executor preview + 1 executor equation.measure + 10 adapter + 3 transport)"
 fi

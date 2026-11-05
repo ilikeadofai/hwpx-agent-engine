@@ -306,13 +306,12 @@ fn a_bounded_failure_leaves_the_open_document_unchanged() {
 #[ignore = "requires a configured sandboxed rhwp renderer plus the equation measurement backend; parent wires the full gate"]
 fn real_renderer_measures_a_over_b_then_inserts_with_scale_one() {
     let (mut exec, _dir) = doc_session();
-    let cfg = match AdapterConfig::from_env_detailed() {
-        Ok(cfg) => cfg,
-        Err(failure) => {
-            eprintln!("SKIP: renderer not configured: {}", failure.to_error());
-            return;
-        }
-    };
+    let cfg = AdapterConfig::from_env_detailed().unwrap_or_else(|failure| {
+        panic!(
+            "explicit renderer test requires a configured renderer: {}",
+            failure.to_error()
+        )
+    });
     exec.set_renderer(Arc::new(RhwpAdapter::new(cfg)));
 
     let measured = measure(&mut exec, json!({ "script": "a over b", "baseUnit": 1000 }));

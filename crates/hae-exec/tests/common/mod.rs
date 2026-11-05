@@ -131,11 +131,18 @@ pub fn fixture(rel: &str) -> PathBuf {
         )
     });
     let fixtures = plain_root(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures"));
-    let path = if suffix.as_os_str().is_empty() {
-        fixtures
-    } else {
-        fixtures.join(suffix)
-    };
+    let mut path = fixtures;
+    // Push normal components individually so Windows inserts native separators
+    // instead of retaining the forward slashes from the repository spelling.
+    for component in suffix.components() {
+        match component {
+            std::path::Component::Normal(name) => path.push(name),
+            _ => panic!(
+                "fixture path must stay under tests/fixtures: {}",
+                rel.display()
+            ),
+        }
+    }
     assert!(
         path.exists(),
         "tracked fixture is missing from the checkout: {}",

@@ -85,6 +85,26 @@ fn tracked_fixture_root_is_plain_and_accepted_by_io_roots_and_session_executor()
         .unwrap_or_else(|e| panic!("SessionExecutor::new rejected {}: {e:?}", corpus.display()));
 }
 
+#[test]
+fn nested_fixture_path_uses_native_separators_and_opens_in_the_engine() {
+    let fixture = common::fixture("tests/fixtures/editing/section.hwpx");
+    #[cfg(windows)]
+    assert!(!fixture.as_os_str().to_string_lossy().contains('/'));
+    let output = common::temp_dir("hae-nested-fixture-policy-");
+    let root = fixture.parent().unwrap();
+    IoRoots::new(root, &output, Limits::default()).unwrap();
+    let mut exec = SessionExecutor::new(root, &output, Limits::default()).unwrap();
+    let opened = exec.call(
+        "document.open",
+        serde_json::json!({ "path": fixture }),
+        None,
+        false,
+    );
+    assert!(opened.ok, "{:?}", opened.diagnostics);
+    drop(exec);
+    std::fs::remove_dir_all(output).unwrap();
+}
+
 /// The helper is a test-portability fix, not a product-policy change. On
 /// Windows the same test-created root in raw canonical (verbatim) form must
 /// still be rejected by both product entry points.
