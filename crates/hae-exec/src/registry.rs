@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+pub use crate::results::*;
+
 fn is_false(value: &bool) -> bool {
     !*value
 }
@@ -549,7 +551,7 @@ impl TableColumnAlign {
             Self::Center => "center",
             Self::Justify => "justify",
             Self::Distribute => "distribute",
-            Self::DistributeSpace => "distribute_space",
+            Self::DistributeSpace => "distributeSpace",
         }
     }
 }
@@ -1137,32 +1139,6 @@ pub struct ExportTextResultShape {
     pub counts: hae_model::export_text::ExportCounts,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct MutationResultShape {
-    pub outcome: String,
-    pub before_version: u64,
-    pub after_version: u64,
-    pub changed_ids: Vec<String>,
-    pub history_evicted: bool,
-}
-
-/// Result of `command.batch`. Per-step reports (`paragraph`, `objects`,
-/// `structure`, `cellSpans`, `replaceAll`, `formFill`) are added when a step has one.
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct CommandBatchResultShape {
-    pub outcome: String,
-    pub before_version: u64,
-    pub after_version: u64,
-    pub changed_ids: Vec<String>,
-    pub history_evicted: bool,
-    /// Only when a step used `$steps[N]...`: {step, reference, nodeId} in step
-    /// order. `nodeId` is null when nothing was committed (`dryRun`, no-op).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub references: Option<Vec<Value>>,
-}
-
 /// Parameters of `document.validate` (read-only OWPML dictionary check).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -1202,73 +1178,6 @@ pub struct DocumentValidateResultShape {
     pub truncated: bool,
 }
 
-/// Result of the four table structure commands (batch results carry the same
-/// objects per step in `structure`). In `dryRun` the created `nodeId`s are
-/// null because the candidate is discarded.
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct TableStructureResultShape {
-    pub outcome: String,
-    pub before_version: u64,
-    pub after_version: u64,
-    pub changed_ids: Vec<String>,
-    pub history_evicted: bool,
-    /// Per step: `command`, `table`, `index`, `count`, `rowsBefore/After`,
-    /// `columnsBefore/After`, `created` [{nodeId, kind, row, col}], `removed`
-    /// [nodeId], `shifted` [nodeId of surviving cells whose address moved].
-    pub structure: Vec<Value>,
-}
-
-/// Result of `cell.merge`/`cell.split` (batch results carry the same objects
-/// per step in `cellSpans`). In `dryRun` the created `nodeId`s are null because
-/// the candidate is discarded.
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct CellSpanResultShape {
-    pub outcome: String,
-    pub before_version: u64,
-    pub after_version: u64,
-    pub changed_ids: Vec<String>,
-    pub history_evicted: bool,
-    /// Per step: `command`, `table`, `cell` (the surviving top-left cell),
-    /// `row`, `col`, `rowSpan`, `colSpan`, `created` [{nodeId, kind, row, col}],
-    /// `removed` [nodeId] and `moved` [nodeId of paragraphs carried into `cell`].
-    pub cell_spans: Vec<Value>,
-}
-
-/// Result of `paragraph.insert`/`paragraph.delete` (batch results carry the
-/// same objects per step in `paragraph`). In `dryRun` the created `nodeId`s are
-/// null because the candidate is discarded.
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct ParagraphStructureResultShape {
-    pub outcome: String,
-    pub before_version: u64,
-    pub after_version: u64,
-    pub changed_ids: Vec<String>,
-    pub history_evicted: bool,
-    /// Per step: `command`, `entry`, `position` (insert only), `count`,
-    /// `created` [{nodeId, kind}], `removed` [nodeId].
-    pub paragraph: Vec<Value>,
-}
-
-/// Result of the object commands (`table.insert`/`table.delete`/`image.insert`/
-/// `equation.insert`). In `dryRun` the created `nodeId`s are null because the
-/// candidate is discarded.
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct ObjectStructureResultShape {
-    pub outcome: String,
-    pub before_version: u64,
-    pub after_version: u64,
-    pub changed_ids: Vec<String>,
-    pub history_evicted: bool,
-    /// Per step: `command`, `entry`, `position` (inserts only), `carrier`
-    /// (`into` only: nodeId of the reused cell paragraph), `created`
-    /// [{nodeId, kind, row, col}] and `removed` [nodeId].
-    pub objects: Vec<Value>,
-}
-
 /// Result of `document.create`: a new file under the output root.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -1280,55 +1189,6 @@ pub struct DocumentCreateResultShape {
     #[serde(rename = "paragraphCount")]
     pub paragraph_count: usize,
     pub title: Option<String>,
-}
-
-/// Result of `text.replaceAll` (batch results carry the same object per step in
-/// `replaceAll`). Ranges are grapheme ranges of the paragraph before the command.
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct ReplaceAllResultShape {
-    pub outcome: String,
-    pub before_version: u64,
-    pub after_version: u64,
-    pub changed_ids: Vec<String>,
-    pub history_evicted: bool,
-    pub find: String,
-    pub replacement: String,
-    pub scope: Option<String>,
-    pub max_matches: usize,
-    pub replacement_count: usize,
-    pub paragraph_count: usize,
-    pub skipped_count: usize,
-    /// Per reason (`crosses_control`, `grapheme_boundary`, `unsupported_markup`,
-    /// `paragraph_not_editable`): `count`, up to 50 `locations` {nodeId, range}.
-    pub skipped: Vec<Value>,
-    /// Up to 200 {nodeId, range, before, after} previews in document order.
-    pub matches: Vec<Value>,
-    pub matches_truncated: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct GenericResultShape {
-    pub revision: Option<u64>,
-}
-
-/// Result of `form.fill` (batch results carry the same object per step in
-/// `formFill`). `filled`/`skipped` are arrays of objects.
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct FormFillResultShape {
-    pub outcome: String,
-    pub before_version: u64,
-    pub after_version: u64,
-    pub changed_ids: Vec<String>,
-    pub history_evicted: bool,
-    pub strict: bool,
-    pub scope: Option<String>,
-    /// {label, value, nodeId, entry, path} per filled cell.
-    pub filled: Vec<Value>,
-    /// {label, reason, detail?} per label that could not be filled.
-    pub skipped: Vec<Value>,
 }
 
 /// Discovery schemas describe the command result inside ResponseEnvelope.result.
@@ -1424,6 +1284,7 @@ pub struct GetResultShape {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct EquationListParams {
     pub scope: Option<String>,
+    #[schemars(range(min = 1, max = 500))]
     pub limit: Option<usize>,
     pub cursor: Option<String>,
 }
@@ -1622,13 +1483,23 @@ fn integer_bounds(schema: &mut Schema) {
     object.entry("maximum").or_insert(maximum);
 }
 
-fn schema_json<T: JsonSchema>() -> Value {
-    let schema = SchemaSettings::draft2020_12()
+/// Schema of a command result: what the engine writes, so a field that is
+/// always sent is required even when it can be null.
+fn result_schema<T: JsonSchema>() -> Value {
+    generate_schema::<T>(SchemaSettings::draft2020_12().for_serialize())
+}
+
+fn generate_schema<T: JsonSchema>(settings: SchemaSettings) -> Value {
+    let schema = settings
         .with_transform(RecursiveTransform(integer_bounds))
         .with_transform(RestrictFormats::default())
         .into_generator()
         .into_root_schema_for::<T>();
-    let mut schema = serde_json::to_value(schema).unwrap_or(Value::Null);
+    serde_json::to_value(schema).unwrap_or(Value::Null)
+}
+
+fn schema_json<T: JsonSchema>() -> Value {
+    let mut schema = generate_schema::<T>(SchemaSettings::draft2020_12());
     if schema["title"] == "CellSetTextParams" {
         schema["oneOf"] = serde_json::json!([
             {"required":["text"],"not":{"required":["paragraphs"]}},
@@ -1687,7 +1558,7 @@ fn schema_json<T: JsonSchema>() -> Value {
             {"required":["insertAt"],"properties":{"insertAt":{"type":"object"},"range":{"type":"null"}}}
         ]);
         schema["properties"]["range"] = serde_json::json!({
-            "type":"object",
+            "type":["object","null"],
             "properties":{
                 "start":{"type":"integer","minimum":0},
                 "end":{"type":"integer","minimum":0}
@@ -1697,7 +1568,7 @@ fn schema_json<T: JsonSchema>() -> Value {
             "description":"Half-open grapheme range. A zero-length range at paragraph start/end is an unambiguous boundary; use insertAt between controls."
         });
         schema["properties"]["insertAt"] = serde_json::json!({
-            "type":"object",
+            "type":["object","null"],
             "properties":{
                 "control":{"type":"integer","minimum":0,
                     "description":"0-based ordinal among the paragraph's control pieces in text order (tabs, line breaks, objects, field markers)."},
@@ -1842,7 +1713,28 @@ fn schema_json<T: JsonSchema>() -> Value {
             "description":"Explicit permission to append validated header borderFill/charPr/paraPr clones. Default false: only existing exact resources are referenced."
         });
     }
+    if schema["title"] == "DocumentLayoutMapParams" {
+        schema["properties"]["kinds"]["items"] =
+            serde_json::json!({"type":"string","enum":["paragraph","table","cell","picture"]});
+        for (key, most) in [("pages", 100), ("nodeIds", 500)] {
+            schema["properties"][key]["minItems"] = serde_json::json!(1);
+            schema["properties"][key]["maxItems"] = serde_json::json!(most);
+        }
+        schema["properties"]["pages"]["items"]["minimum"] = serde_json::json!(1);
+        schema["properties"]["limit"]["minimum"] = serde_json::json!(1);
+    }
+    if schema["title"] == "DocumentPreviewParams" {
+        schema["properties"]["pages"]["minItems"] = serde_json::json!(1);
+        schema["properties"]["pages"]["maxItems"] = serde_json::json!(100);
+        schema["properties"]["pages"]["items"]["minimum"] = serde_json::json!(1);
+    }
+    if schema["title"] == "CommandBatchParams" {
+        schema["properties"]["steps"]["minItems"] = serde_json::json!(1);
+    }
     if schema["title"] == "CellSetFormatParams" {
+        schema["properties"]["background"] = serde_json::json!({
+            "type":["string","null"],"pattern":"^(#[0-9A-Fa-f]{6}|none)$"
+        });
         schema["properties"]["verticalAlign"] =
             vertical_align_schema("Vertical position of the cell's text; omitted keeps it.");
         schema["properties"]["createResources"] = serde_json::json!({
@@ -1861,7 +1753,23 @@ fn schema_json<T: JsonSchema>() -> Value {
             "description":"Equation base unit written by equation.insert; positive, <= 1000000, default 1000."
         });
     }
+    if schema["title"] == "ElementQueryParams" {
+        schema["properties"]["kind"] = serde_json::json!({
+            "type":["string","null"],"default":null,
+            "enum":["section","paragraph","table","cell","picture","equation","opaque",null],
+            "description":"Node kind; `opaque` is any object the engine keeps but does not model."
+        });
+    }
     if schema["title"] == "ParagraphFormatParams" {
+        schema["properties"]["alignment"] = serde_json::json!({
+            "type":["string","null"],"default":null,
+            "enum":["left","right","center","justify","distribute","distributeSpace","LEFT","RIGHT","CENTER","JUSTIFY","DISTRIBUTE","DISTRIBUTE_SPACE",null],
+            "description":"The upper-case names, as element.get reports them, mean the same."
+        });
+        schema["$defs"]["LineSpacingParam"]["properties"] = serde_json::json!({
+            "kind":{"type":"string","enum":["percent"]},
+            "value":{"type":"integer","minimum":1,"maximum":1000}
+        });
         for (key, description) in [
             (
                 "keepWithNext",
@@ -1904,10 +1812,10 @@ fn schema_json<T: JsonSchema>() -> Value {
     }
     if schema["title"] == "DocumentCreateParams" {
         schema["properties"]["paragraphs"] = serde_json::json!({
-            "type":"array","maxItems":65535,"items":{"type":"string"},
+            "type":["array","null"],"maxItems":65535,"items":{"type":"string"},
             "description":"Paragraph texts in document order; omitted or empty creates one empty paragraph."
         });
-        schema["properties"]["title"] = serde_json::json!({"type":"string"});
+        schema["properties"]["title"] = serde_json::json!({"type":["string","null"]});
     }
     if schema["title"] == "CellSetSizeParams" {
         schema["anyOf"] = serde_json::json!([{"required":["width"]},{"required":["height"]}]);
@@ -2152,7 +2060,7 @@ macro_rules! define_commands {
                         available: $s1,
                         unsupported_reason: $reason,
                         input_schema: schema_json::<$params>(),
-                        output_schema: schema_json::<$out>(),
+                        output_schema: result_schema::<$out>(),
                     }
                 ),*
             ]
@@ -2228,7 +2136,7 @@ define_commands! {
         category: Introspection,
         mutates: false, doc: false, ver: false, seq: false, dry: false, hist: false,
         stage1: true, reason: None,
-        params: EmptyParams, output: GenericResultShape,
+        params: EmptyParams, output: CommandListResultShape,
     },
     CommandDescribe {
         name: "command.describe",
@@ -2248,7 +2156,7 @@ define_commands! {
         category: Lifecycle,
         mutates: false, doc: false, ver: false, seq: false, dry: false, hist: false,
         stage1: true, reason: None,
-        params: DocumentOpenParams, output: GenericResultShape,
+        params: DocumentOpenParams, output: DocumentOpenResultShape,
     },
     DocumentInspect {
         name: "document.inspect",
@@ -2306,7 +2214,7 @@ define_commands! {
         category: Lifecycle,
         mutates: false, doc: true, ver: false, seq: false, dry: false, hist: false,
         stage1: true, reason: None,
-        params: EmptyParams, output: GenericResultShape,
+        params: EmptyParams, output: DocumentCloseResultShape,
     },
     ElementQuery {
         name: "element.query",
@@ -2475,7 +2383,7 @@ define_commands! {
         summary: "Read explicit page, margin, numbering, visibility and grid values; absent attributes are null with unspecified source; no inherited defaults inferred", category: Query,
         mutates: false, doc: true, ver: false, seq: false, dry: false, hist: false,
         stage1: true, reason: None,
-        params: SectionGetPageParams, output: GenericResultShape,
+        params: SectionGetPageParams, output: SectionPageResultShape,
     },
     SectionSetPage {
         name: "section.setPage", cli: "section-set-page", mcp: "section_set_page",
@@ -2586,7 +2494,7 @@ define_commands! {
         category: Mutation,
         mutates: true, doc: true, ver: true, seq: true, dry: true, hist: true,
         stage1: true, reason: None,
-        params: CellSetTextParams, output: MutationResultShape,
+        params: CellSetTextParams, output: CellSetTextResultShape,
     },
     FormFill {
         name: "form.fill",
@@ -2670,7 +2578,7 @@ define_commands! {
         category: History,
         mutates: false, doc: true, ver: false, seq: true, dry: false, hist: false,
         stage1: true, reason: None,
-        params: EmptyParams, output: GenericResultShape,
+        params: EmptyParams, output: HistoryClearResultShape,
     },
     DocumentSnapshot {
         name: "document.snapshot",
@@ -2680,7 +2588,7 @@ define_commands! {
         category: Snapshot,
         mutates: false, doc: true, ver: false, seq: false, dry: false, hist: false,
         stage1: true, reason: None,
-        params: SnapshotCreateParams, output: GenericResultShape,
+        params: SnapshotCreateParams, output: SnapshotResultShape,
     },
     SnapshotRelease {
         name: "snapshot.release",
@@ -2690,7 +2598,7 @@ define_commands! {
         category: Snapshot,
         mutates: false, doc: true, ver: false, seq: true, dry: false, hist: false,
         stage1: true, reason: None,
-        params: SnapshotReleaseParams, output: GenericResultShape,
+        params: SnapshotReleaseParams, output: SnapshotReleaseResultShape,
     },
     DocumentDiff {
         name: "document.diff",
@@ -2700,7 +2608,7 @@ define_commands! {
         category: Snapshot,
         mutates: false, doc: true, ver: false, seq: false, dry: false, hist: false,
         stage1: true, reason: None,
-        params: DocumentDiffParams, output: GenericResultShape,
+        params: DocumentDiffParams, output: DocumentDiffResultShape,
     },
     DocumentPreview {
         name: "document.preview",
@@ -2710,7 +2618,7 @@ define_commands! {
         category: Preview,
         mutates: false, doc: true, ver: false, seq: false, dry: false, hist: false,
         stage1: false, reason: Some("renderer_not_configured"),
-        params: DocumentPreviewParams, output: GenericResultShape,
+        params: DocumentPreviewParams, output: DocumentPreviewResultShape,
     },
     DocumentLayoutMap {
         name: "document.layoutMap",
@@ -2720,7 +2628,7 @@ define_commands! {
         category: Query,
         mutates: false, doc: true, ver: false, seq: false, dry: false, hist: false,
         stage1: false, reason: Some("renderer_not_configured"),
-        params: DocumentLayoutMapParams, output: GenericResultShape,
+        params: DocumentLayoutMapParams, output: DocumentLayoutMapResultShape,
     },
     ProjectSave {
         name: "project.save",
@@ -2730,7 +2638,7 @@ define_commands! {
         category: Persistence,
         mutates: false, doc: true, ver: false, seq: false, dry: false, hist: false,
         stage1: true, reason: None,
-        params: ProjectSaveParams, output: GenericResultShape,
+        params: ProjectSaveParams, output: ProjectSaveResultShape,
     },
     DocumentCreate {
         name: "document.create", cli: "document-create", mcp: "document_create",
@@ -2746,7 +2654,7 @@ define_commands! {
         category: Persistence,
         mutates: false, doc: true, ver: false, seq: false, dry: false, hist: false,
         stage1: true, reason: None,
-        params: DocumentExportParams, output: GenericResultShape,
+        params: DocumentExportParams, output: DocumentExportResultShape,
     },
     DocumentExportText {
         name: "document.exportText",

@@ -7,6 +7,9 @@
 //! binary, raster worker, or real renderer is started. The ignored
 //! `layout_map.rs` tests are the separate real-renderer replay proof.
 
+#[path = "contract/validate.rs"]
+mod validate;
+
 use hae_diag::{Code, Limits, Result};
 use hae_exec::SessionExecutor;
 use hae_render_rhwp::layout_map::LayoutIdentity;
@@ -179,6 +182,24 @@ fn injected_snapshot_runs_the_command_without_bwrap_or_renderer() {
         .unwrap()
         .iter()
         .all(|p| p.get("png").is_none()));
+}
+
+#[test]
+fn results_match_the_published_schema() {
+    let schema = hae_exec::command_describe("document.layoutMap")
+        .unwrap()
+        .output_schema;
+    let mut e = synth_env();
+    let id = paragraphs(&mut e)[1].0.clone();
+    for params in [
+        json!({}),
+        json!({"limit":2,"lines":false}),
+        json!({ "nodeIds": [id] }),
+    ] {
+        let r = e.exec.call("document.layoutMap", params, None, false);
+        let v = r.result.unwrap();
+        assert_eq!(validate::violations(&schema, &v, true), [""; 0]);
+    }
 }
 
 #[test]

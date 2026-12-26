@@ -297,7 +297,11 @@ fn parse_kind(s: &str) -> Result<Kind> {
 }
 
 fn parse_alignment(s: &str) -> Result<(Alignment, VerifyAlignment)> {
-    let up = s.to_ascii_uppercase();
+    let up = match s.to_ascii_uppercase() {
+        // The camelCase spelling the descriptions and `columnAlign` use.
+        up if up == "DISTRIBUTESPACE" => "DISTRIBUTE_SPACE".to_owned(),
+        up => up,
+    };
     let a: Alignment = serde_json::from_value(Value::String(up.clone())).map_err(|_| {
         EngineError::new(
             Code::InvalidRequest,
@@ -2437,7 +2441,7 @@ impl SessionExecutor {
         in_batch: bool,
     ) -> Result<(EditOp, VerifyOperation)> {
         let wrap_err = |e: EngineError| {
-            if total_steps > 1 {
+            if in_batch {
                 with_details(e, json!({ "failedStep": step_index }))
             } else {
                 e
@@ -3680,7 +3684,16 @@ impl SessionExecutor {
             edit_budget.remaining_memory,
         )?;
         let applied: Applied =
-            hae_edit::apply_batch(&s.current.doc, edit_ops, &references, edit_budget)?;
+            hae_edit::apply_batch(&s.current.doc, edit_ops, &references, edit_budget).map_err(
+                |e| {
+                    // The editor names the failed step only among several.
+                    if in_batch && steps.len() == 1 {
+                        with_details(e, json!({ "failedStep": 0 }))
+                    } else {
+                        e
+                    }
+                },
+            )?;
 
         let is_noop =
             applied.doc.state.payload_set_sha256() == s.current.doc.state.payload_set_sha256();

@@ -5,6 +5,7 @@ mod layout_map;
 mod preview;
 mod queries;
 pub mod registry;
+mod results;
 mod section;
 pub mod session;
 mod step_refs;

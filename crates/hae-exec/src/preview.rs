@@ -353,6 +353,10 @@ mod tests {
 }
 
 #[cfg(test)]
+#[path = "../tests/contract/validate.rs"]
+mod validate;
+
+#[cfg(test)]
 mod contract_tests {
     use super::*;
     use hae_render_rhwp::{PreviewMetadata, PreviewPage, RenderNote};
@@ -621,6 +625,42 @@ mod contract_tests {
             .find(|d| d["code"] == "PAGE_CONTENT_OMITTED")
             .unwrap();
         assert_eq!(diag["pages"], json!([1]));
+    }
+
+    #[test]
+    fn every_delivery_form_matches_the_published_schema() {
+        let td = hae_render_rhwp::sandbox::TempDir::new_in(&std::env::temp_dir(), "preview-form-")
+            .unwrap();
+        let limits = Limits::default();
+        let roots = IoRoots::new(td.path(), td.path(), limits).unwrap();
+        let schema = crate::command_describe("document.preview")
+            .unwrap()
+            .output_schema;
+        let big_svg = format!("<svg><!--{}--></svg>", "\"".repeat(2_300_000)).into_bytes();
+        for (what, out, png, svg, roots) in [
+            ("inline", output_n(&[9]), true, true, None),
+            ("nothing asked", output_n(&[9]), false, false, None),
+            (
+                "no png",
+                output(b"<svg/>".to_vec(), None),
+                true,
+                false,
+                None,
+            ),
+            (
+                "png error",
+                output(b"<svg/>".to_vec(), None),
+                true,
+                true,
+                None,
+            ),
+            ("omitted", output_n(&[900_000]), true, false, None),
+            ("svg file", output(big_svg, None), false, true, Some(&roots)),
+            ("png file", output_n(&[900_000]), true, false, Some(&roots)),
+        ] {
+            let (v, _) = assemble(&doc(), out, png, svg, &limits, roots).unwrap();
+            assert_eq!(validate::violations(&schema, &v, true), [""; 0], "{what}");
+        }
     }
 
     #[test]

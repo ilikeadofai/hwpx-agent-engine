@@ -201,6 +201,7 @@ pub struct DocumentStatsResult {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SectionListParams {
+    /// Page size (default 100, clamped to 1..=1000).
     #[serde(default)]
     pub limit: Option<usize>,
     #[serde(default)]
@@ -289,8 +290,11 @@ pub struct ColumnSettings {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NoteListParams {
+    /// `footnote` or `endnote`; omitted lists both.
+    #[schemars(regex(pattern = r"^(footnote|endnote)$"))]
     #[serde(default)]
     pub kind: Option<String>,
+    /// Page size (default 100, clamped to 1..=1000).
     #[serde(default)]
     pub limit: Option<usize>,
     #[serde(default)]
@@ -2420,7 +2424,7 @@ impl Document {
             0
         };
 
-        let limit_val = limit.unwrap_or(100).min(1000);
+        let limit_val = limit.unwrap_or(100).clamp(1, 1000);
         let start = offset.min(total);
         let end = start.saturating_add(limit_val).min(total);
         let page_items = sections[start..end].to_vec();
@@ -2446,6 +2450,19 @@ impl Document {
         limit: Option<usize>,
         cursor: Option<&str>,
     ) -> Result<NoteListResult> {
+        // An unknown kind is refused; an empty list would read as "no notes".
+        if let Some(kind) = filter_kind {
+            if !["footnote", "endnote"]
+                .iter()
+                .any(|k| k.eq_ignore_ascii_case(kind))
+            {
+                return Err(EngineError::new(
+                    Code::InvalidRequest,
+                    Stage::Query,
+                    format!("unknown note kind: {kind}; use footnote or endnote"),
+                ));
+            }
+        }
         let mut notes = Vec::new();
 
         for s_entry in &self.info.sections {
@@ -2556,7 +2573,7 @@ impl Document {
             0
         };
 
-        let limit_val = limit.unwrap_or(100).min(1000);
+        let limit_val = limit.unwrap_or(100).clamp(1, 1000);
         let start = offset.min(total);
         let end = start.saturating_add(limit_val).min(total);
         let page_items = notes[start..end].to_vec();
