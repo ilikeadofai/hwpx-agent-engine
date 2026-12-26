@@ -16,10 +16,10 @@ use std::path::PathBuf;
 )]
 struct Cli {
     /// Root directory for HWPX/image inputs (must already exist)
-    #[arg(long, global = true, default_value = "/tmp")]
+    #[arg(long, global = true, default_value_os_t = hae_exec::default_root())]
     input_root: PathBuf,
     /// Root directory for exports and project saves (must already exist)
-    #[arg(long, global = true, default_value = "/tmp")]
+    #[arg(long, global = true, default_value_os_t = hae_exec::default_root())]
     output_root: PathBuf,
     #[command(subcommand)]
     command: Option<Action>,
