@@ -50,7 +50,7 @@ pub use fit::FitMode;
 pub use form_fill::{
     FilledCell, FormFillIntent, FormFillReport, SkippedFill, SKIP_AMBIGUOUS_LABEL,
     SKIP_AMBIGUOUS_TARGET, SKIP_CONFLICTING_TARGET, SKIP_LABEL_NOT_FOUND, SKIP_NO_CELL_GEOMETRY,
-    SKIP_NO_TARGET_CELL, SKIP_TARGET_NOT_EMPTY,
+    SKIP_NO_TARGET_CELL, SKIP_TARGET_HOLDS_FIELD, SKIP_TARGET_NOT_EMPTY,
 };
 pub use format::{Alignment, LineSpacing, ParagraphMargins};
 pub use image::ImageBytes;

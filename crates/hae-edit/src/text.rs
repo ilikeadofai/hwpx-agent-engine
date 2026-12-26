@@ -647,7 +647,7 @@ pub(crate) fn plan_replace(
         return Err(EngineError::new(
             Code::RangeCrossesControl,
             Stage::Validate,
-            "preserve range contains a field boundary",
+            "preserve range contains a field boundary; use field.setText for the field's own text",
         )
         .with_reason("field_boundary_in_range")
         .with_target(&para.id));
@@ -662,17 +662,21 @@ pub(crate) fn plan_replace(
         match &p.kind {
             PieceKind::Control { .. } if preserve => {}
             PieceKind::Control { name, .. } => {
-                return Err(EngineError::new(
-                    Code::RangeCrossesControl,
-                    Stage::Validate,
-                    format!("range crosses a {name} control"),
-                )
-                .with_reason("range_crosses_control")
-                .with_target(&para.id)
-                .with_detail(
-                    serde_json::to_value(d.doc.paragraph_text_spans(para))
-                        .expect("text spans serialize"),
-                ));
+                let message = if pt.field_in_range(doc, cps.clone()) {
+                    "range crosses a field marker; use field.setText for the field's own text"
+                        .into()
+                } else {
+                    format!("range crosses a {name} control")
+                };
+                return Err(
+                    EngineError::new(Code::RangeCrossesControl, Stage::Validate, message)
+                        .with_reason("range_crosses_control")
+                        .with_target(&para.id)
+                        .with_detail(
+                            serde_json::to_value(d.doc.paragraph_text_spans(para))
+                                .expect("text spans serialize"),
+                        ),
+                );
             }
             PieceKind::Other { name, el } => {
                 if is_hp(doc.el(*el).ns.as_deref()) && doc.el(*el).local == "ctrl" {
@@ -975,9 +979,52 @@ pub(crate) fn plan_replace(
         } else {
             "replacement uses the first character's shape; other shapes in the range were collapsed"
         };
-        Diagnostic::error(Code::FormatCollapsed, Stage::Apply, message).with_target(&para.id)
+        let note =
+            Diagnostic::error(Code::FormatCollapsed, Stage::Apply, message).with_target(&para.id);
+        // The shape of an invisible leading blank now shows on the new text.
+        match visible_after_blank(doc, pt, &covered, &cps) {
+            Some(start) if !placed_in_control_run && !new.is_empty() => {
+                note.with_detail(serde_json::json!({
+                    "leadingBlankShape": true,
+                    "visibleStart": start,
+                    "hint": "the first character is a blank with its own shape; start the range at visibleStart to use the shape of the visible text",
+                }))
+            }
+            _ => note,
+        }
     });
     Ok((out, diag, tabs))
+}
+
+/// Grapheme index of the first visible character of a range that begins with
+/// blanks in another character shape.
+fn visible_after_blank(
+    doc: &XmlDoc,
+    pt: &ParaText,
+    covered: &[(usize, &Piece)],
+    cps: &Range<usize>,
+) -> Option<usize> {
+    let shape_at = |cp: usize| {
+        covered
+            .iter()
+            .find(|(_, p)| p.cp_start <= cp && cp < p.cp_start + p.cp_len)
+            .filter(|(_, p)| !matches!(p.kind, PieceKind::Control { .. }))
+            .map(|(_, p)| doc.el(p.run).attr_value("charPrIDRef"))
+    };
+    let (offset, _) = pt
+        .text
+        .chars()
+        .skip(cps.start)
+        .take(cps.len())
+        .enumerate()
+        .find(|(i, c)| !c.is_whitespace() && shape_at(cps.start + i).is_some())?;
+    let first = (cps.clone()).find_map(shape_at)?;
+    let at = cps.start + offset;
+    (offset > 0 && shape_at(at)? != first).then(|| {
+        pt.grapheme_cps
+            .partition_point(|&cp| cp <= at)
+            .saturating_sub(1)
+    })
 }
 
 fn control_element(p: &Piece) -> Option<usize> {
@@ -1868,6 +1915,25 @@ pub(crate) fn cell_set_text(
     };
     for value in &values {
         check_new_text(value)?;
+    }
+    // The save gate would refuse any change here; say so with the advertised
+    // reason. Writing back the same text changes nothing and stays allowed.
+    let unchanged = paras.iter().zip(&values).all(|(id, value)| {
+        let para = d.doc.node(id).expect("listed above");
+        d.doc.para_text(para).is_ok_and(|t| t.text == *value)
+    });
+    if let Some(reason) = d
+        .doc
+        .verification_block_reason(&cell)
+        .filter(|_| !unchanged)
+    {
+        return Err(EngineError::new(
+            Code::Unsupported,
+            Stage::Validate,
+            "the save verifier cannot check a change to this cell",
+        )
+        .with_target(target)
+        .with_reason(reason));
     }
     let intent_start = d.intents.len();
     for (id, value) in paras.iter().zip(values) {

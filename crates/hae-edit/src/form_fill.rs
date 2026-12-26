@@ -30,6 +30,8 @@ pub const SKIP_NO_CELL_GEOMETRY: &str = "no_cell_geometry";
 pub const SKIP_NO_TARGET_CELL: &str = "no_target_cell";
 pub const SKIP_AMBIGUOUS_TARGET: &str = "ambiguous_target";
 pub const SKIP_TARGET_NOT_EMPTY: &str = "target_not_empty";
+/// The value cell holds a click-here or other field, which `field.setText` fills.
+pub const SKIP_TARGET_HOLDS_FIELD: &str = "target_holds_field";
 pub const SKIP_CONFLICTING_TARGET: &str = "conflicting_target";
 
 /// One applied label → value pair, addressed by the filled cell's nodeId.
@@ -159,6 +161,19 @@ fn cell_full(doc: &Document, cell: &Node) -> bool {
         doc.node(id)
             .is_some_and(|p| doc.para_text(p).is_ok_and(|t| !t.text.is_empty()))
     })
+}
+
+/// Paragraphs of the cell that hold a field marker.
+fn field_paragraphs(doc: &Document, cell: &Node) -> Vec<String> {
+    cell_paragraphs(doc, cell)
+        .into_iter()
+        .filter(|id| {
+            doc.node(id).is_some_and(|p| {
+                doc.para_text(p)
+                    .is_ok_and(|t| t.field_in_range(doc.doc_of(p), 0..t.text.chars().count()))
+            })
+        })
+        .collect()
 }
 
 fn resolve_target(
@@ -312,6 +327,17 @@ pub(crate) fn form_fill(
             }
         };
         if cell_full(&d.doc, &target) {
+            let fields = field_paragraphs(&d.doc, &target);
+            if !fields.is_empty() {
+                let mut f = failure(label, SKIP_TARGET_HOLDS_FIELD);
+                f.detail = Some(json!({
+                    "target": target.id,
+                    "fieldParagraphs": fields,
+                    "hint": "fill it with field.setText; field.list gives the field names",
+                }));
+                skipped.push(f);
+                continue;
+            }
             let mut f = failure(label, SKIP_TARGET_NOT_EMPTY);
             f.detail =
                 Some(json!({"target": target.id, "targetText": label_text(&d.doc, &target)}));

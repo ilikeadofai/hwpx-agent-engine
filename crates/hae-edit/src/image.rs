@@ -329,7 +329,11 @@ fn check_picture(doc: &XmlDoc, picture: usize, target: &str) -> Result<usize> {
     let unsupported = |reason| {
         invalid(
             reason,
-            "image replacement requires an uncropped image without effects",
+            if reason == "cropped" {
+                "image replacement requires an uncropped image; image.fit with mode stretch removes the crop, then replace the image and fit it again"
+            } else {
+                "image replacement requires an uncropped image without effects"
+            },
         )
         .with_target(target)
     };

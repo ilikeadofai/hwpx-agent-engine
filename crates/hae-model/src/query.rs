@@ -652,7 +652,7 @@ impl Document {
 
     /// Deterministic failures for material edits. No-op requests may bypass the
     /// save gate; those do not constitute an editing capability.
-    fn verification_block_reason(&self, n: &Node) -> Option<String> {
+    pub fn verification_block_reason(&self, n: &Node) -> Option<String> {
         if self.invalid_references {
             return Some("verify_invalid_references".into());
         }
