@@ -38,6 +38,8 @@ impl Remap {
 
 pub(crate) struct Outcome {
     pub remap: Remap,
+    /// Stable path of the first new paragraph after an insertion.
+    pub first_new: Option<Vec<usize>>,
     /// Element index of the paragraph whose cache must clear from its ordinal.
     pub anchor_el: usize,
     /// Paragraph text appeared or vanished: `PrvText` is stale.
@@ -184,11 +186,14 @@ fn insert(
     let children_map: Vec<Option<usize>> = (0..siblings.len())
         .map(|p| Some(if p >= first { p + 1 } else { p }))
         .collect();
+    let mut first_new = scope.clone();
+    first_new.push(first);
     Ok(Outcome {
         remap: Remap {
             scope,
             children: children_map,
         },
+        first_new: Some(first_new),
         anchor_el: target,
         // An inserted object changes the textual preview even without `hp:t`.
         text_changed: true,
@@ -229,6 +234,7 @@ fn delete(state: &mut PackageState, entry: &str, d: &XmlDoc, target: usize) -> R
             scope,
             children: children_map,
         },
+        first_new: None,
         anchor_el: carrier,
         // A removed table changes the textual preview even with no cell text.
         text_changed: true,

@@ -876,6 +876,12 @@ pub struct FormFillParams {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BatchStepParam {
     pub command: String,
+    /// Parameters of `command`. A nodeId field (`target`, `targets`, `scope`)
+    /// may instead name an element an earlier step of this batch creates:
+    /// `$steps[N].<selector>`, N the 0-based step index. Selectors:
+    /// `paragraph[i]` (paragraph.insert), `table`, `cell[r][c]`,
+    /// `cell[r][c].paragraph[i]` (table.insert), `equation`, `picture`, and
+    /// `carrier` (the new paragraph holding an inserted object).
     #[schemars(with = "std::collections::BTreeMap<String, Value>")]
     pub params: Value,
 }
@@ -981,6 +987,22 @@ pub struct MutationResultShape {
     pub after_version: u64,
     pub changed_ids: Vec<String>,
     pub history_evicted: bool,
+}
+
+/// Result of `command.batch`. Per-step reports (`paragraph`, `objects`,
+/// `structure`, `replaceAll`, `formFill`) are added when a step has one.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CommandBatchResultShape {
+    pub outcome: String,
+    pub before_version: u64,
+    pub after_version: u64,
+    pub changed_ids: Vec<String>,
+    pub history_evicted: bool,
+    /// Only when a step used `$steps[N]...`: {step, reference, nodeId} in step
+    /// order. `nodeId` is null when nothing was committed (`dryRun`, no-op).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub references: Option<Vec<Value>>,
 }
 
 /// Parameters of `document.validate` (read-only OWPML dictionary check).
@@ -2304,11 +2326,11 @@ define_commands! {
         name: "command.batch",
         cli: "command-batch",
         mcp: "command_batch",
-        summary: "Apply multiple edit steps atomically as one revision and history unit",
+        summary: "Apply multiple edit steps atomically as one revision and history unit; a step can target what an earlier step created with $steps[N].<selector>",
         category: Mutation,
         mutates: true, doc: true, ver: true, seq: true, dry: true, hist: true,
         stage1: true, reason: None,
-        params: CommandBatchParams, output: MutationResultShape,
+        params: CommandBatchParams, output: CommandBatchResultShape,
     },
     HistoryUndo {
         name: "history.undo",

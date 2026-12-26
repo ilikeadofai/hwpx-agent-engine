@@ -312,6 +312,8 @@ fn validate_manifest_item(
     Ok(())
 }
 
+/// `info` describes the package expected before this step, so media added by
+/// earlier steps of the same request list is known.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn check(
     state: &mut PackageState,
@@ -322,7 +324,6 @@ pub(crate) fn check(
     entry: &str,
     doc: &XmlDoc,
     target: usize,
-    _path: &[usize],
     bytes: &[u8],
     limits: &Limits,
 ) -> Result<bool> {
@@ -344,29 +345,14 @@ pub(crate) fn check(
     if candidate_info.rootfile != info.rootfile {
         return Err(fail("candidate rootfile changed"));
     }
-    let candidate_doc = candidate_xml
-        .get(entry)
-        .ok_or_else(|| fail("candidate is missing the target section"))?;
-    let candidate_target = crate::stable_at(candidate_doc, &crate::stable_path(doc, target))?;
-    if !hp(candidate_doc.el(candidate_target), "pic") {
-        return Err(fail("candidate picture target changed shape"));
-    }
-    let candidate_images: Vec<_> = candidate_doc
-        .el(candidate_target)
-        .children
-        .iter()
-        .copied()
-        .filter(|&i| candidate_doc.el(i).is(NS_HC, "img"))
-        .collect();
-    if candidate_images.len() != 1 {
-        return Err(fail("candidate picture changed shape"));
-    }
-    let new_id = candidate_doc
-        .el(candidate_images[0])
-        .attr("binaryItemIDRef")
-        .ok_or_else(|| fail("candidate picture lost its binary reference"))?
-        .value
-        .clone();
+    // Each new item is appended last, so this step's item follows every item
+    // expected so far. Its place does not depend on where later steps move the
+    // picture; the final byte comparison proves that the picture uses it.
+    let new_item = candidate_info
+        .manifest
+        .get(info.manifest.len())
+        .ok_or_else(|| fail("candidate manifest lacks the new image item"))?;
+    let new_id = new_item.id.clone();
     if new_id == old_id {
         return Err(fail("candidate lacks the requested image change"));
     }
@@ -377,11 +363,6 @@ pub(crate) fn check(
     {
         return Err(fail("reused manifest ID for new image"));
     }
-    let new_item = candidate_info
-        .manifest
-        .iter()
-        .find(|m| m.id == new_id)
-        .ok_or_else(|| fail("candidate manifest lacks the new image item"))?;
     if new_item.media_type != media_type {
         return Err(fail(
             "candidate manifest media type does not match the validated image",

@@ -9,7 +9,7 @@
 use crate::text::paragraph_text;
 use crate::{anchor, fail, hp, parse, unsupported, Anchors};
 use hae_diag::{Limits, Result};
-use hae_package::{PackageInfo, PackageState, XmlMap};
+use hae_package::{PackageInfo, PackageState};
 use hae_xml::{Item, XmlDoc};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -148,14 +148,13 @@ struct Resolved {
 pub(crate) fn check(
     state: &mut PackageState,
     info: &PackageInfo,
-    xml: &XmlMap,
     values: &BTreeMap<String, String>,
-    scope: &Option<crate::VerifyScope>,
+    // Section entry and current stable path of the searched subtree.
+    scope: &Option<(String, Vec<usize>)>,
     strict: bool,
     limits: &Limits,
     anchors: &mut Anchors,
     preview: &mut Vec<(String, String)>,
-    remaps: &crate::Remaps,
 ) -> Result<bool> {
     if values.is_empty() {
         return Err(unsupported("form.fill needs at least one label"));
@@ -170,11 +169,11 @@ pub(crate) fn check(
         }
     }
     let entries: Vec<String> = match scope {
-        Some(s) => {
-            if !info.sections.iter().any(|e| e == &s.entry) {
+        Some((entry, _)) => {
+            if !info.sections.iter().any(|e| e == entry) {
                 return Err(unsupported("targets must belong to a spine section"));
             }
-            vec![s.entry.clone()]
+            vec![entry.clone()]
         }
         None => info.sections.clone(),
     };
@@ -184,8 +183,8 @@ pub(crate) fn check(
         let doc = parse(state, entry, limits)?;
         let selected = match scope {
             None => tables(&doc),
-            Some(s) => {
-                let target = crate::resolve(xml, remaps, &s.entry, &doc, &s.path)?;
+            Some((_, path)) => {
+                let target = crate::stable_at(&doc, path)?;
                 scope_tables(&doc, target)?
             }
         };

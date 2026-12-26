@@ -35,6 +35,7 @@ mod cell_resize;
 mod char_format;
 mod contract;
 mod create;
+mod created;
 mod equation;
 mod equation_insert;
 mod fields;
@@ -58,6 +59,7 @@ pub use contract::{
     FitMode, LineSpacing, LineSpacingKind, Margins, PageNumbering, PageSettings, TableStyle,
     TextInsertAt, TextPlacement, VerifyOperation, VerifyReport, VerifyScope, Visibility,
 };
+pub use created::{CreatedSelector, CreatedTarget};
 pub use format::Pagination;
 use hae_diag::{Budget, Code, EngineError, Limits, Result, Stage};
 use hae_package::{PackageInfo, PackageState, XmlMap, NS_HC, NS_HH, NS_HP, NS_HP10, NS_HS};
@@ -133,26 +135,38 @@ impl PathRemap {
 }
 /// Path remappings made by earlier structure steps of this request list.
 pub(crate) type Remaps = Vec<(String, PathRemap)>;
-/// Find the element a request addresses in the current expected `doc`: the
-/// address names the pre-request element, which earlier structure steps may
-/// have moved (or removed).
-pub(crate) fn resolve(
-    xml: &XmlMap,
-    remaps: &Remaps,
+/// Current stable path of an element whose path was `path` before `remaps`.
+pub(crate) fn follow(
+    remaps: &[(String, PathRemap)],
     entry: &str,
-    doc: &XmlDoc,
-    path: &[usize],
-) -> Result<usize> {
-    let source = xml.get(entry).ok_or_else(|| fail("missing source XML"))?;
-    let mut stable = stable_path(source, at(source, path)?);
+    mut path: Vec<usize>,
+) -> Result<Vec<usize>> {
     for (e, remap) in remaps {
         if e == entry {
-            stable = remap
-                .map(&stable)
+            path = remap
+                .map(&path)
                 .ok_or_else(|| fail("target was removed by an earlier structure change"))?;
         }
     }
-    stable_at(doc, &stable)
+    Ok(path)
+}
+/// Current stable path of the element field `field` of request `i` addresses.
+/// A plain address names the pre-request element, a created one the element
+/// this gate derived; earlier structure steps may have moved or removed both.
+fn current_path(
+    requests: &created::Requests,
+    i: usize,
+    field: usize,
+    xml: &XmlMap,
+    remaps: &Remaps,
+    entry: &str,
+    path: &[usize],
+) -> Result<Vec<usize>> {
+    if let Some(created) = requests.created(i, field) {
+        return requests.path(created, remaps);
+    }
+    let source = xml.get(entry).ok_or_else(|| fail("missing source XML"))?;
+    follow(remaps, entry, stable_path(source, at(source, path)?))
 }
 
 pub(crate) fn fail(message: impl Into<String>) -> EngineError {
@@ -324,7 +338,20 @@ fn verify_inner(
     // Body text appeared or vanished without a PrvText line that could be
     // edited in place: PrvText is reported stale.
     let mut untracked_text = false;
-    for (op_index, op) in requests.iter().enumerate() {
+    let mut requests = created::Requests::new(requests)?;
+    // First preview pair of a step that edits a created element. Its old text
+    // never had a PrvText line; an equal line belongs to another paragraph.
+    let mut created_preview: Option<usize> = None;
+    for op_index in 0..requests.len() {
+        let op = requests.op(op_index);
+        if let Some(from) = created_preview.take() {
+            untracked_text |= preview
+                .drain(from..)
+                .any(|(old, new): (String, String)| old != new);
+        }
+        if requests.on_created(op_index) {
+            created_preview = Some(preview.len());
+        }
         if let Some(h) = info.header.as_ref() {
             let current = expected.get(h);
             if header_doc.is_none() || current != header_bytes.as_ref() {
@@ -336,15 +363,17 @@ fn verify_inner(
             if targets.is_empty() {
                 return Err(fail("empty style targets"));
             }
-            for t in targets {
-                if !info.sections.contains(&t.entry) {
+            for (field, t) in targets.iter().enumerate() {
+                let entry = requests.entry(op_index, field, &t.entry);
+                if !info.sections.iter().any(|s| s == entry) {
                     return Err(fail("style target not in a section"));
                 }
-                let doc = parse(&expected, &t.entry, limits)?;
-                let p = resolve(&xml, &remaps, &t.entry, &doc, &t.path)?;
-                check_opaque_refs(&xml, &t.entry, &doc, p)?;
-                if narrow::style(&mut expected, &info, &t.entry, &doc, p, *style_id, limits)? {
-                    anchor(&mut anchors, &t.entry, &doc, p)?;
+                let doc = parse(&expected, entry, limits)?;
+                let path = current_path(&requests, op_index, field, &xml, &remaps, entry, &t.path)?;
+                let p = stable_at(&doc, &path)?;
+                check_opaque_refs(&xml, entry, &doc, p)?;
+                if narrow::style(&mut expected, &info, entry, &doc, p, *style_id, limits)? {
+                    anchor(&mut anchors, entry, &doc, p)?;
                     material = true;
                 }
             }
@@ -361,7 +390,7 @@ fn verify_inner(
         } = op
         {
             let sections: Vec<String> = match scope {
-                Some(s) => vec![s.entry.clone()],
+                Some(s) => vec![requests.entry(op_index, 0, &s.entry).to_string()],
                 None => info.sections.clone(),
             };
             let mut total = 0usize;
@@ -371,7 +400,11 @@ fn verify_inner(
                 }
                 let doc = parse(&expected, &entry, limits)?;
                 let scope_el = match scope {
-                    Some(s) => Some(resolve(&xml, &remaps, &entry, &doc, &s.path)?),
+                    Some(s) => {
+                        let path =
+                            current_path(&requests, op_index, 0, &xml, &remaps, &entry, &s.path)?;
+                        Some(stable_at(&doc, &path)?)
+                    }
                     None => None,
                 };
                 for (para, old, new) in text::replace_all(
@@ -400,28 +433,36 @@ fn verify_inner(
             strict,
         } = op
         {
+            let scope = match scope {
+                Some(s) => {
+                    let entry = requests.entry(op_index, 0, &s.entry);
+                    let path = current_path(&requests, op_index, 0, &xml, &remaps, entry, &s.path)?;
+                    Some((entry.to_string(), path))
+                }
+                None => None,
+            };
             if form_fill::check(
                 &mut expected,
                 &info,
-                &xml,
                 values,
-                scope,
+                &scope,
                 *strict,
                 limits,
                 &mut anchors,
                 &mut preview,
-                &remaps,
             )? {
                 material = true;
             }
             continue;
         }
         let (entry, path) = op.target();
+        let entry = requests.entry(op_index, 0, entry);
         if !info.sections.iter().any(|s| s == entry) {
             return Err(unsupported("targets must belong to a spine section"));
         }
         let doc = parse(&expected, entry, limits)?;
-        let target = resolve(&xml, &remaps, entry, &doc, path)?;
+        let current = current_path(&requests, op_index, 0, &xml, &remaps, entry, path)?;
+        let target = stable_at(&doc, &current)?;
         // Header requests name a section for lookup, not as the edited subtree.
         // Check only the independently selected paragraph below.
         if !matches!(op, VerifyOperation::HeaderSetText { .. }) {
@@ -519,6 +560,10 @@ fn verify_inner(
                 }
                 untracked_text |= outcome.text_changed;
                 remaps.push((entry.to_string(), PathRemap::Paragraphs(outcome.remap)));
+                if let (true, Some(first)) = (requests.wanted(op_index), &outcome.first_new) {
+                    let after = parse(&expected, entry, limits)?;
+                    requests.record(op_index, &after, first, &remaps)?;
+                }
                 material = true;
             }
             VerifyOperation::TableInsert { .. }
@@ -531,6 +576,10 @@ fn verify_inner(
                 remap_anchors(&mut anchors, entry, |p| outcome.remap.map(p));
                 untracked_text |= outcome.text_changed;
                 remaps.push((entry.to_string(), PathRemap::Objects(outcome.remap)));
+                if let (true, Some(first)) = (requests.wanted(op_index), &outcome.first_new) {
+                    let after = parse(&expected, entry, limits)?;
+                    requests.record(op_index, &after, first, &remaps)?;
+                }
                 material = true;
             }
             VerifyOperation::EquationSetScript { script, .. } => {
@@ -568,6 +617,9 @@ fn verify_inner(
                 }
             }
             VerifyOperation::ParagraphSetStyle { .. } => unreachable!("handled above"),
+            VerifyOperation::OnCreated { .. } => {
+                return Err(unsupported("nested created-element request"));
+            }
             VerifyOperation::HeaderSetText {
                 kind,
                 paragraph_index,
@@ -732,37 +784,18 @@ fn verify_inner(
                     ),
                     _ => unreachable!(),
                 };
-                let later_touches_entry =
-                    requests[op_index + 1..].iter().any(|later| match later {
-                        VerifyOperation::TextReplaceAll { scope, .. }
-                        | VerifyOperation::FormFill { scope, .. } => {
-                            scope.as_ref().is_none_or(|s| s.entry.as_str() == entry)
-                        }
-                        VerifyOperation::ParagraphSetStyle { targets, .. } => {
-                            targets.iter().any(|t| t.entry.as_str() == entry)
-                        }
-                        _ => later.target().0 == entry,
-                    });
+                let later = || op_index + 1..requests.len();
+                let later_touches_entry = later().any(|i| requests.touches(i, entry));
                 // Text-only later steps preserve the resized paragraphs'
                 // p/run provenance, so the structural candidate check remains
                 // valid. A later step that may change a paragraph/run start
                 // tag or cell geometry makes the pre-step candidate check
                 // ambiguous; the final exact package comparison and that
                 // step's own derivation remain the witness.
-                let later_text_only = requests[op_index + 1..].iter().all(|later| {
-                    let touches = match later {
-                        VerifyOperation::TextReplaceAll { scope, .. }
-                        | VerifyOperation::FormFill { scope, .. } => {
-                            scope.as_ref().is_none_or(|s| s.entry.as_str() == entry)
-                        }
-                        VerifyOperation::ParagraphSetStyle { targets, .. } => {
-                            targets.iter().any(|t| t.entry.as_str() == entry)
-                        }
-                        _ => later.target().0 == entry,
-                    };
-                    !touches
+                let later_text_only = later().all(|i| {
+                    !requests.touches(i, entry)
                         || matches!(
-                            later,
+                            requests.op(i),
                             // text.replace is excluded: it can add an hp:t
                             // before the table and shift the cell's raw path.
                             VerifyOperation::TextReplaceAll { .. }
@@ -865,19 +898,20 @@ fn verify_inner(
                 }
             }
             VerifyOperation::ImageReplace { bytes, .. } => {
-                if !seen_images.insert((entry.to_string(), path.to_vec())) {
+                let creator = requests.created(op_index, 0).map(|t| t.step);
+                if !seen_images.insert((creator, entry.to_string(), path.to_vec())) {
                     return Err(unsupported("repeated image replacement in a batch"));
                 }
+                let (step_info, _) = hae_package::analyze(&expected, true, limits)?;
                 material |= image::check(
                     &mut expected,
-                    &info,
+                    &step_info,
                     &candidate,
                     &candidate_info,
                     &candidate_xml,
                     entry,
                     &doc,
                     target,
-                    path,
                     bytes,
                     limits,
                 )?;
@@ -886,6 +920,9 @@ fn verify_inner(
         if expected.total_bytes() > limits.max_session_memory {
             return Err(fail("derived package exceeds memory limit"));
         }
+    }
+    if let Some(from) = created_preview {
+        untracked_text |= preview.drain(from..).any(|(old, new)| old != new);
     }
     let mut report = VerifyReport::default();
     for (entry, (from, nested)) in anchors {
