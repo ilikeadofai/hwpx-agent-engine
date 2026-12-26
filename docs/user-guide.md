@@ -532,6 +532,23 @@ AI 에이전트에게 *"보고서 제목을 바꾸고 가운데 정렬한 다음
 - **명령 목록 (`command.list` / `command_list`)**: 인자가 없습니다. 현재 등록된 명령 각각의 이름·MCP 도구 이름·분류·요약, `requiresDocument`·`requiresExpectedVersion`·`supportsDryRun`·`recordsHistory` 같은 정책, 입력·출력 JSON Schema, 설정상 사용 가능 여부(`available`)를 돌려줍니다. 각 항목의 `schemaVersion`은 레지스트리 계약 버전(`0.3.0`)이며 엔진 버전과 별개입니다. `available`은 렌더러 설정 같은 실행 환경에서의 가용성이고, 개별 문단·표에서 편집이 되는지는 `element_query`·`element_get`의 `edits[명령].available`이 알려 줍니다. CLI에서는 `hae run --command command.list --params '{}'`로 같은 목록을 얻습니다.
 - **명령 하나 설명 (`command.describe` / `command_describe`)**: `{"command":"text.replace"}`처럼 이름을 주면 그 명령의 입력·출력 Schema와 `dryRun`·이력 정책을 돌려줍니다. 인자를 만들기 전에 확인하는 용도입니다.
 - **일괄 실행 (`command.batch` / `command_batch`)**: `{"documentId":"doc-1","expectedVersion":3,"steps":[{"command":"text.replace","params":{...}},{"command":"paragraph.format","params":{...}}]}`처럼 편집 단계를 순서대로 줍니다. 전체가 한 번의 `revision`·되돌리기 단위이고, 한 단계라도 실패하면 앞 단계까지 포함해 아무것도 바뀌지 않으며 오류의 `detail.failedStep`이 실패한 단계를 가리킵니다. `dryRun: true`로 먼저 시험할 수 있습니다. 단계 안의 `params`에는 문서 ID나 `expectedVersion`을 넣지 않습니다.
+- **앞 단계가 만든 것 가리키기 (`$steps[N].…`)**: 일괄 실행 안에서는 `nodeId`를 넣는 자리(`target`, `targets`, `scope`)에 앞 단계가 새로 만든 요소를 적을 수 있습니다. `N`은 0부터 세는 단계 번호입니다. 표를 넣고, 머리 칸을 칠하고, 표 아래에 설명을 붙이는 예:
+  ```json
+  {"documentId":"doc-1","expectedVersion":3,"steps":[
+    {"command":"table.insert","params":{"target":"n-기준문단","position":"after","rows":2,"columns":2,
+      "width":28000,"rowHeight":2400,"cells":[["항목","값"],["",""]]}},
+    {"command":"cell.setFormat","params":{"target":"$steps[0].cell[0][0]","background":"#D9D9D9","createResources":true}},
+    {"command":"cell.setText","params":{"target":"$steps[0].cell[1][0]","text":"측정값"}},
+    {"command":"paragraph.insert","params":{"target":"$steps[0].carrier","position":"after","text":"표 1. 측정 결과"}}
+  ]}
+  ```
+  - `paragraph.insert` 단계: `paragraph[i]`(새 문단 중 i번째)
+  - `table.insert` 단계: `table`, `cell[행][열]`, `cell[행][열].paragraph[i]`
+  - `equation.insert`·`image.insert` 단계: 각각 `equation`, `picture`
+  - 표·수식·그림을 담은 새 문단: `carrier`
+  - 번호는 모두 0부터이고 **만들 때의 위치**입니다. 뒤에서 행을 끼워 넣어도 `cell[0][0]`은 처음 만든 그 칸입니다. `table.insertRow`로 늘린 칸이나 `cell.setText`로 늘린 문단은 가리킬 수 없습니다.
+  - 응답의 `references`가 단계마다 쓴 표현과 실제 `nodeId`를 알려 줍니다. `dryRun`에서는 새 노드가 남지 않으므로 `null`입니다.
+  - 잘못된 표현, 자기·뒤 단계, 종류가 다른 요소, 범위 밖 번호, 중간에 지운 요소는 `step_reference_*` 사유와 `detail.failedStep`으로 거절하고 문서를 바꾸지 않습니다. 단일 명령에서는 쓸 수 없습니다(`TARGET_NOT_FOUND`).
 - **스냅샷 만들기 (`document.snapshot` / `document_snapshot`)**: `{"documentId":"doc-1","label":"교체 전"}`(`label`은 선택). 현재 상태를 세션 안에 보관하고 `snapshotId`와 `revision`을 돌려줍니다. 문서와 이력은 바뀌지 않으며, 세션 메모리 한도를 넘으면 `RESOURCE_LIMIT`로 거절합니다. 스냅샷은 세션이 끝나면 사라지고 `.hwpwork`에 저장되지 않습니다.
 - **스냅샷 해제 (`snapshot.release` / `snapshot_release`)**: `{"documentId":"doc-1","snapshotId":"snap-...","requestSequence":n}`. 메모리를 돌려주기 위해 지정한 스냅샷을 지웁니다. 이미 해제되었거나 없는 ID는 `SNAPSHOT_UNAVAILABLE`입니다. `expectedVersion`은 받지 않습니다.
 - **변경 비교 (`document.diff` / `document_diff`)**: `baseSnapshotId`와 `targetSnapshotId`는 모두 선택입니다. 기준을 생략하면 문서를 처음 열었을 때의 상태, 대상을 생략하면 현재 상태를 씁니다. 응답은 `identical`, 텍스트·미디어가 바뀐 `changedNodes`(`beforeText`·`afterText`), 새로 생긴 `createdNodes`, 사라진 `removedNodes`, 바뀐 패키지 항목 `changedEntries`, `mediaChanges`, 줄 배치가 낡은 구역 `staleLayoutSections`입니다. 문서는 바뀌지 않습니다.
