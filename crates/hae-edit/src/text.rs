@@ -813,7 +813,8 @@ pub(crate) fn plan_replace(
     // guards above. The donor position is the actual splice anchor, not the
     // range start that a covered control may precede.
     let anchor_cp = if let Some(i) = anchor {
-        pt.pieces[i].cp_start
+        // The range may start inside the piece.
+        pt.pieces[i].cp_start.max(cps.start)
     } else if place_text_last {
         controls
             .last()

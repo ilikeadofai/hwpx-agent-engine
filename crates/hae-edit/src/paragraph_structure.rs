@@ -134,7 +134,9 @@ pub(crate) fn page_break_free_shape(
     if !crate::format::breaks_page_before(d, &current) {
         return Ok(None);
     }
-    let (id, added) = crate::format::resolve_para_pr(
+    // A header this engine cannot extend keeps the copied shape, so the insert
+    // stays available exactly as advertised.
+    let Ok((id, added)) = crate::format::resolve_para_pr(
         d,
         &current,
         None,
@@ -143,7 +145,9 @@ pub(crate) fn page_break_free_shape(
             page_break_before: Some(false),
             ..Default::default()
         },
-    )?;
+    ) else {
+        return Ok(None);
+    };
     d.resources.push(crate::ResourceChange {
         kind: "paraPr",
         resource_id: id.clone(),

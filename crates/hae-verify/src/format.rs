@@ -199,7 +199,8 @@ pub(crate) fn created_shape(
         page_break_before: Some(false),
         ..Pagination::default()
     };
-    shape_id(state, info, &pref.value, None, None, cleared, limits).map(Some)
+    // Same rule as the editor: an unextendable header keeps the copied shape.
+    Ok(shape_id(state, info, &pref.value, None, None, cleared, limits).ok())
 }
 
 /// Expected definition id for `pref` with the requested changes, adding the

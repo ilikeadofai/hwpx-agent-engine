@@ -80,6 +80,9 @@ fn logical_children(doc: &XmlDoc, i: usize) -> Vec<usize> {
         .flat_map(|&c| {
             if carrier(doc, c) {
                 logical_children(doc, c)
+            } else if hp(doc.el(i), "t") && hp(doc.el(c), "tab") {
+                // A tab is text; typing one must not move later objects.
+                Vec::new()
             } else {
                 vec![c]
             }
@@ -310,10 +313,9 @@ fn verify_inner(
         permissions(&info, &xml)?;
     }
     let mut expected = original.clone();
-    let header_doc = match info.header.as_ref() {
-        Some(h) => Some(parse(&expected, h, limits)?),
-        None => None,
-    };
+    // Re-derived whenever an earlier step of the batch added a definition.
+    let mut header_doc: Option<XmlDoc> = None;
+    let mut header_bytes: Option<Arc<[u8]>> = None;
     let mut anchors = Anchors::new();
     let mut preview = Vec::new();
     let mut material = false;
@@ -323,6 +325,13 @@ fn verify_inner(
     // edited in place: PrvText is reported stale.
     let mut untracked_text = false;
     for (op_index, op) in requests.iter().enumerate() {
+        if let Some(h) = info.header.as_ref() {
+            let current = expected.get(h);
+            if header_doc.is_none() || current != header_bytes.as_ref() {
+                header_doc = Some(parse(&expected, h, limits)?);
+                header_bytes = expected.get(h).cloned();
+            }
+        }
         if let VerifyOperation::ParagraphSetStyle { targets, style_id } = op {
             if targets.is_empty() {
                 return Err(fail("empty style targets"));
@@ -483,6 +492,7 @@ fn verify_inner(
                         // of every top-level paragraph from the target's
                         // ordinal to the section end is removed (design §5.4).
                         anchor(&mut anchors, entry, &doc, target)?;
+                        remap_anchors(&mut anchors, entry, |p| outcome.remap.map(p));
                     }
                     Some(table) => {
                         // A cell paragraph can change the cell's height: the
@@ -518,6 +528,7 @@ fn verify_inner(
                 let outcome =
                     object_structure::check(&mut expected, entry, &doc, target, op, &info, limits)?;
                 anchor(&mut anchors, entry, &doc, outcome.anchor_el)?;
+                remap_anchors(&mut anchors, entry, |p| outcome.remap.map(p));
                 untracked_text |= outcome.text_changed;
                 remaps.push((entry.to_string(), PathRemap::Objects(outcome.remap)));
                 material = true;
@@ -752,8 +763,9 @@ fn verify_inner(
                     !touches
                         || matches!(
                             later,
-                            VerifyOperation::TextReplace { .. }
-                                | VerifyOperation::TextReplaceAll { .. }
+                            // text.replace is excluded: it can add an hp:t
+                            // before the table and shift the cell's raw path.
+                            VerifyOperation::TextReplaceAll { .. }
                                 | VerifyOperation::CellSetText { .. }
                                 | VerifyOperation::FormFill { .. }
                         )
@@ -941,6 +953,13 @@ fn cache_cuts(doc: &XmlDoc, p: usize, cuts: &mut Vec<Splice>) {
         if hp(doc.el(c), "linesegarray") {
             cuts.push((doc.el(c).outer(), Vec::new()));
         }
+    }
+}
+/// Move the nested anchors of earlier steps to their position after a structure
+/// change; anchors inside removed content are dropped.
+fn remap_anchors(anchors: &mut Anchors, entry: &str, map: impl Fn(&[usize]) -> Option<Vec<usize>>) {
+    if let Some(slot) = anchors.get_mut(entry) {
+        slot.1 = slot.1.iter().filter_map(|p| map(p)).collect();
     }
 }
 fn anchor(anchors: &mut Anchors, entry: &str, doc: &XmlDoc, p: usize) -> Result<()> {

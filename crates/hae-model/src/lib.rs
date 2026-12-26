@@ -35,16 +35,21 @@ pub use para::{ParaText, Piece, PieceKind};
 fn carrier(doc: &XmlDoc, i: usize) -> bool {
     is_hp(doc.el(i).ns.as_deref()) && matches!(doc.el(i).local.as_str(), "run" | "t")
 }
+fn inline_tab(doc: &XmlDoc, parent: usize, i: usize) -> bool {
+    let e = doc.el(i);
+    is_hp(e.ns.as_deref()) && e.local == "tab" && doc.el(parent).local == "t"
+}
 /// Structural children of one element, with text carriers (`hp:run`/`hp:t`)
 /// transparent. This is the sequence `stable_path` counts positions in, and it
 /// is public so the editor can compute the same child positions when it
-/// declares a [`ParagraphRemap`].
+/// declares a [`ParagraphRemap`]. An `hp:tab` inside `hp:t` is text: it holds no
+/// identity and must not shift later objects when it is typed or removed.
 pub fn structural_children(doc: &XmlDoc, i: usize) -> Vec<usize> {
     let mut out = Vec::new();
     for &c in &doc.el(i).children {
         if carrier(doc, c) {
             out.extend(structural_children(doc, c));
-        } else {
+        } else if !inline_tab(doc, i, c) {
             out.push(c);
         }
     }

@@ -1,5 +1,8 @@
 # Native tab controls and control-boundary editing (USERPRIORITY1)
 
+> **2026-12-26 변경:** 아래의 "CDATA exact non-preserve span proof"와 본문 속 날것·인코딩 탭 교체는
+> 채택하지 않았다. 저장 검증기는 두 범위를 모두 거절하며, 편집 가능 구간으로 알리지도 않는다.
+
 - Date: 2026-11-07
 - Repository: `/home/mattc/Documents/Codex/hwpx-agent-engine`
 - Branch: `wip/stage1-model-edit`

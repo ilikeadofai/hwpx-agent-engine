@@ -290,7 +290,8 @@ fn push_escaped(out: &mut Vec<u8>, text: &str) {
 fn escaped_len(text: &str) -> usize {
     text.chars()
         .map(|c| match c {
-            '&' | '<' | '>' => 5,
+            '&' => 5,
+            '<' | '>' => 4,
             '\r' => 6,
             _ => c.len_utf8(),
         })
@@ -764,6 +765,10 @@ pub(crate) fn set(
         vec![(cut_start..cut_end, replacement)],
         &node_remap,
     )?;
+    // An earlier step of the batch may have anchored a paragraph removed here.
+    if let Some(a) = d.anchors.get_mut(&cell.entry) {
+        a.1.retain(|id| !delta.removed.contains(id));
+    }
     anchor_enclosing_table(d, &table)?;
     // The model returns removed ids for exactly the map's None entries. A
     // different count would mean an incomplete internal remap; refuse rather

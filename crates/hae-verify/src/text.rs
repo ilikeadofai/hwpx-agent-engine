@@ -661,9 +661,16 @@ fn plain_attrs(doc: &XmlDoc, t: usize) -> Result<()> {
 /// element. The independent gate must refuse the same paragraph rather than
 /// allowing a range before the foreign child and silently rewriting around it.
 fn contains_foreign_markup(doc: &XmlDoc, p: usize) -> bool {
-    std::iter::once(p)
-        .chain(doc.descendants(p))
-        .any(|i| !known_ns(doc.el(i).ns.as_deref()))
+    // Nested paragraphs (table cells, notes) are locked on their own.
+    fn scan(doc: &XmlDoc, i: usize) -> bool {
+        !known_ns(doc.el(i).ns.as_deref())
+            || doc
+                .el(i)
+                .children
+                .iter()
+                .any(|&c| !hp(doc.el(c), "p") && scan(doc, c))
+    }
+    scan(doc, p)
 }
 
 pub(crate) fn replace(
@@ -911,8 +918,10 @@ fn replace_scalars(
     } else {
         non_controls.first().copied()
     };
-    let anchor_cp =
-        anchor.unwrap_or_else(|| controls.last().map(|&i| i + 1).unwrap_or(range.start));
+    let anchor_cp = anchor.unwrap_or_else(|| match controls.last() {
+        Some(&last) if place_text_last => last + 1,
+        _ => range.start,
+    });
     // Scope preflight before the tab-template lookup: a control/CDATA/field/
     // opaque error must win over no_native_tab_template.
     for i in range.clone() {
@@ -1132,8 +1141,8 @@ fn insert(
     // refused before shape lookup, like in the editor planner. A paragraph of
     // controls only is the exception: position 0 is its one advertised
     // insertion point, and the exact site is derived below.
-    let controls_only = v.scalars.iter().all(|s| s.control && s.t.is_none());
-    if cp == 0 && !controls_only {
+    let controls_only = v.scalars.iter().all(|s| s.control);
+    if cp == 0 {
         if let Some(s) = v.scalars.first() {
             if let Some(e) = s.element {
                 if hp(doc.el(e), "ctrl") {
@@ -1143,10 +1152,12 @@ fn insert(
                         )
                         .with_reason("nested_ctrl_in_text"));
                     }
-                    return Err(unsupported(
-                        "text before a leading hp:ctrl wrapper is not supported",
-                    )
-                    .with_reason("leading_ctrl_edge"));
+                    if !controls_only {
+                        return Err(unsupported(
+                            "text before a leading hp:ctrl wrapper is not supported",
+                        )
+                        .with_reason("leading_ctrl_edge"));
+                    }
                 }
             }
         }
