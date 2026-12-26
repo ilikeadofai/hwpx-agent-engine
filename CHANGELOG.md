@@ -9,6 +9,33 @@
 
 ## [Unreleased]
 
+무작위 편집과 망가진 입력으로 엔진 전체를 점검하고, 나온 문제를 고쳤다.
+
+### 추가
+
+- `edits["cell.setSize"].modes`: 저장된 칸 크기가 서로 맞지 않아 한 축만 바꿀 수 있는 표에서 그 축
+  (`width`나 `height`)을 알린다. 두 축이 다 되면 전처럼 나오지 않는다.
+- 시험 `random_sequences`, `hostile_inputs`. 실행 방법은 `docs/testing.md`에 있다.
+
+### 변경
+
+- 저장할 수 없는 요소를 편집하면 `VERIFY_FAILED` 대신 `UNSUPPORTED`와 조회가 알린 사유
+  (`verify_no_top_level_paragraph`, `verify_invalid_references`)로 거절한다. 문서는 전과 같이 바뀌지 않는다.
+- 중첩 표의 셀에 `cell.setText`를 쓰면 `VERIFY_FAILED` 대신 `UNSUPPORTED`/`nested_cell`로 거절한다.
+
+### 수정
+
+- 한 배치에서 같은 그림을 두 번 바꾸면 `VERIFY_FAILED`로 거절하던 것을 고쳤다. 마지막 그림이 남는다.
+- `hasMargin`이 없는 셀이 있으면 셀·행·열 크기 변경을 거절하던 것을 고쳤다. 표의 안 여백을 쓴다.
+- 할 수 없는데 된다고 알리던 것을 고쳤다: 새 표가 쓸 테두리·글자·문단 모양이나 스타일이 없는 문서의
+  `table.insert`, 안 여백을 읽을 수 없는 표의 크기 변경, 셀 순서가 뒤섞였거나 닫는 태그가 없는 행이 있는
+  표의 행·열 추가·삭제.
+- `table.deleteRow`·`table.deleteColumn`: 아주 큰 `index`에서 패닉이 나던 것을 고쳤다(디버그 빌드).
+- 문단이 많은 구역에서 편집 시간이 문단 수의 제곱으로 늘던 것을 고쳤다.
+- `field.list`·`field.setText`: 필드가 많으면 시간이 필드 수의 세제곱에 가깝게 늘던 것을 고쳤다.
+- 큰 병합 셀을 선언한 표가 있으면 조회가 오래 걸리던 것을 고쳤다.
+- 요청마다 모든 명령의 스키마를 다시 만들던 것을 한 번만 만들게 했다.
+
 ## [0.7.0] - 2026-12-26
 
 
