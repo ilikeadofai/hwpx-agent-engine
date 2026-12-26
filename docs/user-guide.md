@@ -419,7 +419,7 @@ AI 에이전트에게 *"보고서 제목을 바꾸고 가운데 정렬한 다음
 - **찾는 규칙**: `values`의 각 라벨과 **글자가 정확히 같은 셀**(표 셀 텍스트 전체)을 찾습니다. 값은 그 셀의 **같은 행 오른쪽 셀**에 넣고, 오른쪽 셀이 없으면 **바로 아래 셀**에 넣습니다. 대상 셀은 비어 있어야 합니다(문단이 여러 개면 첫 문단에만 값이 들어가고 나머지 빈 문단은 그대로입니다). 병합 기준 셀도 `cell_set_text`와 같은 규칙으로 채웁니다.
 - **추측하지 않음**: 라벨이 없거나, 같은 라벨 셀이 둘 이상이거나, 오른쪽·아래 후보가 둘 이상이거나, 대상 셀에 이미 글자가 있거나, 대상 셀이 구조적으로 채울 수 없으면(중첩 표·`no_run`·해석 불가 마크업 등) 그 라벨은 실패로 보고합니다. 라벨 문자열은 정확히 비교하므로 공백 하나만 달라도 일치하지 않습니다. 대신 `scope`에 표나 구역 `nodeId`를 주면 찾는 범위를 좁혀 같은 라벨이 여러 표에 있는 서식을 구분할 수 있습니다.
 - **strict (기본 true)**: 실패한 라벨이 하나라도 있으면 **아무것도 바꾸지 않고** 거절하며 `detail.failures[]`에 라벨별 `{label, reason, detail?}`를 담습니다. 모든 실패가 없는 라벨이면 `TARGET_NOT_FOUND`, 모두 여러 셀 일치면 `AMBIGUOUS_TARGET`, 그 밖에는 `UNSUPPORTED`(`reason: "form_fill_rejected"`)입니다.
-- **strict: false**: 채울 수 있는 라벨만 적용하고 나머지를 결과 `skipped[]`와 `FORM_FILL_SKIPPED` 경고로 보고합니다. 라벨별 `reason`은 `label_not_found`, `ambiguous_label`, `no_cell_geometry`, `no_target_cell`, `ambiguous_target`, `target_not_empty`, `conflicting_target`, `nested_table` 같은 셀 사유입니다.
+- **strict: false**: 채울 수 있는 라벨만 적용하고 나머지를 결과 `skipped[]`와 `FORM_FILL_SKIPPED` 경고로 보고합니다. 라벨별 `reason`은 `label_not_found`, `ambiguous_label`, `no_cell_geometry`, `no_target_cell`, `ambiguous_target`, `target_not_empty`, `conflicting_target`, `nested_table` 같은 셀 사유입니다. 값 셀이 누름틀이면 `target_holds_field`이고 `detail.fieldParagraphs`에 `field.setText`로 채울 문단이 나옵니다.
 - **한 번의 되돌리기**: 성공한 호출은 버전을 1 올리고 하나의 `history_undo`로 원본 바이트까지 되돌립니다. `command_batch`의 한 단계로 넣을 수도 있고, 그때는 `formFill` 배열에 단계별 보고가 담깁니다.
 - **미리보기**: `dryRun: true`로 결과를 확인해도 문서·버전·이력은 바뀌지 않습니다.
 - **주의**: `values`가 비었거나 라벨·값이 비었거나 탭·줄바꿈이 들어 있으면 `INVALID_ARGUMENT`, `scope`가 표·구역이 아니면 `UNSUPPORTED`(`form_scope`), 없는 `scope` nodeId는 `TARGET_NOT_FOUND`입니다.
@@ -477,7 +477,7 @@ AI 에이전트에게 *"보고서 제목을 바꾸고 가운데 정렬한 다음
 - **문단 전체**: `range`를 생략하면 문단의 모든 글자에 적용합니다. 배치에서는 앞 단계까지 반영된 글자가 기준이고, 실제 적용 범위는 `intents[].range`에 나옵니다. 탭·개체가 든 문단은 이때도 `controls: "preserve"`가 필요하고, 빈 문단은 `INVALID_RANGE`(`empty_paragraph`)로 거절합니다. 한 문단 안에 글자 모양이 여럿이면(한컴 문서는 글머리표나 앞뒤 공백의 모양이 따로인 경우가 많습니다) 각 부분이 원래 모양에서 `props`만 바뀝니다.
 - **`props` 항목**: `bold`, `italic`, `underline`, `strikeout`(참·거짓), `heightHwpunit`(글자 크기, `100`~`100000`), `textColor`(`"#RRGGBB"`), `font`(문서에 이미 있는 글꼴 이름), `script`(`"superscript"` 위첨자, `"subscript"` 아래첨자, `"normal"` 해제). 한 번에 여러 개를 줄 수 있고, 최소 하나는 있어야 합니다.
 - **글꼴(`font`)**: `{ "font": "함초롬돋움" }`처럼 이름을 정확히 적습니다. 문서의 글꼴 이름은 `style.list`에 `{"kind":"fontFace"}`를 주면 나오고, 그중 `ambiguous`가 `false`인 것을 쓸 수 있습니다. HWPX는 한글·영문·한자·일본어·기타·기호·사용자 언어마다 글꼴 목록이 따로 있으므로, **그 이름이 목록에 있는 언어만** 바꾸고 나머지는 그대로 둡니다. 바꾼 언어는 응답의 `intents[].fontLanguages`, 그대로 둔 언어는 `fontLanguagesUnchanged`에 담깁니다. 이미 그 글꼴이라 바뀐 것이 없으면 `intents`에 항목이 없고, 대신 `FONT_ALREADY_SET` 안내(`severity: info`)의 `detail`에 같은 두 목록이 담깁니다. 새 글꼴을 문서에 등록하지는 않습니다.
-- **글꼴이 거절되는 경우**(`UNSUPPORTED`): 어느 언어에도 없는 이름은 `font_not_in_document`이고 `detail.availableFonts`에 쓸 수 있는 이름을 최대 50개 알려 줍니다. 문서에 있지만 아래 `font_ambiguous`로 거절될 이름은 `detail.ambiguousFonts`에 따로 담깁니다. 한 언어에 같은 이름이 둘 이상이면 어느 것인지 정할 수 없어 `font_ambiguous`, 글꼴 목록 구조가 잘못됐으면 `font_shape`, 글자 모양의 `fontRef`가 없거나 바꿀 언어 속성이 빠졌으면 `charPr_shape`입니다.
+- **글꼴이 거절되는 경우**(`UNSUPPORTED`): 어느 언어에도 없는 이름은 `font_not_in_document`이고 `detail.availableFonts`에 쓸 수 있는 이름을 최대 50개 알려 줍니다. 문서에 있지만 아래 `font_ambiguous`로 거절될 이름은 `detail.ambiguousFonts`에 따로 담깁니다. 한 언어에 같은 이름이 둘 이상이면 글자 모양들이 **가장 많이 쓰는 정의**를 고르고, 고른 것을 `intents[].fontPicks`(`language`, `fontId`, `fontIds`)에 알려 줍니다. 1등이 동점이면 고르지 않고 `font_ambiguous`로 거절합니다(`detail.useCounts`), 글꼴 목록 구조가 잘못됐으면 `font_shape`, 글자 모양의 `fontRef`가 없거나 바꿀 언어 속성이 빠졌으면 `charPr_shape`입니다.
 - **위첨자·아래첨자(`script`)**: 둘은 동시에 쓸 수 없어서 하나를 지정하면 다른 하나는 지워집니다. `normal`은 둘 다 지웁니다.
 - **다른 명령**: `font`와 `script`는 `text.format`(배치 안의 `text.format` 포함)에서만 받습니다. `table.insert`의 표 서식에는 없으므로 표를 만든 뒤 셀 문단에 `text.format`을 쓰세요.
 - **동작**: 값이 완전히 같은 기존 글자 모양이 있으면 **재사용**하고, 없으면 `header.xml`에 `charPr`를 **새로 만들어** 붙입니다. `range`를 주면 새로 생기는 모양은 최대 하나이고, `range`를 생략하면 문단에 있던 서로 다른 모양마다 최대 하나입니다. 범위가 걸친 run은 쪼개져서 **범위 안 글자만** 새 모양을 갖고, 범위 밖 글자는 원래 모양을 유지합니다.
@@ -497,7 +497,7 @@ AI 에이전트에게 *"보고서 제목을 바꾸고 가운데 정렬한 다음
 
 - **`table.setColumnWidths`**: 열 너비를 HWPUNIT으로 지정합니다. `widths`는 **표의 열 수와 정확히 같아야** 하고, 모든 열을 같은 값으로 하려면 `width`를 씁니다. 병합 셀은 열 합계에 맞춰 함께 조정됩니다. 가로 격자와 바뀌는 너비의 좌우 여백만 검증합니다. 한컴 문서의 배치 높이(`hp:sz height`)가 행 높이 합과 달라도 사용할 수 있고, 높이·상하 여백은 그대로 보존됩니다.
 - **`table.setRowHeights`**: 행 높이를 지정합니다. 저장된 값은 **최소 높이**라서, 글자가 많으면 한컴이 행을 더 늘릴 수 있습니다. 행 트랙은 셀의 저장 높이에서 복원하며, 기존 배치 높이가 행 합과 같을 필요는 없습니다. 지정한 행 높이 합을 새 표 높이로 기록하고 너비는 보존합니다. 셀 사이의 높이 제약이 모순되거나 행을 유일하게 복원할 수 없는 경우, 바뀌는 높이가 상하 여백 이하인 경우에는 거절합니다.
-- **`cell.setFormat`**: 셀의 **테두리·배경·안 여백**을 바꿉니다. `borderFillId`는 `header.xml`에 **이미 있는** 숫자 ID만 쓸 수 있고(없으면 `TARGET_NOT_FOUND`), `background`는 `"#RRGGBB"` 또는 `"none"`입니다. 기본값 `createResources:false`에서는 **테두리 서명과 채우기가 정확히 같은 기존 `borderFill`이 있을 때만** 적용하며, 없으면 `UNSUPPORTED`/`background_resource_unavailable`로 거절하고 아무 자원도 만들지 않습니다. `createResources:true`를 명시하면 일치하는 자원이 없을 때 현재 셀(또는 지정 `borderFillId`)의 검증된 `borderFill`을 복제해 `id`와 단순 `hc:winBrush` 채우기만 바꾼 새 정의를 **한 번만** 추가합니다. 기존 테두리 선·대각선·알 수 없는 속성과 기존 사용자는 그대로 보존되며, 그림/그라데이션/해치/알파가 있는 복잡한 채우기는 `UNSUPPORTED`/`complex_fill_unsafe`로 거절하고 평탄화하지 않습니다. `cellMargin`은 `{left,right,top,bottom}` 중 지정한 것만 바뀝니다. 이때는 해당 셀의 크기와 유효 여백을 검증하며 표 전체의 트랙 합 일치를 요구하지 않습니다.
+- **`cell.setFormat`**: 셀의 **테두리·배경·안 여백·세로 위치**를 바꿉니다. `verticalAlign`은 `TOP`·`CENTER`·`BOTTOM`입니다. `borderFillId`는 `header.xml`에 **이미 있는** 숫자 ID만 쓸 수 있고(없으면 `TARGET_NOT_FOUND`), `background`는 `"#RRGGBB"` 또는 `"none"`입니다. 기본값 `createResources:false`에서는 **테두리 서명과 채우기가 정확히 같은 기존 `borderFill`이 있을 때만** 적용하며, 없으면 `UNSUPPORTED`/`background_resource_unavailable`로 거절하고 아무 자원도 만들지 않습니다. `createResources:true`를 명시하면 일치하는 자원이 없을 때 현재 셀(또는 지정 `borderFillId`)의 검증된 `borderFill`을 복제해 `id`와 단순 `hc:winBrush` 채우기만 바꾼 새 정의를 **한 번만** 추가합니다. 기존 테두리 선·대각선·알 수 없는 속성과 기존 사용자는 그대로 보존되며, 그림/그라데이션/해치/알파가 있는 복잡한 채우기는 `UNSUPPORTED`/`complex_fill_unsafe`로 거절하고 평탄화하지 않습니다. `cellMargin`은 `{left,right,top,bottom}` 중 지정한 것만 바뀝니다. 이때는 해당 셀의 크기와 유효 여백을 검증하며 표 전체의 트랙 합 일치를 요구하지 않습니다.
 - **`cell.setSize`**: **병합되지 않은** 셀 하나의 너비·높이를 바꿉니다. 너비를 지정하면 그 셀이 속한 **열 트랙**, 높이를 지정하면 **행 트랙** 전체가 바뀌고 교차하는 셀과 해당 축의 표 크기가 함께 조정됩니다. 지정하지 않은 축은 복원하거나 수정하지 않습니다. 병합 셀을 직접 지정하면 `UNSUPPORTED`/`merged_cell_size_unsupported`이고, 대신 표 트랙 명령을 쓰세요.
 - **공통**: 네 명령 모두 `expectedVersion`이 필요하고 `dryRun`·`command.batch`·되돌리기를 지원합니다. 치수 명령의 `intents`에는 `tableSize`와 `changedCells`가 담깁니다. `widths`/`heights` 중 요청하지 않은 축은 빈 배열이며, 이 축의 저장값은 보존됩니다. **공유 자원(`header.xml`)을 새로 만들거나 고치지 않습니다.**
 
@@ -513,7 +513,8 @@ AI 에이전트에게 *"보고서 제목을 바꾸고 가운데 정렬한 다음
 - **새 셀**: 이웃 행(위 행, 없거나 제목 행이면 아래 행)의 셀 속성·테두리·안 여백을 그대로 복제하고, 글은 비워 문단 하나만 둡니다(그 셀 첫 문단의 문단 모양·글자 모양 유지). 셀 이름(`name`)은 비우고 새 **행**의 제목 표시(`header`)는 끕니다. 열 삽입은 왼쪽 이웃 열(없으면 오른쪽)을 복제하며 제목 셀은 제목 셀로 남습니다.
 - **크기**: 행은 복제한 행의 저장 높이 최댓값만큼 기존 배치 높이가 늘고(삭제는 지운 행별 최댓값 합만큼 줄고) 열은 **표 전체 너비가 새 열 너비만큼 늘어납니다**(기존 열은 줄이지 않습니다). 기존 배치 높이와 행 합의 일치를 요구하지 않습니다. 열 명령은 가로 격자만 복원하고 높이를 보존하며, 행 명령은 너비를 보존합니다. 수정할 축은 절대 크기여야 하고, 배치 높이 가감 결과가 양의 HWPUNIT 범위를 벗어나면 거절합니다. 쪽 너비를 넘는지는 검사하지 않으니 필요하면 이어서 `table_set_column_widths`로 맞추세요. `rowCnt`/`colCnt`, 모든 셀의 `cellAddr`, 표 `sz`가 함께 갱신되고 저장 전에 독립 검증기가 바이트 단위로 다시 확인합니다.
 - **nodeId**: 새 셀·문단은 **새 `nodeId`**를 받아 결과 `structure[].created`(`nodeId`·`kind`·`row`·`col`)에 나옵니다. 기존 셀은 `nodeId`를 유지하지만 **주소가 밀립니다**(`structure[].shifted`, `changedIds`). 행·열 번호로 대상을 찾았다면 변경 뒤 다시 조회하세요. 삭제된 노드는 `structure[].removed`에 나오며, 그 ID는 다른 요소에 다시 쓰이지 않습니다.
-- **병합 셀**: 삽입은 새 줄의 경계가 병합 셀을 가르면 `UNSUPPORTED`/`insert_inside_merged_cell`로, 복제할 단순한 이웃 줄이 없으면 `no_simple_template_line`으로 거절합니다. 삭제는 구간과 겹치는 셀이 **하나라도 병합(행·열 병합 수 ≠ 1)**이면 `merged_cell_blocks_delete`로 거절하고 `detail.cells`에 해당 셀 주소를 담습니다. 병합을 건드리지 않는 한 같은 표의 다른 행·열은 지울 수 있습니다.
+- **행과 세로 병합 셀**: 병합 셀 **안쪽**에 행을 넣으면 그 셀이 새 행만큼 **늘어납니다**. 예를 들어 `1단계` 칸이 2~3행을 덮을 때 `index: 3`으로 넣으면 `1단계`가 세 행을 덮습니다. 병합이 끝나는 자리(`index: 4`)에 넣으면 새 행은 그 열에도 자기 빈 칸을 갖습니다. 행을 지우면 위에서 내려온 병합 셀은 그만큼 줄고, 지울 행 안에 다 들어 있는 병합 셀은 함께 지워집니다. 늘거나 준 셀은 `structure[].respanned`(`nodeId`, `rowSpan`)에 나옵니다. 병합 셀이 **시작하는** 행만 지우는 요청은 `merged_cell_blocks_delete`로 거절합니다. 이때는 `cell.split`으로 먼저 나누거나 병합 범위를 모두 지우세요. 행 높이를 알 수 없으면 `row_height_undetermined`입니다.
+- **열과 병합 셀**: 새 열의 경계가 병합 셀을 가르면 `insert_inside_merged_cell`, 복제할 이웃 열이 없으면 `no_simple_template_line`으로 거절합니다. 열 삭제는 구간과 겹치는 셀이 하나라도 병합이면 `merged_cell_blocks_delete`로 거절하고 `detail.cells`에 셀 주소를 담습니다.
 - **삭제 제한**: 글과 줄바꿈·탭 정도만 든 셀만 지웁니다. 그림·수식·필드·도형·각주가 든 셀은 `delete_content_unsupported`, 표의 모든 행(열)을 지우려 하면 `INVALID_ARGUMENT`/`would_empty_table`, 범위 밖이면 `index_out_of_range`, 열 삭제로 셀이 하나도 없는 행이 생기면 `row_would_become_empty`입니다. 지운 셀의 글자는 미리보기 텍스트(`PrvText`)에서 지우지 않고 `stale.prvText: true`로만 알립니다.
 - **되돌리기**: `history_undo`는 지워진 셀·문단을 **원래 `nodeId`로** 되살리고, 삽입으로 만든 노드는 사라지며 내보낸 파일은 **원본과 바이트가 같습니다**. `history_redo`는 처음 만들었던 **같은 새 `nodeId`**를 복원합니다. `dryRun`은 `structure`를 돌려주지만 후보가 버려지므로 새 노드의 `nodeId`는 `null`이고 `changedIds`에도 새 ID가 들어가지 않습니다(주소가 밀린 기존 셀은 `shifted`에 그대로 나옵니다). `command_batch`에서 앞 단계가 행·열을 바꿔도 뒷 단계의 기존 셀 대상은 따라갑니다. 단 같은 배치에서 `table.insertRow`·`table.insertColumn`으로 **늘린** 행·열의 칸이나 앞 단계가 **지운** 노드는 대상이 될 수 없습니다. (`table.insert`로 만든 표의 칸은 `$steps[N].cell[행][열]`로 가리킬 수 있습니다. ⑤-2의 "앞 단계가 만든 것 가리키기" 참고.)
 - **그 밖에**: 표와 그 뒤 모든 최상위 문단의 줄 배치 캐시를 지웁니다(한컴이 열 때 다시 계산). 중첩 표, 셀 구역(`cellzoneList`), `cellSpacing ≠ 0`, 상대 크기 표는 `UNSUPPORTED`입니다. `table.addRow` 같은 옛 이름은 계속 `structure_change_unsupported`이고 안내 문구가 새 명령을 가리킵니다.
@@ -802,7 +803,7 @@ AI 에이전트에게 *"보고서 제목을 바꾸고 가운데 정렬한 다음
 | `UNSUPPORTED_CONTENT_IN_RANGE` | **범위 내 알 수 없는 요소**: 지정한 텍스트 범위 안에 엔진이 해석할 수 없는 특수 속성이나 하위 요소가 들어 있어 안전을 위해 편집을 거절했습니다. |
 | `MATCHES_SKIPPED` *(경고)* | **일부 일치를 건너뜀**: `text_replace_all`이 개체를 가로지르거나 자소 경계가 맞지 않는 등 안전하게 바꿀 수 없는 일치를 건드리지 않았습니다. `detail.reasons`의 사유별 개수와 위치(`nodeId`, `range`)를 확인해 필요하면 `text_replace`·`controls: "preserve"`로 따로 고치세요. |
 | `FORM_FILL_SKIPPED` *(경고)* | **일부 라벨을 건너뜀**: `form_fill`을 `strict: false`로 실행했을 때 채우지 못한 라벨이 있습니다. 결과 `skipped`의 라벨별 `reason`(`label_not_found`, `ambiguous_label`, `target_not_empty`, `no_target_cell`, `ambiguous_target`, `conflicting_target`, 셀 사유 등)을 확인하세요. |
-| `FORMAT_COLLAPSED` *(경고)* | **글자 모양 통합 경고**: 서로 다른 글자 모양(글꼴·크기·색상 등)이 적용된 여러 구간을 한 번에 교체하여, 새 글자가 첫 글자의 모양으로 통일되었음을 알려주는 경고입니다. |
+| `FORMAT_COLLAPSED` *(경고)* | **글자 모양 통합 경고**: 서로 다른 글자 모양(글꼴·크기·색상 등)이 적용된 여러 구간을 한 번에 교체하여, 새 글자가 첫 글자의 모양으로 통일되었음을 알려주는 경고입니다. 첫 글자가 색이나 크기가 다른 공백이면 `detail.visibleStart`에 보이는 글자가 시작하는 위치를 알려 줍니다. 되돌린 뒤 그 위치부터 바꾸면 보이던 글자의 모양을 씁니다. |
 | `FONT_ALREADY_SET` *(안내)* | **이미 그 글꼴임**: `text.format`에 `font`를 줬지만 범위가 이미 요청한 모양이라 바꾼 것이 없습니다. 오류가 아닙니다. `detail.fontLanguages`는 그 글꼴이 있는 언어, `fontLanguagesUnchanged`는 없어서 다른 글꼴로 남은 언어입니다. |
 | `EQUATION_FONT_PREFIX_AMBIGUOUS` *(경고)* | **수식 글꼴 명령 접두 경고**: 수식 스크립트에서 대소문자가 정확히 `rm`/`RM`/`it`/`IT`/`bold`/`BOLD`인 토큰이 ASCII 영문자·숫자에 바로 붙어 있어, rhwp 0.8.7의 HWP 수식 렉서가 그 부분을 글꼴 명령으로 소비합니다. 예: `RMS`는 `RM`+`S`로 읽힙니다. 스크립트를 자동 수정하거나 거절하지 않으며, `detail`의 `offset`(코드포인트)과 `utf8Offset`(바이트), `occurrences`(최대 8개)로 위치를 알려 줍니다. 식별자라면 `{R}{M}{S}`처럼 글자를 각각 묶고, 글꼴 명령이 의도라면 `rm {S}`처럼 띄우거나 묶으세요. |
 | `OBJECT_WIDER_THAN_CELL` *(경고)* | **개체가 셀보다 넓음**: 셀에 넣은 그림·수식이 셀 안쪽 너비보다 넓습니다. 요청한 크기 그대로 들어갔습니다. 줄이려면 먼저 `history.undo`로 되돌린 뒤 `detail.availableWidth` 이하의 `width`로 다시 넣으세요. 되돌리지 않고 다시 넣으면 `into`는 셀이 비어 있지 않아 거절되고, `before`·`after`는 개체가 하나 더 생깁니다. `dryRun`으로 먼저 실행하면 문서를 바꾸지 않고 같은 경고를 볼 수 있습니다. |
@@ -1130,8 +1131,8 @@ revision, 명령과 필터에 묶이며 다른 조건으로 재사용하면 `VER
 `kind`에 `fontFace`를 주면 문서에 등록된 글꼴을 **이름마다 한 항목**으로 나열합니다. 이름은
 `attributes.face`, 그 이름이 있는 언어는 `fonts[]`에 있고 `id`는 null입니다. `useCount`는 글자
 모양의 `fontRef`가 그 글꼴을 가리키는 횟수입니다. `ambiguous`가 `false`인 이름을
-`text.format`의 `props.font`에 그대로 씁니다. 한 언어에 같은 이름이 둘 이상이면 `ambiguous`가
-`true`이고 `text.format`이 `font_ambiguous`로 거절합니다. `kind`를
+`text.format`의 `props.font`에 그대로 씁니다. 한 언어에 같은 이름이 둘 이상이고 가장 많이 쓰는
+정의가 하나로 정해지지 않으면 `ambiguous`가 `true`이고 `text.format`이 `font_ambiguous`로 거절합니다. `kind`를
 생략한 목록에는 글꼴 항목이 들어가지 않습니다.
 
 `useCount`는 해당 종류/ID를 가리키는 **실제 XML 참조 속성의 발생 횟수**입니다.
@@ -1178,7 +1179,7 @@ span**에서 계산한 가려진 좌표 목록으로, 기준 좌표는 제외합
 scope를 생략하면 문서 전체를 읽습니다. 그림마다 `nodeId`, `paragraphNodeId`, `section`,
 `position`, `offset`, `size`, `orgSz`, `curSz`를 보고하며 위치의 기준·offset도 원문 속성으로
 보존합니다. `captionText`는 캡션 문단의 텍스트이고 캡션이 없으면 null입니다.
-`cropped`는 `imgClip`의 좌/상단이 0인지와 우/하단이 `imgDim`과 같은지를 비교합니다.
+`cropped`는 `imgClip`의 좌/상단이 0인지와 우/하단이 `imgDim`과 같은지를 비교합니다. 잘린 그림은 `image.replace`가 `cropped`로 거절합니다. `image.fit`의 `stretch`로 자르기를 푼 뒤 교체하고, 다시 `contain`이나 `cover`로 맞추세요. 세 단계를 한 배치에 넣을 수 있습니다.
 필수 값이 없어 판단할 수 없으면 null입니다. `hasEffects`, `hasShadow`, `effectProperties`,
 `effectElements`, `flip`, `flipped`, 원문 `reverse`도 함께 제공합니다.
 
@@ -1262,7 +1263,8 @@ external은 null로 남기되 ZIP payload가 있으면 해시는 제공합니다
 | `headerBold` | 머리행 굵게. `headerRows > 0` 필요. |
 | `headerBackground` | 머리행 단색 음영 `"#RRGGBB"` 또는 `"none"`. |
 | `textHeightHwpunit` | 모든 새 셀 문단의 공통 글자 높이. 네이티브 `hh:charPr/@height` 단위(1/100 pt)이며 100..=100000입니다. pt 변환을 추론하지 않습니다. |
-| `columnAlign` | 정확히 `columns`개 길이의 열별 문단 정렬. `LEFT`·`RIGHT`·`CENTER`·`JUSTIFY`·`DISTRIBUTE`·`DISTRIBUTE_SPACE` 중 네이티브 값입니다. |
+| `columnAlign` | 정확히 `columns`개 길이의 열별 문단 정렬. `LEFT`·`RIGHT`·`CENTER`·`JUSTIFY`·`DISTRIBUTE`·`DISTRIBUTE_SPACE` 중 네이티브 값입니다. `paragraph.format`의 소문자 이름(`center` 등)도 받습니다. |
+| `verticalAlign` | 모든 셀의 세로 위치. `TOP`(기본)·`CENTER`·`BOTTOM`. 한컴이 만드는 표는 `CENTER`입니다. |
 | `borderFillId` | 표/셀 테두리 기준으로 쓸 기존 숫자 `borderFill` ID. |
 | `createResources` | `false`(기본)이면 기존의 정확히 일치하는 자원만 재사용합니다. `true`면 검증된 `borderFill`/`charPr`/`paraPr` 복제를 명시적으로 허용합니다. |
 

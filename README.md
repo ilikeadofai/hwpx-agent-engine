@@ -29,7 +29,7 @@ AI 에이전트와 사람이 같은 명령으로 기존 `.hwpx` 문서를 안전
 - **서식 (3개)**:
   `text.format`(자소 범위 굵게·기울임·밑줄·취소선·크기·글자색·문서에 있는 글꼴·위/아래첨자, `charPr` 재사용·단일 추가), `paragraph.format`(정렬·백분율 줄간격·여백·들여쓰기·간격), `paragraph.setStyle`(기존 `styleIDRef` 변경)
 - **표 (14개)**:
-  `table.get`(격자·병합·셀 조회), `table.insert`(새 직사각형 표·선택적 머리행 굵게/음영·공통 글자 높이·열 정렬·테두리), `table.delete`(표 부분 트리 삭제), `cell.setText`(단일·다문단 `paragraphs`·병합 기준 셀·`allowParagraphCountChange`로 문단 수 변경), `cell.setFormat`(기존 `borderFill`·배경색·여백, 명시적 `createResources`로 검증된 복제 허용), `cell.setSize`(비병합 셀 열·행 크기), `cell.merge`(셀 병합 — 흡수되는 셀의 내용은 기본 거절, `content`로 옮기기·지우기 지정), `cell.split`(병합 셀을 원래 칸으로 나누기), `table.setColumnWidths`, `table.setRowHeights`, `table.insertRow`, `table.deleteRow`, `table.insertColumn`, `table.deleteColumn`
+  `table.get`(격자·병합·셀 조회), `table.insert`(새 직사각형 표·선택적 머리행 굵게/음영·공통 글자 높이·열 정렬·세로 위치·테두리), `table.delete`(표 부분 트리 삭제), `cell.setText`(단일·다문단 `paragraphs`·병합 기준 셀·`allowParagraphCountChange`로 문단 수 변경), `cell.setFormat`(기존 `borderFill`·배경색·여백·세로 위치, 명시적 `createResources`로 검증된 복제 허용), `cell.setSize`(비병합 셀 열·행 크기), `cell.merge`(셀 병합 — 흡수되는 셀의 내용은 기본 거절, `content`로 옮기기·지우기 지정), `cell.split`(병합 셀을 원래 칸으로 나누기), `table.setColumnWidths`, `table.setRowHeights`, `table.insertRow`, `table.deleteRow`, `table.insertColumn`, `table.deleteColumn`
 - **수식 (6개)**:
   `equation.list`, `equation.get`, `equation.insert`(새 네이티브 HWP 수식, 표 셀 안에도 삽입), `equation.measure`(설정된 rhwp 렌더러로 수식 스크립트의 HWPUNIT 상자 크기 측정 — 문서 불필요·읽기 전용), `equation.setScript`(일반 텍스트 수식 스크립트 교체), `equation.setProperties`(`baseLine`·`textColor`·`font`·`baseUnit`·`lineMode`·`version`)
 - **필드·양식 (3개)**:

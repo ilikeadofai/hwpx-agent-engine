@@ -29,7 +29,7 @@
 | UNSUPPORTED_CONTENT_IN_RANGE | §6 | 1 | 범위 안 텍스트 외 자식·해석 불가 속성 |
 | CONTROLS_PRESERVED | 0.2 §3 | 1 | (경고) 범위 내 개체·탭·줄바꿈 유지. detail.count는 유지 수, detail.offsets는 그 개체들의 변경 후 문단 grapheme 오프셋 배열(원래 순서) |
 | TAB_GEOMETRY_COPIED | 추가 | 1 | (경고) 다른 문단(같은 tabPrIDRef)의 native hp:tab width/leader/type를 복사해 새 탭을 만들었으며 width는 재계산하지 않음. detail.source=same_tab_pr, tabCount, copiedCount, tabs[{tabOrdinal, targetTabPrIDRef, sourceTabPrIDRef, sourceParagraphElement, selectedCodepoint, width/leader/type, widthComputed=false}], widthComputed=false. 각 삽입 탭은 실제 삽입 위치에서 문맥 donor를 선택하며, beforeText는 마지막 covered control 뒤 실제 위치를 쓴다 |
-| FORMAT_COLLAPSED | §6 | 1 | (경고) 여러 글자 모양이 하나로 합쳐짐 |
+| FORMAT_COLLAPSED | §6 | 1 | (경고) 여러 글자 모양이 하나로 합쳐짐. 범위가 모양이 다른 공백으로 시작하면 `detail.leadingBlankShape`·`detail.visibleStart` |
 | MATCHES_SKIPPED | 0.2 §7-2 | 1 | (경고) text.replaceAll이 건너뛴 일치가 있음. detail.count는 총 건너뛴 수, detail.reasons[]는 사유별 {reason, count, locations[{nodeId, range}] 최대 50, locationsTruncated}. 사유: crosses_control(개체·탭·줄바꿈·필드 표식을 가로지름), grapheme_boundary(자소 경계가 맞지 않음), unsupported_markup(CDATA·주석·PI·리터럴 제어문자·해석 불가 속성 등), paragraph_not_editable(잠긴 문단 또는 불투명 요소가 가리키는 문단). range는 명령 전 문단의 grapheme 반열린 구간이며 경계가 맞지 않으면 바깥쪽으로 올린 구간 |
 | FONT_ALREADY_SET | 추가 | 1 | (안내, severity=info) text.format의 props.font 요청이 아무것도 바꾸지 않음. detail.range, detail.fontLanguages(그 글꼴이 있는 언어), detail.fontLanguagesUnchanged(없는 언어) |
 | FORM_FILL_SKIPPED | 추가 | 1 | (경고) form.fill이 strict:false에서 채우지 못한 라벨이 있음. detail.count와 detail.skipped[]({label, reason, detail?}) 참고 |
@@ -123,7 +123,7 @@ batch 롤백 뒤 현재 문서에서 재조회한다. 코드는 추가하지 않
 
 `element.query`의 쪽 나눔도 새 코드를 만들지 않는다. `limit`가 1..=500 밖이거나 커서 형식이 틀리면 INVALID_REQUEST, 다른 revision의 커서는 VERSION_CONFLICT, 글자를 뺀 일치 하나도 응답 한도에 안 들어가면 RESOURCE_LIMIT다. 잘린 글자는 오류가 아니라 `textTruncated`로 알린다.
 
-`text.format`의 `props.font` 거절은 새 최상위 코드를 만들지 않고 `UNSUPPORTED`의 reason으로 구분한다. `font_not_in_document`는 어느 언어 목록에도 없는 이름(`detail.availableFonts` 최대 50개·4096바이트, `availableFontCount`, `availableFontsTruncated`. `font_ambiguous`로 거절될 이름은 빼고 `ambiguousFonts`·`ambiguousFontCount`·`ambiguousFontsTruncated`에 같은 한도로 따로 담는다), `font_ambiguous`는 한 언어에 같은 이름이 둘 이상(`detail.language`, `detail.fontIds`), `font_shape`는 `fontfaces`가 하나가 아니거나 언어·글꼴 ID가 중복·비수치인 경우다. 글자 모양의 `fontRef` 누락·중복·언어 속성 누락과 내용이 든 `supscript`/`subscript`는 기존 `charPr_shape`다. 빈 `font`는 `INVALID_REQUEST`다.
+`text.format`의 `props.font` 거절은 새 최상위 코드를 만들지 않고 `UNSUPPORTED`의 reason으로 구분한다. `font_not_in_document`는 어느 언어 목록에도 없는 이름(`detail.availableFonts` 최대 50개·4096바이트, `availableFontCount`, `availableFontsTruncated`. `font_ambiguous`로 거절될 이름은 빼고 `ambiguousFonts`·`ambiguousFontCount`·`ambiguousFontsTruncated`에 같은 한도로 따로 담는다), `font_ambiguous`는 한 언어에 같은 이름이 둘 이상이고 글자 모양이 가장 많이 쓰는 정의가 하나로 정해지지 않는 경우(`detail.language`, `detail.fontIds`, `detail.useCounts`), `font_shape`는 `fontfaces`가 하나가 아니거나 언어·글꼴 ID가 중복·비수치인 경우다. 글자 모양의 `fontRef` 누락·중복·언어 속성 누락과 내용이 든 `supscript`/`subscript`는 기존 `charPr_shape`다. 빈 `font`는 `INVALID_REQUEST`다.
 
 0.2 §7-2: text.replaceAll은 건너뛴 일치를 MATCHES_SKIPPED(경고)로, 여러 글자 모양이 합쳐진 일치를 하나의 FORMAT_COLLAPSED(경고, detail.matches)로 알린다. 빈 find·탭/줄바꿈이 든 text는 INVALID_REQUEST, maxMatches가 1..10000 밖이면 INVALID_ARGUMENT, 없는 scope는 TARGET_NOT_FOUND다.
 
@@ -169,7 +169,7 @@ batch 롤백 뒤 현재 문서에서 재조회한다. 코드는 추가하지 않
 | `INVALID_REQUEST` | (없음) | 빈 편집, 잘못된 enum/범위/자료형, scope와 sectionIndex 동시 지정 |
 | `VERIFY_FAILED` | 기존 검증 reason | 원본과 요청에서 독립 도출한 결과와 후보가 다름. 요청 밖 속성·구역·순서·ZIP 재인코딩 포함 |
 
-0.3 `form.fill`: strict(기본)에서 하나라도 실패하면 아무것도 바꾸지 않고 거절한다. 사유가 모두 label_not_found면 TARGET_NOT_FOUND, 모두 ambiguous_label이면 AMBIGUOUS_TARGET, 그 밖에는 UNSUPPORTED이며 세 경우 모두 `reason: "form_fill_rejected"`와 `detail.failures[]`(라벨별 `{label, reason, detail?}`)를 담는다. strict:false는 성공한 라벨만 적용하고 건너뛴 라벨을 결과 `skipped[]`와 FORM_FILL_SKIPPED(경고)로 보고한다. 라벨별 `reason` 문자열은 진단 코드가 아닌 지원 사유다: `label_not_found`(일치 셀 없음), `ambiguous_label`(일치 셀 2개 이상), `no_cell_geometry`(라벨 셀에 cellAddr 없음), `no_target_cell`(오른쪽·아래 셀 없음), `ambiguous_target`(오른쪽 또는 아래 후보가 2개 이상), `target_not_empty`(대상 셀에 이미 글자 있음), `conflicting_target`(두 라벨이 같은 셀을 가리킴), 그리고 대상 셀의 cell.setText 거절 사유(`nested_cell`·`nested_table`·`cell_paragraph_count`·`no_run`·`verify_unsupported_markup`·`unsupported_content_in_range`·`verify_no_top_level_paragraph`·잠금 사유). 빈 `values`·빈 라벨·여러 줄 라벨·빈 값·탭/줄바꿈이 든 값은 INVALID_ARGUMENT, `scope`가 표·구역이 아니면 UNSUPPORTED(`form_scope`), 없는 scope nodeId는 TARGET_NOT_FOUND다.
+0.3 `form.fill`: strict(기본)에서 하나라도 실패하면 아무것도 바꾸지 않고 거절한다. 사유가 모두 label_not_found면 TARGET_NOT_FOUND, 모두 ambiguous_label이면 AMBIGUOUS_TARGET, 그 밖에는 UNSUPPORTED이며 세 경우 모두 `reason: "form_fill_rejected"`와 `detail.failures[]`(라벨별 `{label, reason, detail?}`)를 담는다. strict:false는 성공한 라벨만 적용하고 건너뛴 라벨을 결과 `skipped[]`와 FORM_FILL_SKIPPED(경고)로 보고한다. 라벨별 `reason` 문자열은 진단 코드가 아닌 지원 사유다: `label_not_found`(일치 셀 없음), `ambiguous_label`(일치 셀 2개 이상), `no_cell_geometry`(라벨 셀에 cellAddr 없음), `no_target_cell`(오른쪽·아래 셀 없음), `ambiguous_target`(오른쪽 또는 아래 후보가 2개 이상), `target_not_empty`(대상 셀에 이미 글자 있음), `conflicting_target`(두 라벨이 같은 셀을 가리킴), 그리고 대상 셀의 cell.setText 거절 사유(`nested_cell`·`nested_table`·`cell_paragraph_count`·`no_run`·`verify_unsupported_markup`·`unsupported_content_in_range`·`verify_no_top_level_paragraph`·잠금 사유). 빈 `values`·빈 라벨·여러 줄 라벨·빈 값·탭/줄바꿈이 든 값은 INVALID_ARGUMENT, `scope`가 표·구역이 아니면 UNSUPPORTED(`form_scope`), 없는 scope nodeId는 TARGET_NOT_FOUND다. 값 셀에 누름틀 같은 필드가 있으면 `target_not_empty` 대신 `target_holds_field`(`detail.fieldParagraphs`, `detail.hint`)다.
 
 0.3 `field.list`·`field.setText`도 새 코드를 만들지 않는다. 조회는 scope가 문단·표·셀·구역이 아니면 INVALID_ARGUMENT, 없는 scope는 TARGET_NOT_FOUND, 커서 형식 오류는 INVALID_REQUEST, 다른 revision의 커서는 VERSION_CONFLICT다. 편집의 선택자 모호는 AMBIGUOUS_TARGET, 선택자 없음·순번 밖은 TARGET_NOT_FOUND이며, 지원하지 않는 필드 종류와 안전하지 않은 값 영역은 UNSUPPORTED_CONTENT_IN_RANGE에 reason을 담아 거절한다. reason 값: unsupported_field_type, multi_paragraph_field, nested_field, unpaired_field, field_lexical_markup, field_contains_control_or_opaque, no_text_fragment, paragraph_not_editable.
 
@@ -183,9 +183,10 @@ batch 롤백 뒤 현재 문서에서 재조회한다. 코드는 추가하지 않
 | `INVALID_ARGUMENT` | `count_out_of_range` | `count`가 `1..=1024` 밖 |
 | `INVALID_ARGUMENT` | `table_size_limit` | 결과 행 또는 열 수가 1024 초과 |
 | `INVALID_ARGUMENT` | `would_empty_table` | 모든 행(열)을 지우려 함 |
-| `UNSUPPORTED` | `merged_cell_blocks_delete` | 삭제 구간과 겹치는 셀 중 `rowSpan`/`colSpan`이 1이 아닌 셀이 있음. `detail.cells[]`({nodeId,row,col,rowSpan,colSpan}, 최대 16개)·`detail.cellCount` |
-| `UNSUPPORTED` | `insert_inside_merged_cell` | 삽입 경계가 병합 셀을 가름. `detail.cells[]` 동일 형식 |
-| `UNSUPPORTED` | `no_simple_template_line` | 복제할 단순한 이웃 줄(덮는 모든 셀의 병합 수가 1)이 없음 |
+| `UNSUPPORTED` | `merged_cell_blocks_delete` | 행 삭제: 삭제 구간에서 시작해 그 아래로 이어지는 병합 셀이 있음. 열 삭제: 구간과 겹치는 병합 셀이 있음. `detail.cells[]`({nodeId,row,col,rowSpan,colSpan}, 최대 16개)·`detail.cellCount` |
+| `UNSUPPORTED` | `insert_inside_merged_cell` | 열 삽입 경계가 병합 셀을 가름(행 삽입은 병합 셀을 늘림). `detail.cells[]` 동일 형식 |
+| `UNSUPPORTED` | `no_simple_template_line` | 복제할 이웃 줄이 없음. 행: 두 이웃 행 모두 자기 행에만 있는 셀이 없음. 열: 두 이웃 열 모두 가로 병합 셀이 덮음 |
+| `UNSUPPORTED` | `row_height_undetermined` | 행 삭제: 지울 행에 자기 행에만 있는 셀이 없어 높이를 모름 |
 | `UNSUPPORTED` | `cell_template_unsupported` | 복제할 셀에 `subList` 하나·첫 문단·첫 run·`charPrIDRef`가 없음 |
 | `UNSUPPORTED` | `delete_content_unsupported` | 삭제할 셀에 글·줄바꿈·탭 외 요소(그림·수식·필드·도형·각주 등). `detail.element`에 요소 이름 |
 | `UNSUPPORTED` | `row_would_become_empty` | 열 삭제 뒤 셀이 하나도 없는 행이 생김 |

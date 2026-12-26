@@ -190,8 +190,15 @@ TableRemap {
   `rowSpan = 1`. 그런 줄 중 모든 셀이 `header="0"`인 줄을 먼저 고르고, 없으면 첫 단순 줄을 쓴다
   (제목 행 뒤에 넣으면 본문 행을 복제한다).
 - 열 삽입: 후보 `[index-1, index]` 중 그 열을 덮는 모든 셀이 `colSpan = 1`인 첫 열.
-- 경계 `index`가 병합 셀을 가르면(`addr < index < addr+span`) `insert_inside_merged_cell`로
-  거절한다. 단순한 후보가 없으면 `no_simple_template_line`으로 거절한다.
+- 열 삽입에서 경계 `index`가 병합 셀을 가르면(`addr < index < addr+span`)
+  `insert_inside_merged_cell`로 거절한다. 단순한 후보가 없으면 `no_simple_template_line`으로 거절한다.
+- 행 삽입(2026-12-26 변경): 경계가 가르는 병합 셀은 `rowSpan += k`, `cellSz.height += k × (템플릿 행
+  높이)`로 늘고, 새 행은 그 열에 셀을 만들지 않는다. 단순한 후보가 없으면 `rowSpan = 1`인 셀이 있는
+  이웃 행을 같은 순서로 고른다. 그 행을 덮는 병합 셀 중 늘어나지 않는 것은 `rowSpan = 1`, 높이 =
+  템플릿 행 높이인 빈 셀로 복제한다. 그런 행도 없으면 `no_simple_template_line`이다.
+  행 높이는 그 행에서 시작하는 `rowSpan = 1` 셀의 최댓값이다.
+- 병합 셀의 저장 높이가 덮은 행들의 높이 합보다 작으면 높이는 건드리지 않고 `rowSpan`만 바꾼다.
+  실제 문서에는 마지막 행 높이만 적어 둔 병합 셀이 있다(연구학교 계획서의 모든 세로 병합 셀).
 
 **새 셀 바이트.** 템플릿 셀 `tc`의 원문 바이트를 복제하고 다음만 바꾼다.
 
@@ -221,7 +228,11 @@ TableRemap {
 
 ### 6.4 삭제
 
-- **병합 거절.** 삭제 구간과 겹치는 셀 중 `rowSpan ≠ 1` 또는 `colSpan ≠ 1`인 셀이 하나라도
+- **행 삭제의 병합(2026-12-26 변경).** 구간 안에 다 들어가는 병합 셀은 함께 지운다. 위에서 내려온
+  병합 셀은 겹친 행 수만큼 `rowSpan`을, 겹친 행 높이 합만큼 높이를 줄인다. 구간에서 시작해 아래로
+  이어지는 병합 셀은 `merged_cell_blocks_delete`로 거절한다(셀을 다른 `tr`로 옮겨야 한다). 높이를
+  알 수 없으면 `row_height_undetermined`다.
+- **열 삭제의 병합 거절.** 삭제 구간과 겹치는 셀 중 `rowSpan ≠ 1` 또는 `colSpan ≠ 1`인 셀이 하나라도
   있으면 `merged_cell_blocks_delete`로 거절한다(구간을 가르는 병합뿐 아니라 구간 안에 갇힌
   병합도 같다 — 요청 지시에 따른 보수적 규칙이며 `detail.cells`에 셀 nodeId를 담는다).
 - **내용 거절.** 지울 셀의 부분 트리가 허용 목록(`tc`, `subList`, `p`, `run`, `t`,

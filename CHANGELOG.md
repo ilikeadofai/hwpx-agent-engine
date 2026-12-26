@@ -9,6 +9,35 @@
 
 ## [Unreleased]
 
+실제 공개 양식 7종으로 끝까지 작업해 보고 막힌 곳을 고쳤다
+([기록](docs/decisions/form-scenarios-2026-12-26.md)). 한컴오피스 확인은 하지 않았다.
+
+### 추가
+
+- `table.insert`와 `cell.setFormat`의 `verticalAlign`(`TOP`·`CENTER`·`BOTTOM`). 생략하면 전과 같다.
+- 결과 `structure[].respanned`: 행을 넣거나 지워 늘거나 준 병합 셀과 새 `rowSpan`.
+- `intents[].fontPicks`: 한 언어에 같은 이름의 글꼴이 여럿일 때 쓴 정의.
+- `form.fill` 사유 `target_holds_field`: 값 칸이 누름틀이면 `field.setText`로 채울 문단을 알린다.
+- `FORMAT_COLLAPSED`의 `detail.visibleStart`: 바꾼 범위가 모양이 다른 공백으로 시작할 때.
+- 시험 `form_scenarios.rs`: 양식별로 편집, 내보내기, 다시 열기, 원본까지 Undo.
+
+### 변경
+
+- `table.insertRow`: 세로 병합 셀 안쪽에 넣으면 그 셀이 늘어난다. 전에는
+  `insert_inside_merged_cell`이나 `no_simple_template_line`으로 거절했다.
+- `table.deleteRow`: 지울 행 안에 다 들어 있는 병합 셀은 함께 지우고, 위에서 내려온 병합 셀은 줄인다.
+  병합 셀이 시작하는 행만 지우는 요청은 계속 `merged_cell_blocks_delete`다. 행 높이를 알 수 없으면
+  `row_height_undetermined`다.
+- `text.format`의 `font`: 한 언어에 같은 이름이 여럿이면 글자 모양이 가장 많이 쓰는 정의를 고른다.
+  1등이 동점일 때만 `font_ambiguous`로 거절하고 `detail.useCounts`를 준다.
+- `columnAlign`이 `paragraph.format`과 같은 소문자 이름도 받는다.
+
+### 수정
+
+- `table.insert`의 `cells` 설명이 실제 형식(행마다 배열)과 달랐다.
+- 표가 문단 밖에 있는 문서에서 `cell.setText`가 조회와 다른 사유로 거절하던 것을 맞췄다.
+- 필드, 잘린 그림, 없는 음영 자원을 거절할 때 메시지가 쓸 수 있는 방법을 알려 준다.
+
 ## [0.6.0] - 2026-12-26
 
 한컴오피스에서 열어 보는 확인은 1.0 전으로 미뤘다.
