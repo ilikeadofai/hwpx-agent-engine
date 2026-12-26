@@ -1393,7 +1393,7 @@ fn a_photo_cell_is_merged_filled_and_merged_again_in_one_batch() {
     c.ok(
         "command.batch",
         json!({"steps":[
-            step("table.insert", json!({"target":anchor,"position":"after","rows":2,"columns":3,
+            step("table.insert", json!({"target":anchor,"position":"after","rows":3,"columns":3,
                 "width":30000,"rowHeight":3000})),
             // The photo area: two cells become one, and the picture goes into it.
             step("cell.merge", json!({"target":"$steps[0].table","row":0,"col":0,"rowSpan":1,"colSpan":2})),
