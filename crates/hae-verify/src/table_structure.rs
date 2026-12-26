@@ -75,6 +75,8 @@ pub(crate) struct Grid {
     /// `tr` element and its position among the table's children.
     pub(crate) trs: Vec<(usize, usize)>,
     pub(crate) tcs: Vec<Tc>,
+    /// Height of each row, read from the cells that occupy only that row.
+    line_heights: Vec<Option<u32>>,
 }
 impl Grid {
     pub(crate) fn row(&self, r: usize) -> impl Iterator<Item = &Tc> {
@@ -86,8 +88,8 @@ impl Grid {
     fn covers_col(c: &Tc, x: usize) -> bool {
         c.col <= x && x < c.col + c.cs
     }
-    fn row_height(&self, r: usize) -> u32 {
-        self.row(r).map(|c| c.h).max().unwrap_or(0)
+    fn row_height(&self, r: usize) -> Option<u32> {
+        self.line_heights[r]
     }
     pub(crate) fn widths(&self, d: &XmlDoc) -> Result<Vec<u32>> {
         let regions: Vec<Region> = self
@@ -186,7 +188,12 @@ pub(crate) fn grid(d: &XmlDoc, table: usize, rows: bool) -> Result<Grid> {
     if slots.iter().any(|&n| n != 1) {
         return Err(fail("table grid overlap/hole"));
     }
+    let mut line_heights = vec![None; nr];
+    for t in tcs.iter().filter(|t| t.rs == 1) {
+        line_heights[t.row] = line_heights[t.row].max(Some(t.h));
+    }
     Ok(Grid {
+        line_heights,
         table,
         size,
         nr,
@@ -212,13 +219,15 @@ pub(crate) fn splice(raw: &[u8], base: usize, mut cuts: Vec<Splice>) -> Result<V
     Ok(out)
 }
 
-/// Empty clone of `tc` at a new address (design §6.3).
+/// Empty clone of `tc` at a new address (design §6.3); `flatten_to` is the row
+/// height a vertically merged original takes as a single-row copy.
 fn clone_empty(
     d: &XmlDoc,
     tc: usize,
     row: usize,
     col: usize,
     reset_header: bool,
+    flatten_to: Option<u32>,
 ) -> Result<Vec<u8>> {
     let whole = d.el(tc).outer();
     let mut cuts: Vec<Splice> = vec![];
@@ -239,6 +248,11 @@ fn clone_empty(
         attr(d, address, "rowAddr")?.value_span.clone(),
         row.to_string().into_bytes(),
     ));
+    // The copy of a cell spanning several rows occupies the new row only.
+    if let Some(h) = flatten_to {
+        set(d, one(d, tc, "cellSpan")?, "rowSpan", 1, &mut cuts)?;
+        set(d, one(d, tc, "cellSz")?, "height", h, &mut cuts)?;
+    }
     let lists: Vec<usize> = d
         .el(tc)
         .children
@@ -325,6 +339,31 @@ fn checked(base: u32, plus: u64, minus: u64) -> Result<u32> {
     Ok(v as u32)
 }
 
+/// New row span of a merged cell whose rows were added to or removed. The
+/// stored height moves along if it accounts for the spanned rows, else it is
+/// unrelated to them and must be left alone.
+fn resize_rows(
+    d: &XmlDoc,
+    g: &Grid,
+    c: &Tc,
+    span: usize,
+    plus: u64,
+    minus: u64,
+    cuts: &mut Vec<Splice>,
+) -> Result<()> {
+    set(d, one(d, c.el, "cellSpan")?, "rowSpan", span, cuts)?;
+    let mut accounted = 0u64;
+    for r in c.row..c.row + c.rs {
+        accounted += u64::from(g.row_height(r).unwrap_or(0));
+    }
+    let stored = u64::from(c.h);
+    if stored < accounted || stored <= minus {
+        return Ok(());
+    }
+    let height = checked(c.h, plus, minus)?;
+    set(d, one(d, c.el, "cellSz")?, "height", height, cuts)
+}
+
 pub(crate) fn check(
     state: &mut PackageState,
     entry: &str,
@@ -368,12 +407,13 @@ pub(crate) fn check(
         if index > lines || lines + count > LIMIT {
             return Err(fail("insertion index or resulting size out of range"));
         }
-        // A boundary inside a merged cell is refused.
+        // A column boundary inside a merged cell is refused; rows added inside
+        // one make it taller instead.
         let straddles = |c: &Tc| {
             let (lo, span) = if rows { (c.row, c.rs) } else { (c.col, c.cs) };
             lo < index && index < lo + span
         };
-        if g.tcs.iter().any(straddles) {
+        if !rows && g.tcs.iter().any(straddles) {
             return Err(unsupported("insertion boundary splits a merged cell"));
         }
         let plain_line = |t: usize| {
@@ -395,22 +435,39 @@ pub(crate) fn check(
                 .any(|c| d.el(c.el).attr_value("header").is_some_and(|v| v != "0"))
         };
         let template = if rows {
-            neighbours
-                .iter()
-                .copied()
-                .find(|&t| !header(t))
-                .or(neighbours.first().copied())
+            let choose = |from: &[usize]| {
+                from.iter()
+                    .copied()
+                    .find(|&t| !header(t))
+                    .or(from.first().copied())
+            };
+            // Without a merge-free neighbour, one with a height of its own.
+            let own_height: Vec<usize> = (index.saturating_sub(1)..lines.min(index + 1))
+                .filter(|&t| g.row_height(t).is_some())
+                .collect();
+            choose(&neighbours).or(choose(&own_height))
         } else {
             neighbours.first().copied()
         }
         .ok_or_else(|| unsupported("no plain neighbouring line to clone"))?;
         if rows {
             let (tr, _) = g.trs[template];
+            let line = g
+                .row_height(template)
+                .ok_or_else(|| unsupported("template row height unknown"))?;
+            let add = count as u64 * u64::from(line);
+            let mut originals: Vec<&Tc> = g
+                .tcs
+                .iter()
+                .filter(|c| Grid::covers_row(c, template) && !straddles(c))
+                .collect();
+            originals.sort_by_key(|c| c.col);
             let mut blob = vec![];
             for k in 0..count {
                 blob.extend_from_slice(d.raw(d.el(tr).start.clone()));
-                for c in g.row(template) {
-                    blob.extend(clone_empty(d, c.el, index + k, c.col, true)?);
+                for c in &originals {
+                    let flat = (c.rs > 1).then_some(line);
+                    blob.extend(clone_empty(d, c.el, index + k, c.col, true, flat)?);
                 }
                 blob.extend_from_slice(
                     d.raw(d.el(tr).end.clone().ok_or_else(|| fail("open row"))?),
@@ -424,8 +481,10 @@ pub(crate) fn check(
             for c in g.tcs.iter().filter(|c| c.row >= index) {
                 move_addr(c, count as i64, &mut cuts)?;
             }
+            for c in g.tcs.iter().filter(|c| straddles(c)) {
+                resize_rows(d, &g, c, c.rs + count, add, 0, &mut cuts)?;
+            }
             set(d, g.table, "rowCnt", g.nr + count, &mut cuts)?;
-            let add = count as u64 * u64::from(g.row_height(template));
             set(
                 d,
                 g.size,
@@ -452,7 +511,7 @@ pub(crate) fn check(
                 };
                 let mut blob = vec![];
                 for k in 0..count {
-                    blob.extend(clone_empty(d, source.el, r, index + k, false)?);
+                    blob.extend(clone_empty(d, source.el, r, index + k, false, None)?);
                 }
                 let cells: Vec<&Tc> = g.row(r).collect();
                 let before = cells.iter().filter(|c| c.col < index).count();
@@ -493,8 +552,21 @@ pub(crate) fn check(
             let (lo, span) = if rows { (c.row, c.rs) } else { (c.col, c.cs) };
             lo < end && lo + span > index
         };
-        let doomed: Vec<&Tc> = g.tcs.iter().filter(|c| in_range(c)).collect();
-        if doomed.iter().any(|c| c.rs != 1 || c.cs != 1) {
+        // A cell reaching into deleted rows from above survives, shortened.
+        let shortened = |c: &Tc| rows && c.row < index;
+        let doomed: Vec<&Tc> = g
+            .tcs
+            .iter()
+            .filter(|c| in_range(c) && !shortened(c))
+            .collect();
+        let stuck = |c: &&Tc| {
+            if rows {
+                c.row + c.rs > end
+            } else {
+                c.rs != 1 || c.cs != 1
+            }
+        };
+        if doomed.iter().any(stuck) {
             return Err(unsupported("deletion overlaps merged cells"));
         }
         for c in &doomed {
@@ -507,8 +579,20 @@ pub(crate) fn check(
             for c in g.tcs.iter().filter(|c| c.row >= end) {
                 move_addr(c, -(count as i64), &mut cuts)?;
             }
+            let mut gone = 0u64;
+            let mut upto = vec![];
+            for r in index..end {
+                gone += u64::from(
+                    g.row_height(r)
+                        .ok_or_else(|| unsupported("deleted row height unknown"))?,
+                );
+                upto.push(gone);
+            }
+            for c in g.tcs.iter().filter(|c| in_range(c) && shortened(c)) {
+                let lost = (c.row + c.rs).min(end) - index;
+                resize_rows(d, &g, c, c.rs - lost, 0, upto[lost - 1], &mut cuts)?;
+            }
             set(d, g.table, "rowCnt", g.nr - count, &mut cuts)?;
-            let gone: u64 = (index..end).map(|r| u64::from(g.row_height(r))).sum();
             set(
                 d,
                 g.size,

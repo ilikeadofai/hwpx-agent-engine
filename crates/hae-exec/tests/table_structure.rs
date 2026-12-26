@@ -445,29 +445,64 @@ fn insert_row_bounds_and_counts_are_rejected_with_reasons() {
 }
 
 #[test]
-fn insert_row_inside_a_vertical_merge_is_refused() {
+fn insert_row_inside_a_vertical_merge_grows_the_merged_cell() {
     let mut c = Case::new();
-    let r = c.edit(
+    let tall = c.cell(1, 2, 0).unwrap();
+    let r = c.ok(
         "table.insertRow",
-        json!({"target": c.tables[1], "index": 3}),
+        json!({"target": c.tables[1], "index": 3, "count": 2}),
     );
-    assert_eq!(code(&r), Code::Unsupported);
-    assert_eq!(reason(&r), Some("insert_inside_merged_cell"));
-    assert_eq!(r.diagnostics[0].detail.as_ref().unwrap()["cellCount"], 1);
-    let r = c.edit(
-        "table.insertRow",
-        json!({"target": c.tables[3], "index": 1}),
+    let step = &r["structure"][0];
+    assert_eq!(step["respanned"], json!([{"nodeId": tall, "rowSpan": 4}]));
+    assert!(r["changedIds"].as_array().unwrap().contains(&json!(tall)));
+    // Two rows of two cells and their paragraphs; TALL covers column 0.
+    assert_eq!(step["created"].as_array().unwrap().len(), 8);
+    let t = shape(&c.doc("grown.hwpx"), 1);
+    assert_eq!((t.rows, t.height), (6, 9600 + 2 * 2400));
+    let cell = find(&t, 2, 0);
+    assert_eq!((cell.rs, cell.h, cell.text.as_str()), (4, 9600, "TALL"));
+    assert!(t.cells.iter().all(|c| c.col != 0 || c.row <= 2));
+    for (row, col) in [(3, 1), (3, 2), (4, 1), (4, 2)] {
+        let cell = find(&t, row, col);
+        assert_eq!((cell.rs, cell.h, cell.text.as_str()), (1, 2400, ""));
+    }
+    // Removing the rows again shrinks it back to the original bytes but for
+    // the dropped layout cache.
+    let r = c.ok(
+        "table.deleteRow",
+        json!({"target": c.tables[1], "index": 3, "count": 2}),
     );
-    assert_eq!(reason(&r), Some("insert_inside_merged_cell"));
-    let r = c.edit(
+    assert_eq!(
+        r["structure"][0]["respanned"],
+        json!([{"nodeId": tall, "rowSpan": 2}])
+    );
+    let t = shape(&c.doc("back.hwpx"), 1);
+    assert_eq!((t.rows, t.height), (4, 9600));
+    assert_eq!((find(&t, 2, 0).rs, find(&t, 2, 0).h), (2, 4800));
+    c.undo();
+    c.undo();
+    assert_eq!(c.export("same.hwpx"), SOURCE);
+}
+
+#[test]
+fn insert_row_beside_a_vertical_merge_copies_it_as_one_row() {
+    let mut c = Case::new();
+    let v = shape(&c.doc("before.hwpx"), 3);
+    let (rows, height) = (v.rows, v.height);
+    let line = find(&v, 0, 1).h;
+    // The only neighbour row starts V (rowSpan 2): the new row above it gets
+    // its own single cell in that column and V stays as it is.
+    let r = c.ok(
         "table.insertRow",
         json!({"target": c.tables[3], "index": 0}),
     );
-    assert_eq!(
-        reason(&r),
-        Some("no_simple_template_line"),
-        "the only neighbour row is vertically merged"
-    );
+    assert!(r["structure"][0].get("respanned").is_none());
+    let t = shape(&c.doc("above.hwpx"), 3);
+    assert_eq!((t.rows, t.height), (rows + 1, height + line));
+    let new = find(&t, 0, 0);
+    assert_eq!((new.rs, new.h, new.text.as_str()), (1, line, ""));
+    assert_eq!((find(&t, 1, 0).rs, find(&t, 1, 0).h), (2, 2 * line));
+    c.undo();
     assert_eq!(c.export("same.hwpx"), SOURCE);
 }
 
@@ -564,9 +599,9 @@ fn delete_row_bounds_and_emptying_are_rejected() {
 }
 
 #[test]
-fn delete_row_with_merged_cells_is_refused_with_the_cells() {
+fn delete_row_starting_a_vertical_merge_is_refused_with_the_cells() {
     let mut c = Case::new();
-    for (table, index) in [(1usize, 0usize), (1, 2), (1, 3), (3, 0), (3, 1)] {
+    for (table, index) in [(1usize, 2usize), (3, 0)] {
         let r = c.edit(
             "table.deleteRow",
             json!({"target": c.tables[table], "index": index}),
@@ -574,8 +609,8 @@ fn delete_row_with_merged_cells_is_refused_with_the_cells() {
         assert_eq!(code(&r), Code::Unsupported, "table {table} row {index}");
         assert_eq!(reason(&r), Some("merged_cell_blocks_delete"));
         let detail = r.diagnostics[0].detail.as_ref().unwrap();
-        assert!(detail["cellCount"].as_u64().unwrap() >= 1);
-        assert!(detail["cells"][0]["rowSpan"].is_number());
+        assert_eq!(detail["cellCount"], 1);
+        assert_eq!(detail["cells"][0]["rowSpan"], 2);
         assert!(
             detail["cells"][0]["nodeId"].is_string(),
             "detail names the merged cell node: {detail}"
@@ -587,6 +622,40 @@ fn delete_row_with_merged_cells_is_refused_with_the_cells() {
         json!({"target": c.tables[1], "index": 1}),
     );
     assert_eq!(shape(&c.doc("out.hwpx"), 1).rows, 3);
+}
+
+#[test]
+fn delete_row_takes_enclosed_merges_and_shortens_the_ones_above() {
+    // The title spans three columns of one row and goes with it.
+    let mut c = Case::new();
+    c.ok(
+        "table.deleteRow",
+        json!({"target": c.tables[1], "index": 0}),
+    );
+    let t = shape(&c.doc("title.hwpx"), 1);
+    assert_eq!((t.rows, t.height), (3, 7200));
+    assert!(t.cells.iter().all(|c| c.cs == 1));
+    c.undo();
+    // Both rows of TALL.
+    c.ok(
+        "table.deleteRow",
+        json!({"target": c.tables[1], "index": 2, "count": 2}),
+    );
+    let t = shape(&c.doc("tall.hwpx"), 1);
+    assert_eq!((t.rows, t.height), (2, 4800));
+    assert!(t.cells.iter().all(|c| c.text != "TALL"));
+    c.undo();
+    // Only its second row.
+    c.ok(
+        "table.deleteRow",
+        json!({"target": c.tables[1], "index": 3}),
+    );
+    let t = shape(&c.doc("short.hwpx"), 1);
+    let tall = find(&t, 2, 0);
+    assert_eq!((t.rows, tall.rs, tall.h), (3, 1, 2400));
+    assert_eq!(tall.text, "TALL");
+    c.undo();
+    assert_eq!(c.export("same.hwpx"), SOURCE);
 }
 
 #[test]

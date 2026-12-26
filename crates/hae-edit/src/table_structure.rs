@@ -6,7 +6,7 @@
 //! this module only plans splices and declares the node-set change
 //! ([`TableRemap`]) that the model's commit gate checks against the result.
 use crate::table::{axis, child, hp, number, put, shape, unsupported, Cell};
-use crate::{CreatedNode, Draft, Intent, StructureReport};
+use crate::{CreatedNode, Draft, Intent, RespannedCell, StructureReport};
 use hae_diag::{Code, EngineError, Result, Stage};
 use hae_model::{Kind, Node, TableRemap};
 use hae_xml::{escape_attr, XmlDoc};
@@ -62,6 +62,9 @@ pub(crate) struct Layout {
     pub(crate) ids: BTreeMap<usize, String>,
     /// Indexes into `cells`, per row, in element order (= tc position in the tr).
     pub(crate) by_row: Vec<Vec<usize>>,
+    /// Per row, its tallest cell that is not merged vertically. `None` when
+    /// every cell starting in the row spans further rows.
+    row_heights: Vec<Option<u32>>,
 }
 
 pub(crate) fn layout(d: &XmlDoc, table: usize, rows_axis: bool) -> Result<Layout> {
@@ -161,7 +164,15 @@ pub(crate) fn layout(d: &XmlDoc, table: usize, rows_axis: bool) -> Result<Layout
     if occupied.len() != rows * cols {
         return Err(shape("incomplete table grid"));
     }
+    let row_heights = by_row
+        .iter()
+        .map(|row| {
+            let own = row.iter().map(|&ci: &usize| &cells[ci]);
+            own.filter(|c| c.rs == 1).map(|c| c.h).max()
+        })
+        .collect();
     Ok(Layout {
+        row_heights,
         table,
         sz,
         rows,
@@ -194,7 +205,15 @@ pub(crate) fn patch(raw: &[u8], base: usize, mut cuts: Vec<Cut>) -> Result<Vec<u
 /// `name` cleared; `header` cleared when asked; new address; the paragraph
 /// list replaced by one empty paragraph that keeps the first paragraph's tag
 /// and the first run's character shape.
-fn blank_cell(d: &XmlDoc, tc: usize, row: usize, col: usize, zero_header: bool) -> Result<Vec<u8>> {
+/// `single_row` gives a clone of a vertically merged cell one row of that height.
+fn blank_cell(
+    d: &XmlDoc,
+    tc: usize,
+    row: usize,
+    col: usize,
+    zero_header: bool,
+    single_row: Option<u32>,
+) -> Result<Vec<u8>> {
     let tpl = |m: &str| unsupported("cell_template_unsupported", m);
     let outer = d.el(tc).outer();
     let mut cuts: Vec<Cut> = Vec::new();
@@ -213,6 +232,10 @@ fn blank_cell(d: &XmlDoc, tc: usize, row: usize, col: usize, zero_header: bool) 
             .attr(name)
             .ok_or_else(|| shape("cellAddr lacks an address attribute"))?;
         cuts.push((a.value_span.clone(), value.to_string().into_bytes()));
+    }
+    if let Some(height) = single_row {
+        put(d, child(d, tc, "cellSpan")?, "rowSpan", 1, &mut cuts)?;
+        put(d, child(d, tc, "cellSz")?, "height", height, &mut cuts)?;
     }
     let subs: Vec<usize> = d
         .el(tc)
@@ -307,6 +330,8 @@ struct Plan {
     cells: BTreeMap<usize, Vec<Option<usize>>>,
     /// Elements of surviving cells whose address changed.
     shifted: Vec<usize>,
+    /// Surviving merged cells whose `rowSpan` changed, with the new value.
+    respanned: Vec<(usize, usize)>,
     text_deleted: bool,
     rows_after: usize,
     cols_after: usize,
@@ -335,12 +360,36 @@ fn is_header(d: &XmlDoc, g: &Layout, row: usize) -> bool {
     })
 }
 
-fn row_height(g: &Layout, row: usize) -> u32 {
-    g.by_row[row]
-        .iter()
-        .map(|&ci| g.cells[ci].h)
-        .max()
-        .unwrap_or(0)
+/// Rewrite the row span of a vertically merged cell that gains `add` or loses
+/// `sub` HWPUNIT of rows. Its stored height follows only when it covers the
+/// rows the cell spans; many real files store the last row's height instead,
+/// and that value stays as it is.
+fn set_cell_rows(
+    d: &XmlDoc,
+    g: &Layout,
+    c: &Cell,
+    span: usize,
+    (add, sub): (u64, u64),
+    plan: &mut Plan,
+) -> Result<()> {
+    put(
+        d,
+        child(d, c.el, "cellSpan")?,
+        "rowSpan",
+        span,
+        &mut plan.cuts,
+    )?;
+    let own = u64::from(c.h);
+    let spanned: u64 = (c.row..c.row + c.rs)
+        .filter_map(|r| g.row_heights[r])
+        .map(u64::from)
+        .sum();
+    if own >= spanned && own > sub {
+        let height = size_value(c.h, add, sub)?;
+        put(d, c.sz, "height", height, &mut plan.cuts)?;
+    }
+    plan.respanned.push((c.el, span));
+    Ok(())
 }
 
 fn insert_rows(d: &XmlDoc, g: &Layout, index: usize, count: usize) -> Result<Plan> {
@@ -356,46 +405,54 @@ fn insert_rows(d: &XmlDoc, g: &Layout, index: usize, count: usize) -> Result<Pla
             "a table may have at most 1024 rows",
         ));
     }
+    // A vertically merged cell the boundary runs through grows over the new
+    // rows, which then get no cell of their own in its columns.
     let crossing: Vec<&Cell> = g
         .cells
         .iter()
         .filter(|c| c.row < index && index < c.row + c.rs)
         .collect();
-    if !crossing.is_empty() {
-        return Err(merged_error(
-            "insert_inside_merged_cell",
-            "the insertion boundary splits a merged cell",
-            crossing,
-            &g.ids,
-        ));
-    }
-    let simple: Vec<usize> = [index.checked_sub(1), (index < g.rows).then_some(index)]
+    let covers = |c: &Cell, t: usize| c.row <= t && t < c.row + c.rs;
+    let near: Vec<usize> = [index.checked_sub(1), (index < g.rows).then_some(index)]
         .into_iter()
         .flatten()
-        .filter(|&t| {
-            g.cells
-                .iter()
-                .all(|c| !(c.row <= t && t < c.row + c.rs) || c.rs == 1)
-        })
         .collect();
-    let template = simple
+    let pick = |rows: &[usize]| {
+        let ordinary = rows.iter().find(|&&t| !is_header(d, g, t));
+        ordinary.or(rows.first()).copied()
+    };
+    // A row without vertical merges comes first; else a row with a height of
+    // its own, whose merged neighbours contribute one single-row cell each.
+    let simple: Vec<usize> = near
         .iter()
         .copied()
-        .find(|&t| !is_header(d, g, t))
-        .or_else(|| simple.first().copied())
-        .ok_or_else(|| {
-            unsupported(
-                "no_simple_template_line",
-                "neither neighbouring row is free of vertically merged cells",
-            )
-        })?;
+        .filter(|&t| g.cells.iter().all(|c| !covers(c, t) || c.rs == 1))
+        .collect();
+    let measured: Vec<usize> = near
+        .iter()
+        .copied()
+        .filter(|&t| g.row_heights[t].is_some())
+        .collect();
+    let template = pick(&simple).or_else(|| pick(&measured)).ok_or_else(|| {
+        unsupported(
+            "no_simple_template_line",
+            "every cell of the neighbouring rows is merged vertically, so there is no row to copy",
+        )
+    })?;
+    let height = g.row_heights[template].ok_or_else(|| shape("template row has no height"))?;
+    let mut sources: Vec<&Cell> = g
+        .cells
+        .iter()
+        .filter(|c| covers(c, template) && !(c.row < index && index < c.row + c.rs))
+        .collect();
+    sources.sort_by_key(|c| c.col);
     let tr = g.tr_el[template];
     let mut blob = Vec::new();
     for j in 0..count {
         blob.extend_from_slice(d.raw(d.el(tr).start.clone()));
-        for &ci in &g.by_row[template] {
-            let c = &g.cells[ci];
-            blob.extend(blank_cell(d, c.el, index + j, c.col, true)?);
+        for c in &sources {
+            let single = (c.rs != 1).then_some(height);
+            blob.extend(blank_cell(d, c.el, index + j, c.col, true, single)?);
         }
         blob.extend_from_slice(d.raw(d.el(tr).end.clone().expect("checked open")));
     }
@@ -413,12 +470,12 @@ fn insert_rows(d: &XmlDoc, g: &Layout, index: usize, count: usize) -> Result<Pla
     for c in g.cells.iter().filter(|c| c.row >= index) {
         set_cell_addr(d, c, "rowAddr", c.row + count, &mut plan)?;
     }
+    let added = count as u64 * u64::from(height);
+    for c in crossing {
+        set_cell_rows(d, g, c, c.rs + count, (added, 0), &mut plan)?;
+    }
     put(d, g.table, "rowCnt", g.rows + count, &mut plan.cuts)?;
-    let height = size_value(
-        number(d, g.sz, "height")?,
-        count as u64 * u64::from(row_height(g, template)),
-        0,
-    )?;
+    let height = size_value(number(d, g.sz, "height")?, added, 0)?;
     put(d, g.sz, "height", height, &mut plan.cuts)?;
     let n_children = d.el(g.table).children.len();
     let point = if index > 0 {
@@ -493,7 +550,7 @@ fn insert_columns(d: &XmlDoc, g: &Layout, index: usize, count: usize) -> Result<
         let tc = g.cells[ci].el;
         let mut blob = Vec::new();
         for j in 0..count {
-            blob.extend(blank_cell(d, tc, row, index + j, false)?);
+            blob.extend(blank_cell(d, tc, row, index + j, false, None)?);
         }
         let in_row = &g.by_row[row];
         let before = in_row
@@ -542,18 +599,30 @@ fn delete_rows(d: &XmlDoc, g: &Layout, index: usize, count: usize) -> Result<Pla
         ));
     }
     let range = index..index + count;
-    let merged: Vec<&Cell> = g
+    // Cells inside the range go with it and a cell reaching in from above
+    // shrinks. A merged cell that starts in the range and goes on below it
+    // would lose the row it is stored in, so it blocks the deletion.
+    let blocking: Vec<&Cell> = g
         .cells
         .iter()
-        .filter(|c| c.row < range.end && c.row + c.rs > range.start && (c.rs != 1 || c.cs != 1))
+        .filter(|c| range.contains(&c.row) && c.row + c.rs > range.end)
         .collect();
-    if !merged.is_empty() {
+    if !blocking.is_empty() {
         return Err(merged_error(
             "merged_cell_blocks_delete",
-            "the rows to delete overlap merged cells",
-            merged,
+            "a merged cell starts in the rows to delete and continues below them",
+            blocking,
             &g.ids,
         ));
+    }
+    let mut heights = Vec::with_capacity(count);
+    for row in range.clone() {
+        heights.push(u64::from(g.row_heights[row].ok_or_else(|| {
+            unsupported(
+                "row_height_undetermined",
+                "every cell starting in a row to delete spans further rows",
+            )
+        })?));
     }
     let mut plan = Plan {
         rows_after: g.rows - count,
@@ -569,8 +638,16 @@ fn delete_rows(d: &XmlDoc, g: &Layout, index: usize, count: usize) -> Result<Pla
     for c in g.cells.iter().filter(|c| c.row >= range.end) {
         set_cell_addr(d, c, "rowAddr", c.row - count, &mut plan)?;
     }
+    for c in &g.cells {
+        let bottom = c.row + c.rs;
+        if c.row < range.start && bottom > range.start {
+            let lost = bottom.min(range.end) - range.start;
+            let height = heights[..lost].iter().sum();
+            set_cell_rows(d, g, c, c.rs - lost, (0, height), &mut plan)?;
+        }
+    }
     put(d, g.table, "rowCnt", g.rows - count, &mut plan.cuts)?;
-    let removed: u64 = range.clone().map(|r| u64::from(row_height(g, r))).sum();
+    let removed: u64 = heights.iter().sum();
     let height = size_value(number(d, g.sz, "height")?, 0, removed)?;
     put(d, g.sz, "height", height, &mut plan.cuts)?;
     let mut shift = 0;
@@ -722,6 +799,16 @@ pub(crate) fn structure(
                 .map(|n| n.id.clone())
         })
         .collect();
+    let respanned: Vec<RespannedCell> = plan
+        .respanned
+        .iter()
+        .filter_map(|&(el, row_span)| {
+            g.ids.get(&el).map(|id| RespannedCell {
+                node_id: id.clone(),
+                row_span,
+            })
+        })
+        .collect();
     let remap = TableRemap {
         entry: table.entry.clone(),
         table: d.doc.stable_path_of(&table),
@@ -784,6 +871,11 @@ pub(crate) fn structure(
     d.changed.push(table.id.clone());
     d.changed.extend(delta.created.iter().cloned());
     d.changed.extend(shifted.iter().cloned());
+    for c in &respanned {
+        if !shifted.contains(&c.node_id) {
+            d.changed.push(c.node_id.clone());
+        }
+    }
     d.prv_extra |= plan.text_deleted;
     d.structure.push(StructureReport {
         command: command.into(),
@@ -797,6 +889,7 @@ pub(crate) fn structure(
         created,
         removed: delta.removed,
         shifted,
+        respanned,
     });
     d.intents.push(Intent::TableStructure {
         command: command.into(),

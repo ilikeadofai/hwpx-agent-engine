@@ -851,10 +851,13 @@ fn other_table_commands_work_on_the_merged_table() {
     let v = c.read("table.get", json!({"table":t}));
     assert!(v.to_string().contains(&keep));
     c.refuses(
-        "table.insertRow",
+        "table.insertColumn",
         json!({"target":t,"index":2}),
         "insert_inside_merged_cell",
     );
+    // A row added inside the merge makes the merged cell taller.
+    c.ok("table.insertRow", json!({"target":t,"index":2}));
+    assert_eq!(tc(&grid(&c.doc(), 0), 1, 1).at, [1, 1, 3, 2]);
 }
 
 #[test]

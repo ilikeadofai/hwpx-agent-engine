@@ -212,6 +212,68 @@ fn delete_column() -> Build {
     b
 }
 
+/// Insert one row at index 3 of the merged table 1, inside TALL (rows 2-3 of
+/// column 0). `span` and `height` are what the candidate writes on TALL.
+fn grow_merge(span: usize, height: u32) -> Build {
+    let mut b = Build::new();
+    let at = b.d.el(b.tr(1, 3)).outer().start;
+    let row: String = (1..3).map(|c| blank_tc(3, c, 14000, 2400, 3, 0)).collect();
+    b.insert(at, format!("<hp:tr>{row}</hp:tr>"));
+    for tc in b.tcs(1, 3) {
+        b.addr(tc, "rowAddr", 4);
+    }
+    let tall = b.tcs(1, 2)[0];
+    let (s, z) = (
+        kids(&b.d, tall, "cellSpan")[0],
+        kids(&b.d, tall, "cellSz")[0],
+    );
+    b.attr(s, "rowSpan", span);
+    b.attr(z, "height", height);
+    b.table_attr(1, "rowCnt", 5);
+    b.size(1, "height", 12000);
+    b.clear_caches(1);
+    b
+}
+
+/// Delete row 3 of the merged table 1, the second row of TALL.
+fn shrink_merge(span: usize, height: u32) -> Build {
+    let mut b = Build::new();
+    b.cut(b.d.el(b.tr(1, 3)).outer());
+    let tall = b.tcs(1, 2)[0];
+    let (s, z) = (
+        kids(&b.d, tall, "cellSpan")[0],
+        kids(&b.d, tall, "cellSz")[0],
+    );
+    b.attr(s, "rowSpan", span);
+    b.attr(z, "height", height);
+    b.table_attr(1, "rowCnt", 3);
+    b.size(1, "height", 7200);
+    b.clear_caches(1);
+    b
+}
+
+#[test]
+fn a_merged_cell_grows_and_shrinks_only_by_the_requested_rows() {
+    let insert = |b: &Build| b.op("table.insertRow", 1, 3, 1);
+    let b = grow_merge(3, 7200);
+    b.verify(&[insert(&b)]).unwrap();
+    for (span, height, why) in [
+        (2, 7200, "span not grown"),
+        (4, 7200, "span grown too far"),
+        (3, 4800, "height not grown"),
+    ] {
+        let b = grow_merge(span, height);
+        reject(&b, insert(&b), why);
+    }
+    let delete = |b: &Build| b.op("table.deleteRow", 1, 3, 1);
+    let b = shrink_merge(1, 2400);
+    b.verify(&[delete(&b)]).unwrap();
+    for (span, height, why) in [(2, 2400, "span kept"), (1, 4800, "height kept")] {
+        let b = shrink_merge(span, height);
+        reject(&b, delete(&b), why);
+    }
+}
+
 fn insert_row_op(b: &Build) -> VerifyOperation {
     b.op("table.insertRow", 0, 2, 1)
 }
@@ -498,13 +560,13 @@ fn requests_the_engine_refuses_are_refused_by_the_gate_too() {
     reject(
         &b,
         b.op("table.deleteRow", 1, 0, 1),
-        "colSpan title in range",
+        "colSpan title deleted without moving the rows below",
     );
-    // an insert that splits TALL (rows 2-3 of the merged table)
+    // an insert inside TALL (rows 2-3 of the merged table) must grow it
     let b = Build::new();
     let e = b
         .verify(&[b.op("table.insertRow", 1, 3, 1)])
-        .expect_err("splits a merged cell");
+        .expect_err("unchanged candidate");
     assert_eq!(e.code(), Code::VerifyFailed);
     // deleting every row
     let b = Build::new();

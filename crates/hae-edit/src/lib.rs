@@ -766,6 +766,10 @@ pub struct StructureReport {
     pub removed: Vec<String>,
     /// Surviving cells whose address moved.
     pub shifted: Vec<String>,
+    /// Merged cells that grew or shrank because the step added or removed
+    /// rows inside them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub respanned: Vec<RespannedCell>,
 }
 
 /// The definition `text.format` used where one language lists a face twice.
@@ -776,6 +780,14 @@ pub struct FontPick {
     pub font_id: String,
     /// Every definition of the face in that language, the used one included.
     pub font_ids: Vec<String>,
+}
+
+/// A surviving merged cell and its row span after the step.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RespannedCell {
+    pub node_id: String,
+    pub row_span: usize,
 }
 
 /// What one `cell.merge`/`cell.split` step did to one area of a table.
