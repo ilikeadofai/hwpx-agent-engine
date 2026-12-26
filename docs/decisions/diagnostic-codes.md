@@ -212,10 +212,21 @@ batch 롤백 뒤 현재 문서에서 재조회한다. 코드는 추가하지 않
 | `UNSUPPORTED` | `no_mergeable_area` | 이 표에는 합칠 수 있는 영역이 없음(한 칸짜리 표, 한 행·한 열짜리 표 등). 조회의 `edits`에도 나옴 |
 | `UNSUPPORTED` | `cell_not_merged` | 분할 대상이 병합 셀이 아님 |
 | `UNSUPPORTED` | `row_height_undetermined` | 덮은 행의 높이를 다른 셀에서 알 수 없음 |
+| `UNSUPPORTED` | `merge_loses_row_height` | 병합하면 어떤 행(`detail.row`)의 높이를 알려 주는 한 행짜리 셀이 남지 않고, 표의 높이들도 서로 맞지 않음 |
+| `UNSUPPORTED` | `split_too_many_cells` | 분할이 새 셀을 1,024개보다 많이 만듦. `detail.newCells`·`detail.limit` |
 | `UNSUPPORTED` | `cell_template_unsupported` | 분할할 셀이나 문단을 받을 셀의 구조(`subList`·첫 문단·첫 run)가 지원 밖 |
 
 `table_geometry_unsupported`·`nested_table`·`table_cellzone_unsupported`·`wrong_kind`는 표 구조 명령과 같습니다.
 배치에서 흡수된 셀을 뒤 단계가 가리키면 `TARGET_NOT_FOUND`/`step_reference_deleted`입니다.
+
+## 응답 크기 초과(`response_too_large`)
+
+JSONL·MCP 응답이 4 MiB를 넘을 때의 `RESOURCE_LIMIT` 진단입니다. `detail`은 `limitBytes`·`responseBytes`·`committed`입니다.
+
+| 요청 | `ok` | 진단 | 결과 |
+|---|---|---|---|
+| 조회·`dryRun` | `false` | 오류, `committed:false` | 없음. 문서는 그대로 |
+| 이미 반영된 편집·Undo·Redo | `true` | 경고, `committed:true`, `omittedDiagnostics`(뺀 진단 수) | `outcome`·`beforeVersion`·`afterVersion`·`historyEvicted`·`reportOmitted:true`만 |
 
 ## 0.4 문단·문서 생성(`paragraph.insert`·`paragraph.delete`·`document.create`)
 

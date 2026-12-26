@@ -562,8 +562,8 @@ AI 에이전트에게 *"보고서 제목을 바꾸고 가운데 정렬한 다음
   - `append`: 내용이 있는 문단을 남는 칸의 문단 뒤에 행 순서대로 옮깁니다. 문단은 바이트와 `nodeId`가 그대로입니다(`cellSpans[].moved`). 빈 문단은 옮기지 않습니다.
   - `discard`: 지웁니다. 그림·수식·필드·각주가 든 칸은 지우지 않고 `delete_content_unsupported`로 거절합니다.
   - 사라질 칸에 셀 이름(`name`)이 있으면 `discard`일 때만 합칩니다(`merge_would_drop_cell_name`).
-- **합칠 수 없는 모양**: 합친 뒤 어떤 행이나 열에서 시작하는 칸이 하나도 없으면 거절합니다(`merge_leaves_empty_row`, `merge_leaves_empty_column`). 예를 들어 두 행 전체, 또는 한 행짜리 표의 두 칸은 합칠 수 없습니다. 이때는 필요 없는 행·열을 지우세요. 제목 셀과 일반 셀도 섞어 합치지 않습니다(`merge_mixes_header_cells`).
-- **분할**: `cell_split`의 `target`은 **병합된 칸**입니다. 왼쪽 위 칸이 내용과 `nodeId`를 모두 유지하고, 새 칸들은 속성·테두리·여백을 복제한 빈 칸입니다(셀 이름과 쪽 나눔은 복제하지 않음). 새 `nodeId`와 주소는 `cellSpans[].created`에 나옵니다. 너비·높이는 표의 실제 열·행 값이며, 알 수 없으면 짐작하지 않고 `row_height_undetermined` 등으로 거절합니다. 합쳐지지 않은 칸을 여러 칸으로 쪼개는 기능은 없습니다(`cell_not_merged`).
+- **합칠 수 없는 모양**: 합친 뒤 어떤 행이나 열에서 시작하는 칸이 하나도 없으면 거절합니다(`merge_leaves_empty_row`, `merge_leaves_empty_column`). 예를 들어 두 행 전체, 또는 한 행짜리 표의 두 칸은 합칠 수 없습니다. 이때는 필요 없는 행·열을 지우세요. 제목 셀과 일반 셀도 섞어 합치지 않습니다(`merge_mixes_header_cells`). 표에 저장된 높이들이 서로 맞지 않는데 어떤 행의 높이를 알려 주는 마지막 한 행짜리 칸까지 합치려 하면, 다시 나눌 수 없게 되므로 거절합니다(`merge_loses_row_height`).
+- **분할**: `cell_split`의 `target`은 **병합된 칸**입니다. 왼쪽 위 칸이 내용과 `nodeId`를 모두 유지하고, 새 칸들은 속성·테두리·여백을 복제한 빈 칸입니다(셀 이름과 쪽 나눔은 복제하지 않음). 새 `nodeId`와 주소는 `cellSpans[].created`에 나옵니다. 너비·높이는 표의 실제 열·행 값이며, 알 수 없으면 짐작하지 않고 `row_height_undetermined` 등으로 거절합니다. 한 번에 새로 만드는 칸은 **1,024개까지**이며, 넘으면 `split_too_many_cells`로 거절합니다. 합쳐지지 않은 칸을 여러 칸으로 쪼개는 기능은 없습니다(`cell_not_merged`).
 - **미리 확인**: 조회 결과에서 표의 `edits["cell.merge"]`, 셀의 `edits["cell.split"]`을 보세요. 중첩 표가 든 표와 셀 구역(`cellzoneList`)이 있는 표는 둘 다 지원하지 않습니다.
 - **배치와 되돌리기**: 배치에서 `$steps[N].table`을 합치고 `$steps[N].cell[r][c]`를 나눌 수 있습니다. 되돌리면 원본과 바이트가 같고 사라진 칸의 `nodeId`도 돌아옵니다.
 
@@ -781,7 +781,7 @@ AI 에이전트에게 *"보고서 제목을 바꾸고 가운데 정렬한 다음
 | 코드 | 쉬운 설명 및 해결 방법 |
 |---|---|
 | `PACKAGE_REJECTED` | **문서 열기 거절**: 암호가 걸려 있는 문서(`encrypted`)이거나 손상된 파일, 비정상 ZIP/XML 구조일 때 발생합니다. 한컴오피스에서 암호를 해제하고 표준 `.hwpx`로 저장한 뒤 다시 열어 주세요. 구형 `.hwp`(HWP5) 조회(`hwp5.inspect`)도 이 코드를 쓰며 reason은 `malformed_compound_file`·`missing_component`·`malformed_record_stream`·`distribution_unsupported`·`encrypted`입니다(아래 「구형 .hwp(HWP5) 읽기 전용 조회」). |
-| `RESOURCE_LIMIT` | **용량·크기 한도 초과**: `text_replace_all`의 바꿀 일치 수가 `maxMatches`를 넘을 때도 이 코드로 거절합니다. 파일 크기(기본 HWPX 32 MiB, 프로젝트 96 MiB), 압축 해제 크기(128 MiB), 그림 화소 수(4,096만 화소), 세션 메모리(512 MiB), 단일 요청(1 MiB)·응답(4 MiB) 등의 안전 한도를 넘었을 때 발생합니다. `hwp5.inspect`는 여기에 더해 컨테이너 항목 수(`max_entries`)와 문단 수(`max_hwp5_paragraphs`, 기본 1,000,000) 한도를 씁니다. |
+| `RESOURCE_LIMIT` | **용량·크기 한도 초과**: `text_replace_all`의 바꿀 일치 수가 `maxMatches`를 넘을 때도 이 코드로 거절합니다. 파일 크기(기본 HWPX 32 MiB, 프로젝트 96 MiB), 압축 해제 크기(128 MiB), 그림 화소 수(4,096만 화소), 세션 메모리(512 MiB), 단일 요청(1 MiB)·응답(4 MiB) 등의 안전 한도를 넘었을 때 발생합니다. **편집은 끝났는데 결과 보고만 4 MiB를 넘은 경우**에는 `ok:true`와 함께 이 코드가 경고(`response_too_large`, `detail.committed:true`)로 오고, `result`에는 `outcome`·`beforeVersion`·`afterVersion`·`historyEvicted`·`reportOmitted:true`만 남습니다. 다시 보내지 말고 `afterVersion`으로 이어서 작업하세요. 새 `nodeId`는 `element_query`로 찾습니다. `hwp5.inspect`는 여기에 더해 컨테이너 항목 수(`max_entries`)와 문단 수(`max_hwp5_paragraphs`, 기본 1,000,000) 한도를 씁니다. |
 | `STATE_INVARIANT_ERROR` | **내부 상태 검증 오류**: 편집을 확정하기 직전 내부 데이터와 색인의 일관성이 맞지 않아 엔진이 변경을 취소했습니다. 원본 문서는 그대로 보존됩니다. |
 | `PROJECT_INTEGRITY_ERROR` | **프로젝트 파일 손상**: `.hwpwork` 프로젝트 파일의 무결성(해시·구조) 검사가 실패했습니다. 임의로 수정되었거나 손상된 프로젝트 파일은 열 수 없습니다. |
 | `PROJECT_LOCKED` | **프로젝트 잠김**: 같은 `.hwpwork` 프로젝트를 다른 프로그램이나 세션이 이미 열어 작업 중입니다. 이전 세션을 닫은(`document_close`) 뒤 다시 시도하세요. |
