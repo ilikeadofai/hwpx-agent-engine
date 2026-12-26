@@ -172,7 +172,7 @@ fn one_cell_table(prefix: &str, xmlns: &str, shape_id: u32, pid: u32) -> String 
         "<{p}:tbl{xmlns} id=\"{sid}\" zOrder=\"0\" numberingType=\"TABLE\" \
          textWrap=\"TOP_AND_BOTTOM\" textFlow=\"BOTH_SIDES\" lock=\"0\" \
          dropcapstyle=\"None\" pageBreak=\"CELL\" repeatHeader=\"0\" \
-         rowCnt=\"1\" colCnt=\"1\" cellSpacing=\"0\" borderFillIDRef=\"1\" noAdjust=\"0\">\
+         rowCnt=\"1\" colCnt=\"1\" cellSpacing=\"0\" borderFillIDRef=\"2\" noAdjust=\"0\">\
          <{p}:sz width=\"3000\" widthRelTo=\"ABSOLUTE\" height=\"900\" heightRelTo=\"ABSOLUTE\" \
          protect=\"0\"/>\
          <{p}:pos treatAsChar=\"1\" affectLSpacing=\"0\" flowWithText=\"1\" allowOverlap=\"0\" \
@@ -181,7 +181,7 @@ fn one_cell_table(prefix: &str, xmlns: &str, shape_id: u32, pid: u32) -> String 
          <{p}:outMargin left=\"0\" right=\"0\" top=\"0\" bottom=\"0\"/>\
          <{p}:inMargin left=\"510\" right=\"510\" top=\"141\" bottom=\"141\"/>\
          <{p}:tr><{p}:tc name=\"\" header=\"0\" hasMargin=\"0\" protect=\"0\" editable=\"0\" \
-         dirty=\"0\" borderFillIDRef=\"1\">\
+         dirty=\"0\" borderFillIDRef=\"2\">\
          <{p}:subList id=\"\" textDirection=\"HORIZONTAL\" lineWrap=\"BREAK\" vertAlign=\"TOP\" \
          linkListIDRef=\"0\" linkListNextIDRef=\"0\" textWidth=\"0\" textHeight=\"0\" \
          hasTextRef=\"0\" hasNumRef=\"0\">\
