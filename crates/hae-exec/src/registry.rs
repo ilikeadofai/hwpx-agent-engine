@@ -767,16 +767,60 @@ pub struct ParagraphFormatParams {
     pub widow_orphan: Option<bool>,
     #[serde(default)]
     pub page_break_before: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub margin_left: Option<i32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub margin_right: Option<i32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub indent: Option<i32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub spacing_before: Option<i32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub spacing_after: Option<i32>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_saturating"
+    )]
+    pub margin_left: Option<i64>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_saturating"
+    )]
+    pub margin_right: Option<i64>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_saturating"
+    )]
+    pub indent: Option<i64>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_saturating"
+    )]
+    pub spacing_before: Option<i64>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_saturating"
+    )]
+    pub spacing_after: Option<i64>,
+}
+
+/// An integer literal too large for `i64` becomes the nearest `i64`, so the
+/// range check of the command answers it with the field name.
+fn deserialize_saturating<'de, D>(deserializer: D) -> std::result::Result<Option<i64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let Some(n) = Option::<serde_json::Number>::deserialize(deserializer)? else {
+        return Ok(None);
+    };
+    if let Some(v) = n.as_i64() {
+        return Ok(Some(v));
+    }
+    let text = n.to_string();
+    let digits = text.strip_prefix('-').unwrap_or(&text);
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(serde::de::Error::custom("expected an integer"));
+    }
+    Ok(Some(if text.starts_with('-') {
+        i64::MIN
+    } else {
+        i64::MAX
+    }))
 }
 
 fn deserialize_paragraph_sources<'de, D>(
@@ -1527,7 +1571,7 @@ fn schema_json<T: JsonSchema>() -> Value {
         });
         schema["properties"]["formatFrom"] = serde_json::json!({
             "type":["string","null"],"default":null,
-            "description":"nodeId of any paragraph in this document whose paragraph shape, style and character shape the new paragraphs use instead of the target's. Page and column breaks are never copied."
+            "description":"nodeId of any paragraph in this document whose paragraph shape, style and character shape the new paragraphs use instead of the target's. Page and column breaks are never copied; when a pageBreakBefore shape cannot be cleared the request is refused."
         });
     }
     if matches!(

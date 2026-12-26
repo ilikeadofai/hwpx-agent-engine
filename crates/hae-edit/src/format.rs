@@ -101,7 +101,7 @@ impl Pagination {
 }
 
 /// Largest margin, indent or spacing magnitude (default-branch HWPUNIT).
-pub(crate) const MAX_MARGIN: i32 = 200_000;
+pub(crate) const MAX_MARGIN: i64 = 200_000;
 
 /// Optional paragraph margins for `paragraph.format`, in the unit of the
 /// `hp:default` branch. `indent` is the first-line indent; negative hangs.
@@ -109,20 +109,20 @@ pub(crate) const MAX_MARGIN: i32 = 200_000;
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ParagraphMargins {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub margin_left: Option<i32>,
+    pub margin_left: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub margin_right: Option<i32>,
+    pub margin_right: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub indent: Option<i32>,
+    pub indent: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub spacing_before: Option<i32>,
+    pub spacing_before: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub spacing_after: Option<i32>,
+    pub spacing_after: Option<i64>,
 }
 
 impl ParagraphMargins {
     /// `(request field, hc:* child of hh:margin, requested value)`.
-    fn fields(self) -> [(&'static str, &'static str, Option<i32>); 5] {
+    fn fields(self) -> [(&'static str, &'static str, Option<i64>); 5] {
         [
             ("marginLeft", "left", self.margin_left),
             ("marginRight", "right", self.margin_right),

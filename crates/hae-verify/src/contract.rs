@@ -45,11 +45,11 @@ pub enum LineSpacingKind {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ParagraphMargins {
-    pub margin_left: Option<i32>,
-    pub margin_right: Option<i32>,
-    pub indent: Option<i32>,
-    pub spacing_before: Option<i32>,
-    pub spacing_after: Option<i32>,
+    pub margin_left: Option<i64>,
+    pub margin_right: Option<i64>,
+    pub indent: Option<i64>,
+    pub spacing_before: Option<i64>,
+    pub spacing_after: Option<i64>,
 }
 impl ParagraphMargins {
     pub(crate) fn is_empty(&self) -> bool {

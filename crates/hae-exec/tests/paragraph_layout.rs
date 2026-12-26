@@ -814,3 +814,137 @@ fn real_documents_report_editable_margins_and_undo_exactly() {
     }
     assert!(switched >= 2);
 }
+
+/// `c` reopened with one textual change in its header.
+fn reheadered(c: &Case, from: &str, to: &str) -> Case {
+    let source = forge(&c.source, &c.source, HEADER, from, to);
+    let root = common::temp_dir("hae-para-header-");
+    let exec = SessionExecutor::new(&root, &root, Limits::default()).unwrap();
+    Case::open(root, exec, source)
+}
+
+/// A header that cannot take a cleared clone must not let the source's page
+/// break through: the request is refused, by the verifier as well.
+#[test]
+fn a_page_breaking_format_source_is_refused_when_the_break_cannot_be_cleared() {
+    let mut c = reheadered(
+        &donor_case(1),
+        r#"paraProperties itemCnt="2""#,
+        r#"paraProperties itemCnt="99""#,
+    );
+    let (anchor, donor) = (c.para("anchor"), c.para("donor"));
+    let old = p(0, 0, PLAIN, &run(0, "anchor"));
+    let broken = forge(
+        &c.source,
+        &c.source,
+        SECTION,
+        &old,
+        &format!("{old}{}", created(1, "n")),
+    );
+    let op = VerifyOperation::ParagraphInsert {
+        entry: SECTION.into(),
+        path: vec![1],
+        position: "after".into(),
+        text: Some("n".into()),
+        count: 1,
+        format_from: Some(VerifyScope {
+            entry: SECTION.into(),
+            path: vec![2],
+        }),
+    };
+    assert!(!verify(&c.source, &broken, &op));
+    c.refuses(
+        "paragraph.insert",
+        json!({"target":anchor,"position":"after","text":"n","formatFrom":donor}),
+        "UNSUPPORTED",
+        "format_source_unsupported",
+    );
+    // Without formatFrom the target's shape is still copied, as before.
+    c.ok(
+        "paragraph.insert",
+        json!({"target":donor,"position":"after","text":"n"}),
+        0,
+    );
+    assert!(Case::xml(&c.export(), SECTION)
+        .contains(r#"<hp:p paraPrIDRef="1" styleIDRef="1" pageBreak="0" columnBreak="0""#));
+    c.undoes(1);
+}
+
+/// Reader, editor and verifier agree on a margin child that is repeated in both
+/// branches of a switch: the pairing is unknown, so no margin is editable.
+#[test]
+fn a_repeated_margin_child_in_both_branches_reads_null_and_is_refused() {
+    let twice = |v: [i64; 5]| {
+        let prev = format!(r#"<hc:prev value="{}" unit="HWPUNIT"/>"#, v[3]);
+        margin(v).replace(&prev, &prev.repeat(2))
+    };
+    let mut c = Case::new(
+        &[(
+            0,
+            switch(CASE, &twice([0; 5]), &twice([0; 5])) + &percent(160),
+        )],
+        &p(0, 0, PLAIN, &run(0, "body")),
+    );
+    let id = c.para("body");
+    assert_eq!(c.format(&id)["marginLeft"], Value::Null);
+    assert_eq!(c.format(&id)["spacingBefore"], Value::Null);
+    let params = json!({"target":id,"marginLeft":200});
+    let r = c
+        .exec
+        .call("paragraph.format", params.clone(), Some(0), true);
+    assert!(!r.ok);
+    c.refuses("paragraph.format", params, "UNSUPPORTED", "paraPr_shape");
+
+    // Without a switch there is nothing to pair; the other fields stay editable.
+    let mut c = Case::new(
+        &[(0, twice([0; 5]) + &percent(160))],
+        &p(0, 0, PLAIN, &run(0, "body")),
+    );
+    let id = c.para("body");
+    c.ok("paragraph.format", json!({"target":id,"marginLeft":200}), 0);
+    c.undoes(1);
+}
+
+#[test]
+fn integers_of_any_size_outside_the_range_name_the_field() {
+    let mut c = switched();
+    let id = c.para("body");
+    for field in [
+        "marginLeft",
+        "marginRight",
+        "indent",
+        "spacingBefore",
+        "spacingAfter",
+    ] {
+        for value in [
+            "2147483648",
+            "-2147483649",
+            "9223372036854775808",
+            "-9223372036854775809",
+            "100000000000000000000000000000",
+        ] {
+            let value: Value = serde_json::from_str(value).unwrap();
+            let params = json!({"target":id,field:value});
+            c.refuses(
+                "paragraph.format",
+                params.clone(),
+                "INVALID_ARGUMENT",
+                "margin_out_of_range",
+            );
+            let r = c.call("paragraph.format", params, 0);
+            assert!(
+                r.diagnostics[0].message.contains(field),
+                "{:?}",
+                r.diagnostics
+            );
+        }
+    }
+    for bad in [json!(2.5), json!("200"), json!(true)] {
+        c.refuses(
+            "paragraph.format",
+            json!({"target":id,"marginLeft":bad}),
+            "INVALID_REQUEST",
+            "",
+        );
+    }
+}

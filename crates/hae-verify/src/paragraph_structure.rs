@@ -412,10 +412,10 @@ pub(crate) fn check(
                 ));
             }
             let blob = if let Some((source, from)) = lender {
-                let shape = crate::format::created_shape(state, info, source, from, limits)?;
+                let shape = crate::format::created_shape(state, info, source, from, true, limits)?;
                 lent(d, header, target, (source, from), text, shape.as_deref())?
             } else {
-                let shape = crate::format::created_shape(state, info, d, target, limits)?;
+                let shape = crate::format::created_shape(state, info, d, target, false, limits)?;
                 blank(d, header, target, text, shape.as_deref())?
             };
             let mut repeated = Vec::with_capacity(blob.len() * count);

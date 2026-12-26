@@ -135,7 +135,7 @@ fn insert(
         ));
     }
     // Derived first: a styled table allocates further shapes after this one.
-    let shape = crate::format::created_shape(state, info, d, target, limits)?;
+    let shape = crate::format::created_shape(state, info, d, target, false, limits)?;
     let object = match op {
         Op::TableInsert {
             rows,

@@ -522,7 +522,7 @@ AI 에이전트에게 *"보고서 제목을 바꾸고 가운데 정렬한 다음
     "target": "node-heading", "position": "after", "text": "본문", "formatFrom": "node-body" }
   ```
   - 같은 문서의 문단이면 다른 구역이나 표 셀 안에 있어도 됩니다. 글자 모양은 글자나 탭이 보이는 첫 run에서, 그런 run이 없으면 `charPrIDRef`가 있는 첫 run에서 가져옵니다. 탭 모양도 이 문단을 기준으로 고릅니다.
-  - 쪽 나눔·단 나눔은 가져오지 않습니다. 원본 문단은 바뀌지 않습니다.
+  - 쪽 나눔·단 나눔은 가져오지 않습니다. 원본 문단은 바뀌지 않습니다. 원본의 문단 모양에 `pageBreakBefore`가 있는데 `header.xml`이 어긋나(예: `itemCnt` 불일치) 그 설정을 끈 모양을 만들 수 없으면 `UNSUPPORTED`/`format_source_unsupported`로 거절합니다.
   - 원본 문단에 문단 모양·스타일·글자 모양 참조가 없으면 `UNSUPPORTED`/`format_source_unsupported`로 거절합니다. `target` 자체의 조건은 그대로 적용됩니다.
 - **`nodeId`**: 새 문단은 **새 `nodeId`**를 받아 결과 `paragraph[].created`(`nodeId`·`kind`)에 나옵니다. 대상 문단의 `nodeId`는 그대로이고, 삭제는 `paragraph[].removed`에 나옵니다. `dryRun`은 `created[].nodeId`를 `null`로 돌려줍니다.
 - **삽입 경계**: `before` 대상이 **구역 속성(`hp:secPr`)을 담은 문단**이면 `UNSUPPORTED`/`paragraph_before_section_property`로 거절합니다. 구역 속성은 첫 문단에 남아야 하므로, 그 문단 **뒤**에 넣으세요(`position: "after"`).

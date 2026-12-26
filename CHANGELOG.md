@@ -18,7 +18,8 @@
 - `element.get`의 `paragraphFormat`: 문단의 현재 줄간격·여백·들여쓰기·간격·쪽 나눔 플래그. 알 수 없는
   값은 `null`이다.
 - `paragraph.insert`의 `formatFrom`: 새 문단의 문단 모양·스타일·글자 모양을 기준 문단 대신 지정한
-  문단에서 가져온다. 생략하면 결과 바이트가 이전과 같다.
+  문단에서 가져온다. 생략하면 결과 바이트가 이전과 같다. 원본 모양의 `pageBreakBefore`를 끌 수 없는
+  문서에서는 쪽 나눔을 들여오는 대신 `UNSUPPORTED`(`format_source_unsupported`)로 거절한다.
 
 ## [0.4.0] - 2026-12-26
 

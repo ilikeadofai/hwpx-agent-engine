@@ -57,7 +57,7 @@ pub(crate) struct Wanted {
 }
 
 const UNIT_CHAR: &str = "http://www.hancom.co.kr/hwpml/2016/HwpUnitChar";
-const MARGIN_LIMIT: i32 = 200_000;
+const MARGIN_LIMIT: i64 = 200_000;
 
 /// Integer HWPUNIT value of the only `hc:<name>` in `margin`: `Ok(None)` when
 /// the child is absent or uses another unit, an error when it is repeated or
@@ -305,11 +305,13 @@ fn starts_page(header: &XmlDoc, id: &str) -> bool {
 
 /// A paragraph created next to `p` must not inherit `pageBreakBefore`. Derives
 /// the shape id it has to use instead, or `None` when the shape is copied.
+/// `lent` marks `p` as an explicit format source rather than the neighbour.
 pub(crate) fn created_shape(
     state: &mut PackageState,
     info: &PackageInfo,
     section: &XmlDoc,
     p: usize,
+    lent: bool,
     limits: &Limits,
 ) -> Result<Option<String>> {
     let Some(pref) = section.el(p).attr("paraPrIDRef") else {
@@ -328,8 +330,13 @@ pub(crate) fn created_shape(
         },
         ..Wanted::default()
     };
-    // Same rule as the editor: an unextendable header keeps the copied shape.
-    Ok(shape_id(state, info, &pref.value, cleared, limits).ok())
+    match shape_id(state, info, &pref.value, cleared, limits) {
+        Ok(id) => Ok(Some(id)),
+        // A lent page break has no place in the result, so it is refused; next
+        // to its own paragraph an unextendable header keeps the copied shape.
+        Err(e) if lent => Err(e),
+        Err(_) => Ok(None),
+    }
 }
 
 /// Expected definition id for `pref` with the requested changes, adding the

@@ -140,20 +140,26 @@ fn start_tag_with(d: &XmlDoc, para: usize, refs: &[(&str, &str)]) -> Vec<u8> {
 
 /// When the shape copied from `para` has `pageBreakBefore`, the id of the same
 /// shape without it (reused or added to the header); otherwise `None`.
+///
+/// A header this engine cannot extend also gives `None`: the copied shape is
+/// kept, so an insert next to `para` stays available exactly as advertised.
 pub(crate) fn page_break_free_shape(
     d: &mut Draft,
     xml: &XmlDoc,
     para: usize,
 ) -> Result<Option<String>> {
+    Ok(cleared_shape(d, xml, para).unwrap_or(None))
+}
+
+/// [`page_break_free_shape`] that fails when the break cannot be removed.
+fn cleared_shape(d: &mut Draft, xml: &XmlDoc, para: usize) -> Result<Option<String>> {
     let Some(current) = xml.el(para).attr("paraPrIDRef").map(|a| a.value.clone()) else {
         return Ok(None);
     };
     if !crate::format::breaks_page_before(d, &current) {
         return Ok(None);
     }
-    // A header this engine cannot extend keeps the copied shape, so the insert
-    // stays available exactly as advertised.
-    let Ok((id, added)) = crate::format::resolve_para_pr(
+    let (id, added) = crate::format::resolve_para_pr(
         d,
         &current,
         crate::format::ShapeChange {
@@ -163,9 +169,7 @@ pub(crate) fn page_break_free_shape(
             },
             ..Default::default()
         },
-    ) else {
-        return Ok(None);
-    };
+    )?;
     d.resources.push(crate::ResourceChange {
         kind: "paraPr",
         resource_id: id.clone(),
@@ -280,8 +284,18 @@ fn format_source(d: &mut Draft, xml: &XmlDoc, para: usize) -> Result<FormatSourc
         .and_then(|r| xml.el(r).attr_value("charPrIDRef"))
         .ok_or_else(|| lacks("run with charPrIDRef"))?
         .to_string();
+    // The target need not have a break, so one is never brought in silently.
+    let cleared = cleared_shape(d, xml, para).map_err(|e| {
+        unsupported(
+            "format_source_unsupported",
+            &format!(
+                "the formatFrom paragraph starts a new page and its shape cannot be copied without that: {}",
+                e.diagnostic().message
+            ),
+        )
+    })?;
     Ok(FormatSource {
-        para_pr: page_break_free_shape(d, xml, para)?.unwrap_or(shape),
+        para_pr: cleared.unwrap_or(shape),
         style,
         char_pr,
     })

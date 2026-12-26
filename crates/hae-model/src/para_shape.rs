@@ -107,11 +107,19 @@ fn number(doc: &XmlDoc, el: usize) -> Option<i64> {
     doc.el(el).attr_value("value")?.parse().ok()
 }
 
-/// The margins of `pp` when their scale is known; otherwise `None`.
+/// The margins of `pp` when their scale is known; otherwise `None`. A child
+/// repeated in a switch cannot be paired, so it makes the scale unknown.
 pub fn margin_sites(doc: &XmlDoc, pp: usize) -> Option<Vec<MarginSite>> {
     let sites = sites(doc, pp, "margin")?;
     if let [full, half] = sites[..] {
         for name in MARGIN_CHILDREN {
+            let repeated = |m: usize| {
+                let named = |&&c: &&usize| doc.el(c).is(NS_HC, name);
+                doc.el(m).children.iter().filter(named).count() > 1
+            };
+            if repeated(full.el) || repeated(half.el) {
+                return None;
+            }
             match (child(doc, full.el, name), child(doc, half.el, name)) {
                 (None, None) => {}
                 (Some(f), Some(h)) => match (in_hwpunit(doc, f), in_hwpunit(doc, h)) {
