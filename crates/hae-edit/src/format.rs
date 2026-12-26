@@ -243,15 +243,6 @@ pub(crate) fn paragraph_format(
             ));
         }
     }
-    let header_name = d.doc.info.header.clone().ok_or_else(|| {
-        EngineError::new(
-            Code::Unsupported,
-            Stage::Validate,
-            "document has no header.xml",
-        )
-        .with_reason("no_header")
-    })?;
-    let hdoc = d.doc.xml[&header_name].clone();
     let sdoc = d.doc.doc_of(&para).clone();
     let pref = sdoc.el(para.el).attr("paraPrIDRef").ok_or_else(|| {
         EngineError::new(
@@ -261,6 +252,78 @@ pub(crate) fn paragraph_format(
         )
         .with_reason("no_paraPr")
     })?;
+    let (use_id, added) = resolve_para_pr(d, &pref.value, align, ls, pagination)?;
+    if use_id == pref.value {
+        return Ok(()); // already formatted that way
+    }
+    let pref_span = pref.value_span.clone();
+    d.splice_entry(
+        &para.entry,
+        vec![(pref_span, escape_attr(&use_id).into_bytes())],
+    )?;
+    let p2 = d.doc.require(target, Some(Kind::Paragraph))?.clone();
+    if d.doc.doc_of(&p2).el(p2.el).attr_value("paraPrIDRef") != Some(use_id.as_str()) {
+        return Err(EngineError::new(
+            Code::StateInvariantError,
+            Stage::Apply,
+            "paraPrIDRef not updated",
+        ));
+    }
+    d.resources.push(ResourceChange {
+        kind: "paraPr",
+        resource_id: use_id.clone(),
+        action: if added { "added" } else { "reused" },
+    });
+    d.anchor(&p2);
+    let path = d.doc.doc_of(&p2).path(p2.el);
+    d.intents.push(Intent::ParagraphFormat {
+        entry: p2.entry.clone(),
+        path,
+        alignment: align.map(|a| a.as_str().to_string()),
+        line_spacing_percent: ls.map(|l| l.value),
+        keep_with_next: pagination.keep_with_next,
+        keep_lines: pagination.keep_lines,
+        widow_orphan: pagination.widow_orphan,
+        page_break_before: pagination.page_break_before,
+    });
+    d.changed.push(target.to_string());
+    Ok(())
+}
+
+/// Whether the definition `id` starts its paragraph on a new page.
+pub(crate) fn breaks_page_before(d: &Draft, id: &str) -> bool {
+    let Some(h) = d.doc.header() else {
+        return false;
+    };
+    h.iter()
+        .find(|(i, e)| hh(h, *i, "paraPr") && e.attr_value("id") == Some(id))
+        .is_some_and(|(p, _)| {
+            h.descendants(p).any(|i| {
+                hh(h, i, "breakSetting")
+                    && matches!(h.el(i).attr_value("pageBreakBefore"), Some("1" | "true"))
+            })
+        })
+}
+
+/// The id of the paragraph definition equal to `pref` plus the requested
+/// changes: an existing equivalent one, or a clone appended to the header.
+/// Returns `(id, added)`.
+pub(crate) fn resolve_para_pr(
+    d: &mut Draft,
+    pref: &str,
+    align: Option<Alignment>,
+    ls: Option<LineSpacing>,
+    pagination: Pagination,
+) -> Result<(String, bool)> {
+    let header_name = d.doc.info.header.clone().ok_or_else(|| {
+        EngineError::new(
+            Code::Unsupported,
+            Stage::Validate,
+            "document has no header.xml",
+        )
+        .with_reason("no_header")
+    })?;
+    let hdoc = d.doc.xml[&header_name].clone();
     let containers: Vec<usize> = hdoc
         .iter()
         .map(|(i, _)| i)
@@ -300,12 +363,12 @@ pub(crate) fn paragraph_format(
     }
     let cur = *pps
         .iter()
-        .find(|&&p| hdoc.el(p).attr_value("id") == Some(pref.value.as_str()))
+        .find(|&&p| hdoc.el(p).attr_value("id") == Some(pref))
         .ok_or_else(|| {
             EngineError::new(
                 Code::Unsupported,
                 Stage::Validate,
-                format!("paraPr {} not found", pref.value),
+                format!("paraPr {pref} not found"),
             )
         })?;
     // Canonical requested definition: the current bytes with the requested
@@ -316,7 +379,7 @@ pub(crate) fn paragraph_format(
         .iter()
         .copied()
         .find(|&p| canonical(&hdoc, p).as_deref() == Some(cand_canon.as_slice()));
-    let (use_id, added) = match reuse {
+    let resolved = match reuse {
         Some(p) => (
             hdoc.el(p).attr_value("id").unwrap_or_default().to_string(),
             false,
@@ -351,39 +414,5 @@ pub(crate) fn paragraph_format(
             (new_id, true)
         }
     };
-    if use_id == pref.value {
-        return Ok(()); // already formatted that way
-    }
-    let pref_span = pref.value_span.clone();
-    d.splice_entry(
-        &para.entry,
-        vec![(pref_span, escape_attr(&use_id).into_bytes())],
-    )?;
-    let p2 = d.doc.require(target, Some(Kind::Paragraph))?.clone();
-    if d.doc.doc_of(&p2).el(p2.el).attr_value("paraPrIDRef") != Some(use_id.as_str()) {
-        return Err(EngineError::new(
-            Code::StateInvariantError,
-            Stage::Apply,
-            "paraPrIDRef not updated",
-        ));
-    }
-    d.resources.push(ResourceChange {
-        kind: "paraPr",
-        resource_id: use_id.clone(),
-        action: if added { "added" } else { "reused" },
-    });
-    d.anchor(&p2);
-    let path = d.doc.doc_of(&p2).path(p2.el);
-    d.intents.push(Intent::ParagraphFormat {
-        entry: p2.entry.clone(),
-        path,
-        alignment: align.map(|a| a.as_str().to_string()),
-        line_spacing_percent: ls.map(|l| l.value),
-        keep_with_next: pagination.keep_with_next,
-        keep_lines: pagination.keep_lines,
-        widow_orphan: pagination.widow_orphan,
-        page_break_before: pagination.page_break_before,
-    });
-    d.changed.push(target.to_string());
-    Ok(())
+    Ok(resolved)
 }

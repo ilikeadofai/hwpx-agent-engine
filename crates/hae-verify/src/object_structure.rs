@@ -73,7 +73,7 @@ fn top_level_paragraph(d: &XmlDoc, p: usize) -> Result<()> {
 /// New carrier paragraph bytes: the target's start tag without its `id`, the
 /// first run's start tag verbatim, the object content instead of `hp:t`, then
 /// the closing run and paragraph tags. Independent of the editor's copy.
-fn carrier(d: &XmlDoc, p: usize, object: &[u8]) -> Result<Vec<u8>> {
+fn carrier(d: &XmlDoc, p: usize, object: &[u8], shape: Option<&str>) -> Result<Vec<u8>> {
     if d.el(p).end.is_none() {
         return Err(unsupported("template paragraph is self-closing"));
     }
@@ -87,17 +87,7 @@ fn carrier(d: &XmlDoc, p: usize, object: &[u8]) -> Result<Vec<u8>> {
     if d.el(run).attr("charPrIDRef").is_none() {
         return Err(unsupported("template run has no charPrIDRef"));
     }
-    let start = d.el(p).start.clone();
-    let mut open = d.raw(start.clone()).to_vec();
-    if let Some(a) = d.el(p).attr("id") {
-        let (mut from, mut to) = (a.span.start - start.start, a.span.end - start.start);
-        if from > 0 && open[from - 1].is_ascii_whitespace() {
-            from -= 1;
-        } else if to < open.len() && open[to].is_ascii_whitespace() {
-            to += 1;
-        }
-        open.drain(from..to);
-    }
+    let open = crate::paragraph_structure::opening(d, p, shape)?;
     let run_start = d.raw(d.el(run).start.clone()).to_vec();
     let mut out = open;
     if d.el(run).end.is_none() {
@@ -121,6 +111,7 @@ fn insert(
     d: &XmlDoc,
     target: usize,
     op: &VerifyOperation,
+    info: &hae_package::PackageInfo,
     limits: &Limits,
 ) -> Result<Outcome> {
     use crate::VerifyOperation as Op;
@@ -143,6 +134,8 @@ fn insert(
             "inserting before the paragraph that owns the section properties",
         ));
     }
+    // Derived first: a styled table allocates further shapes after this one.
+    let shape = crate::format::created_shape(state, info, d, target, limits)?;
     let object = match op {
         Op::TableInsert {
             rows,
@@ -179,7 +172,7 @@ fn insert(
         _ => return Err(fail("not an object insert operation")),
     };
     let (scope, index, siblings) = place(d, target)?;
-    let blob = carrier(d, target, &object)?;
+    let blob = carrier(d, target, &object, shape.as_deref())?;
     let at = if position == "before" {
         d.el(target).outer().start
     } else {
@@ -248,13 +241,16 @@ pub(crate) fn check(
     d: &XmlDoc,
     target: usize,
     op: &VerifyOperation,
+    info: &hae_package::PackageInfo,
     limits: &Limits,
 ) -> Result<Outcome> {
     match op {
         VerifyOperation::TableDelete { .. } => delete(state, entry, d, target),
         VerifyOperation::TableInsert { .. }
         | VerifyOperation::ImageInsert { .. }
-        | VerifyOperation::EquationInsert { .. } => insert(state, entry, d, target, op, limits),
+        | VerifyOperation::EquationInsert { .. } => {
+            insert(state, entry, d, target, op, info, limits)
+        }
         _ => Err(fail("not an object structure operation")),
     }
 }

@@ -474,6 +474,8 @@ fn verify_inner(
                     header_doc.as_ref(),
                     target,
                     op,
+                    &info,
+                    limits,
                 )?;
                 match &outcome.inside_table {
                     None => {
@@ -514,7 +516,7 @@ fn verify_inner(
             | VerifyOperation::ImageInsert { .. }
             | VerifyOperation::EquationInsert { .. } => {
                 let outcome =
-                    object_structure::check(&mut expected, entry, &doc, target, op, limits)?;
+                    object_structure::check(&mut expected, entry, &doc, target, op, &info, limits)?;
                 anchor(&mut anchors, entry, &doc, outcome.anchor_el)?;
                 untracked_text |= outcome.text_changed;
                 remaps.push((entry.to_string(), PathRemap::Objects(outcome.remap)));

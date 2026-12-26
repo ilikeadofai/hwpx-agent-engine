@@ -179,7 +179,7 @@ fn one_cell_table(prefix: &str, xmlns: &str, shape_id: u32, pid: u32) -> String 
          holdAnchorAndSO=\"0\" vertRelTo=\"PARA\" horzRelTo=\"PARA\" vertAlign=\"TOP\" \
          horzAlign=\"LEFT\" vertOffset=\"0\" horzOffset=\"0\"/>\
          <{p}:outMargin left=\"0\" right=\"0\" top=\"0\" bottom=\"0\"/>\
-         <{p}:inMargin left=\"0\" right=\"0\" top=\"0\" bottom=\"0\"/>\
+         <{p}:inMargin left=\"510\" right=\"510\" top=\"141\" bottom=\"141\"/>\
          <{p}:tr><{p}:tc name=\"\" header=\"0\" hasMargin=\"0\" protect=\"0\" editable=\"0\" \
          dirty=\"0\" borderFillIDRef=\"1\">\
          <{p}:subList id=\"\" textDirection=\"HORIZONTAL\" lineWrap=\"BREAK\" vertAlign=\"TOP\" \
@@ -190,7 +190,7 @@ fn one_cell_table(prefix: &str, xmlns: &str, shape_id: u32, pid: u32) -> String 
          <{p}:cellAddr colAddr=\"0\" rowAddr=\"0\"/>\
          <{p}:cellSpan colSpan=\"1\" rowSpan=\"1\"/>\
          <{p}:cellSz width=\"3000\" height=\"900\"/>\
-         <{p}:cellMargin left=\"0\" right=\"0\" top=\"0\" bottom=\"0\"/></{p}:tc></{p}:tr></{p}:tbl>",
+         <{p}:cellMargin left=\"510\" right=\"510\" top=\"141\" bottom=\"141\"/></{p}:tc></{p}:tr></{p}:tbl>",
         p = prefix,
         xmlns = xmlns,
         sid = shape_id,

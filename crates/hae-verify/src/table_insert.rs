@@ -374,6 +374,15 @@ fn text_ok(text: &str) -> Result<()> {
     Ok(())
 }
 
+/// Expected cell margins: 510/141 HWPUNIT when both sides together take at most
+/// half of the narrowest column or of the row, otherwise 0.
+fn cell_margins(column: u32, row: u32) -> (u32, u32) {
+    (
+        if column / 2 >= 1020 { 510 } else { 0 },
+        if row / 2 >= 282 { 141 } else { 0 },
+    )
+}
+
 /// Independently derive the expected table object bytes.
 ///
 /// `state` and `xml` must be the **pre-request** package and target section;
@@ -474,6 +483,7 @@ fn build_legacy(
     let cp = refs.char_pr.as_str();
     let pp = refs.para_pr.as_str();
     let st = refs.style.as_str();
+    let (mx, my) = cell_margins(width / columns, row_height);
     let mut out = String::with_capacity(512 + total_cells as usize * 448);
 
     write!(
@@ -490,7 +500,7 @@ fn build_legacy(
          horzRelTo=\"PARA\" vertAlign=\"TOP\" horzAlign=\"LEFT\" \
          vertOffset=\"0\" horzOffset=\"0\"/>\
          <{p}:outMargin left=\"0\" right=\"0\" top=\"0\" bottom=\"0\"/>\
-         <{p}:inMargin left=\"0\" right=\"0\" top=\"0\" bottom=\"0\"/>"
+         <{p}:inMargin left=\"{mx}\" right=\"{mx}\" top=\"{my}\" bottom=\"{my}\"/>"
     )
     .expect("String writes cannot fail");
 
@@ -527,7 +537,7 @@ fn build_legacy(
                  <{p}:cellAddr colAddr=\"{c}\" rowAddr=\"{r}\"/>\
                  <{p}:cellSpan colSpan=\"1\" rowSpan=\"1\"/>\
                  <{p}:cellSz width=\"{}\" height=\"{row_height}\"/>\
-                 <{p}:cellMargin left=\"0\" right=\"0\" top=\"0\" bottom=\"0\"/>\
+                 <{p}:cellMargin left=\"{mx}\" right=\"{mx}\" top=\"{my}\" bottom=\"{my}\"/>\
                  </{p}:tc>",
                 widths[c as usize]
             )
@@ -691,6 +701,7 @@ pub(crate) fn build_styled(
     let bf = base_border.as_str();
     let st = refs.style.as_str();
     let header_rows = style.header_rows.unwrap_or(0);
+    let (mx, my) = cell_margins(width / columns, row_height);
     let mut out = String::with_capacity(512 + total_cells as usize * 448);
 
     write!(
@@ -707,7 +718,7 @@ pub(crate) fn build_styled(
          horzRelTo=\"PARA\" vertAlign=\"TOP\" horzAlign=\"LEFT\" \
          vertOffset=\"0\" horzOffset=\"0\"/>\
          <{p}:outMargin left=\"0\" right=\"0\" top=\"0\" bottom=\"0\"/>\
-         <{p}:inMargin left=\"0\" right=\"0\" top=\"0\" bottom=\"0\"/>"
+         <{p}:inMargin left=\"{mx}\" right=\"{mx}\" top=\"{my}\" bottom=\"{my}\"/>"
     )
     .expect("String writes cannot fail");
 
@@ -752,7 +763,7 @@ pub(crate) fn build_styled(
                  <{p}:cellAddr colAddr=\"{c}\" rowAddr=\"{r}\"/>\
                  <{p}:cellSpan colSpan=\"1\" rowSpan=\"1\"/>\
                  <{p}:cellSz width=\"{}\" height=\"{row_height}\"/>\
-                 <{p}:cellMargin left=\"0\" right=\"0\" top=\"0\" bottom=\"0\"/>\
+                 <{p}:cellMargin left=\"{mx}\" right=\"{mx}\" top=\"{my}\" bottom=\"{my}\"/>\
                  </{p}:tc>",
                 widths[c as usize]
             )
@@ -883,7 +894,7 @@ borderFillIDRef=\"1\" noAdjust=\"0\">\
 holdAnchorAndSO=\"0\" vertRelTo=\"PARA\" horzRelTo=\"PARA\" vertAlign=\"TOP\" \
 horzAlign=\"LEFT\" vertOffset=\"0\" horzOffset=\"0\"/>\
 <hp:outMargin left=\"0\" right=\"0\" top=\"0\" bottom=\"0\"/>\
-<hp:inMargin left=\"0\" right=\"0\" top=\"0\" bottom=\"0\"/>\
+<hp:inMargin left=\"510\" right=\"510\" top=\"141\" bottom=\"141\"/>\
 <hp:tr><hp:tc name=\"\" header=\"0\" hasMargin=\"0\" protect=\"0\" editable=\"0\" \
 dirty=\"0\" borderFillIDRef=\"1\">\
 <hp:subList id=\"\" textDirection=\"HORIZONTAL\" lineWrap=\"BREAK\" vertAlign=\"TOP\" \
@@ -895,7 +906,7 @@ merged=\"0\"><hp:run charPrIDRef=\"0\"><hp:t>가&lt;&amp;</hp:t></hp:run></hp:p>
 <hp:cellAddr colAddr=\"0\" rowAddr=\"0\"/>\
 <hp:cellSpan colSpan=\"1\" rowSpan=\"1\"/>\
 <hp:cellSz width=\"6000\" height=\"1000\"/>\
-<hp:cellMargin left=\"0\" right=\"0\" top=\"0\" bottom=\"0\"/></hp:tc></hp:tr></hp:tbl>";
+<hp:cellMargin left=\"510\" right=\"510\" top=\"141\" bottom=\"141\"/></hp:tc></hp:tr></hp:tbl>";
         assert_eq!(std::str::from_utf8(&out).unwrap(), expected);
     }
 

@@ -140,6 +140,79 @@ pub(crate) fn check(
     if line_spacing.is_some_and(|l| !(1..=1000).contains(&l.value)) {
         return Err(fail("line spacing outside 1..1000 percent"));
     }
+    let pref = attr(section, p, "paraPrIDRef")?;
+    let id = shape_id(
+        state,
+        info,
+        &pref.value,
+        alignment,
+        line_spacing,
+        pagination,
+        limits,
+    )?;
+    if id == pref.value {
+        return Ok(false);
+    }
+    change(
+        state,
+        entry,
+        section,
+        vec![(pref.value_span.clone(), escape_attr(&id).into_bytes())],
+    )?;
+    Ok(true)
+}
+
+/// Whether paragraph definition `id` starts its paragraph on a new page.
+fn starts_page(header: &XmlDoc, id: &str) -> bool {
+    header
+        .iter()
+        .filter(|(_, e)| e.is(NS_HH, "paraPr") && e.attr_value("id") == Some(id))
+        .take(1)
+        .any(|(p, _)| {
+            header.descendants(p).any(|i| {
+                let e = header.el(i);
+                e.is(NS_HH, "breakSetting")
+                    && matches!(e.attr_value("pageBreakBefore"), Some("1") | Some("true"))
+            })
+        })
+}
+
+/// A paragraph created next to `p` must not inherit `pageBreakBefore`. Derives
+/// the shape id it has to use instead, or `None` when the shape is copied.
+pub(crate) fn created_shape(
+    state: &mut PackageState,
+    info: &PackageInfo,
+    section: &XmlDoc,
+    p: usize,
+    limits: &Limits,
+) -> Result<Option<String>> {
+    let Some(pref) = section.el(p).attr("paraPrIDRef") else {
+        return Ok(None);
+    };
+    let Some(name) = info.header.as_ref() else {
+        return Ok(None);
+    };
+    if !starts_page(&parse(state, name, limits)?, &pref.value) {
+        return Ok(None);
+    }
+    let cleared = Pagination {
+        page_break_before: Some(false),
+        ..Pagination::default()
+    };
+    shape_id(state, info, &pref.value, None, None, cleared, limits).map(Some)
+}
+
+/// Expected definition id for `pref` with the requested changes, adding the
+/// one permitted clone to the expected header when no equivalent exists.
+fn shape_id(
+    state: &mut PackageState,
+    info: &PackageInfo,
+    pref: &str,
+    alignment: Option<Alignment>,
+    line_spacing: Option<LineSpacing>,
+    pagination: Pagination,
+    limits: &Limits,
+) -> Result<String> {
     let name = info
         .header
         .as_ref()
@@ -161,7 +234,6 @@ pub(crate) fn check(
         .copied()
         .filter(|&i| header.el(i).is(NS_HH, "paraPr"))
         .collect();
-    let pref = attr(section, p, "paraPrIDRef")?;
     let mut ids = BTreeSet::new();
     let mut max = 0u64;
     let mut current = None;
@@ -174,7 +246,7 @@ pub(crate) fn check(
             id.parse::<u64>()
                 .map_err(|_| unsupported("non-numeric paragraph property ID"))?,
         );
-        if id == &pref.value {
+        if id == pref {
             current = Some(i);
         }
     }
@@ -187,7 +259,7 @@ pub(crate) fn check(
             break;
         }
     }
-    let id = if let Some(id) = reuse {
+    Ok(if let Some(id) = reuse {
         id
     } else {
         let id = max
@@ -213,15 +285,5 @@ pub(crate) fn check(
         }
         change(state, name, &header, changes)?;
         id
-    };
-    if id == pref.value {
-        return Ok(false);
-    }
-    change(
-        state,
-        entry,
-        section,
-        vec![(pref.value_span.clone(), escape_attr(&id).into_bytes())],
-    )?;
-    Ok(true)
+    })
 }

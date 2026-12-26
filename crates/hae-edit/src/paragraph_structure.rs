@@ -84,6 +84,74 @@ fn text_qname(d: &XmlDoc, run: usize) -> String {
     }
 }
 
+/// The start tag of a paragraph copied from `para`: no `id`, and no page or
+/// column break of its own. A break belongs to the paragraph the author put it
+/// on; copying it would push the new paragraph onto a page of its own.
+/// `para_pr` replaces the paragraph shape reference when the copied shape
+/// itself starts a new page (see [`page_break_free_shape`]).
+pub(crate) fn new_start_tag(d: &XmlDoc, para: usize, para_pr: Option<&str>) -> Vec<u8> {
+    let start = d.el(para).start.clone();
+    let mut open = d.raw(start.clone()).to_vec();
+    let mut edits: Vec<(std::ops::Range<usize>, Vec<u8>)> = Vec::new();
+    for name in ["pageBreak", "columnBreak"] {
+        if let Some(a) = d.el(para).attr(name) {
+            if a.value != "0" {
+                edits.push((a.value_span.clone(), b"0".to_vec()));
+            }
+        }
+    }
+    if let (Some(id), Some(a)) = (para_pr, d.el(para).attr("paraPrIDRef")) {
+        edits.push((a.value_span.clone(), hae_xml::escape_attr(id).into_bytes()));
+    }
+    if let Some(a) = d.el(para).attr("id") {
+        // Drop the id token together with one adjacent space so the new start
+        // tag keeps single spacing (design §5.2).
+        let (mut from, mut to) = (a.span.start - start.start, a.span.end - start.start);
+        if from > 0 && open[from - 1].is_ascii_whitespace() {
+            from -= 1;
+        } else if to < open.len() && open[to].is_ascii_whitespace() {
+            to += 1;
+        }
+        edits.push((from + start.start..to + start.start, Vec::new()));
+    }
+    edits.sort_by_key(|(r, _)| std::cmp::Reverse(r.start));
+    for (r, bytes) in edits {
+        open.splice(r.start - start.start..r.end - start.start, bytes);
+    }
+    open
+}
+
+/// When the shape copied from `para` has `pageBreakBefore`, the id of the same
+/// shape without it (reused or added to the header); otherwise `None`.
+pub(crate) fn page_break_free_shape(
+    d: &mut Draft,
+    xml: &XmlDoc,
+    para: usize,
+) -> Result<Option<String>> {
+    let Some(current) = xml.el(para).attr("paraPrIDRef").map(|a| a.value.clone()) else {
+        return Ok(None);
+    };
+    if !crate::format::breaks_page_before(d, &current) {
+        return Ok(None);
+    }
+    let (id, added) = crate::format::resolve_para_pr(
+        d,
+        &current,
+        None,
+        None,
+        crate::format::Pagination {
+            page_break_before: Some(false),
+            ..Default::default()
+        },
+    )?;
+    d.resources.push(crate::ResourceChange {
+        kind: "paraPr",
+        resource_id: id.clone(),
+        action: if added { "added" } else { "reused" },
+    });
+    Ok(Some(id))
+}
+
 /// New paragraph bytes: the target's start tag without its `id`, plus its first
 /// run's start tag (attributes verbatim) and either nothing or one `t` in the
 /// run's namespace (design §5.2).
@@ -92,6 +160,7 @@ fn blank_paragraph(
     tabs: Option<&crate::text::TabPlan>,
     para: usize,
     text: &str,
+    para_pr: Option<&str>,
 ) -> Result<Vec<u8>> {
     let tpl = |m: &str| unsupported("paragraph_template_unsupported", m);
     if d.el(para).end.is_none() {
@@ -107,19 +176,7 @@ fn blank_paragraph(
     if d.el(run).attr("charPrIDRef").is_none() {
         return Err(tpl("template run has no charPrIDRef"));
     }
-    let start = d.el(para).start.clone();
-    let mut open = d.raw(start.clone()).to_vec();
-    if let Some(a) = d.el(para).attr("id") {
-        // Drop the id token together with one adjacent space so the new start
-        // tag keeps single spacing (design §5.2).
-        let (mut from, mut to) = (a.span.start - start.start, a.span.end - start.start);
-        if from > 0 && open[from - 1].is_ascii_whitespace() {
-            from -= 1;
-        } else if to < open.len() && open[to].is_ascii_whitespace() {
-            to += 1;
-        }
-        open.drain(from..to);
-    }
+    let open = new_start_tag(d, para, para_pr);
     let run_start = d.raw(d.el(run).start.clone()).to_vec();
     let tq = text_qname(d, run);
     let mut out = open;
@@ -304,7 +361,8 @@ pub(crate) fn insert(
         ));
     }
     let tabs = crate::text::select_tab_plan(&xml, d.doc.header().map(|h| &**h), node.el, 0, text)?;
-    let blob = blank_paragraph(&xml, tabs.as_ref(), node.el, text)?;
+    let para_pr = page_break_free_shape(d, &xml, node.el)?;
+    let blob = blank_paragraph(&xml, tabs.as_ref(), node.el, text, para_pr.as_deref())?;
     if let Some(plan) = &tabs {
         let copied: Vec<_> = plan
             .shapes()

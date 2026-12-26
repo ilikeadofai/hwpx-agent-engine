@@ -125,7 +125,45 @@ fn mixed(tag: &str, text: &str, plan: Option<&crate::text::TabPlan>) -> Result<S
 
 /// New paragraph bytes: target start tag without `id`, first run start tag
 /// verbatim, and nothing or one `t` in the run's namespace (design §5.2).
-fn blank(d: &XmlDoc, header: Option<&XmlDoc>, p: usize, text: &str) -> Result<Vec<u8>> {
+/// Expected start tag of a paragraph created from `p`: the source tag without
+/// `id`, with explicit page/column breaks cleared and, when `shape` is given,
+/// that paragraph shape. Derived independently of the editor.
+pub(crate) fn opening(d: &XmlDoc, p: usize, shape: Option<&str>) -> Result<Vec<u8>> {
+    let tag = d.el(p).start.clone();
+    let raw = d.raw(tag.clone());
+    let mut cuts: Vec<Splice> = Vec::new();
+    for a in &d.el(p).attrs {
+        let value = a.value_span.start - tag.start..a.value_span.end - tag.start;
+        match a.qname.as_str() {
+            "id" => {
+                // Same spacing rule as the editor: one adjacent space goes too.
+                let (mut from, mut to) = (a.span.start - tag.start, a.span.end - tag.start);
+                if from > 0 && raw[from - 1].is_ascii_whitespace() {
+                    from -= 1;
+                } else if raw.get(to).is_some_and(u8::is_ascii_whitespace) {
+                    to += 1;
+                }
+                cuts.push((from..to, Vec::new()));
+            }
+            "pageBreak" | "columnBreak" if a.value != "0" => cuts.push((value, b"0".to_vec())),
+            "paraPrIDRef" => {
+                if let Some(id) = shape {
+                    cuts.push((value, hae_xml::escape_attr(id).into_bytes()));
+                }
+            }
+            _ => {}
+        }
+    }
+    crate::patched(raw, cuts)
+}
+
+fn blank(
+    d: &XmlDoc,
+    header: Option<&XmlDoc>,
+    p: usize,
+    text: &str,
+    shape: Option<&str>,
+) -> Result<Vec<u8>> {
     if d.el(p).end.is_none() {
         return Err(unsupported("template paragraph is self-closing"));
     }
@@ -140,18 +178,7 @@ fn blank(d: &XmlDoc, header: Option<&XmlDoc>, p: usize, text: &str) -> Result<Ve
         return Err(unsupported("template run has no charPrIDRef"));
     }
     let plan = crate::text::tab_plan_at(d, header, p, 0, text)?;
-    let start = d.el(p).start.clone();
-    let mut open = d.raw(start.clone()).to_vec();
-    if let Some(a) = d.el(p).attr("id") {
-        // Same rule as the editor: drop the id token and one adjacent space.
-        let (mut from, mut to) = (a.span.start - start.start, a.span.end - start.start);
-        if from > 0 && open[from - 1].is_ascii_whitespace() {
-            from -= 1;
-        } else if to < open.len() && open[to].is_ascii_whitespace() {
-            to += 1;
-        }
-        open.drain(from..to);
-    }
+    let open = opening(d, p, shape)?;
     let run_start = d.raw(d.el(run).start.clone()).to_vec();
     let tag = text_tag(d, run);
     let mut out = open;
@@ -238,6 +265,7 @@ fn check_scope(d: &XmlDoc, place: &Place) -> Result<()> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn check(
     state: &mut PackageState,
     entry: &str,
@@ -245,6 +273,8 @@ pub(crate) fn check(
     header: Option<&XmlDoc>,
     target: usize,
     op: &crate::VerifyOperation,
+    info: &hae_package::PackageInfo,
+    limits: &hae_diag::Limits,
 ) -> Result<Outcome> {
     use crate::VerifyOperation as Op;
     let (position, text, count) = match op {
@@ -291,7 +321,8 @@ pub(crate) fn check(
                     "inserting before the paragraph that owns the section properties",
                 ));
             }
-            let blob = blank(d, header, target, text)?;
+            let shape = crate::format::created_shape(state, info, d, target, limits)?;
+            let blob = blank(d, header, target, text, shape.as_deref())?;
             let mut repeated = Vec::with_capacity(blob.len() * count);
             for _ in 0..count {
                 repeated.extend_from_slice(&blob);

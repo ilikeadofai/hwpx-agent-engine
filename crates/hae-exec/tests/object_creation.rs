@@ -505,3 +505,212 @@ fn independent_verifier_rejects_outside_text_tampering_after_new_equation() {
     let tampered = edited.rebuild(state, vec![]).unwrap().to_hwpx().unwrap();
     assert!(verify_archive(&original.original, &tampered, &[op], &Limits::default()).is_err());
 }
+
+/// `(starts a new page, text)` of every top-level paragraph, resolving both the
+/// paragraph's own break and the one in its referenced shape.
+fn page_starts(doc: &Document) -> Vec<(bool, String)> {
+    let header = doc.header().unwrap();
+    let mut out = Vec::new();
+    for n in doc.nodes.iter().filter(|n| n.kind == Kind::Paragraph) {
+        let xml = doc.doc_of(n);
+        if xml.el(n.el).parent != Some(xml.root()) {
+            continue;
+        }
+        let shape = xml.el(n.el).attr_value("paraPrIDRef").unwrap();
+        let (pp, _) = header
+            .iter()
+            .find(|(_, e)| e.local == "paraPr" && e.attr_value("id") == Some(shape))
+            .unwrap();
+        let inherited = header.descendants(pp).any(|i| {
+            header.el(i).local == "breakSetting"
+                && header.el(i).attr_value("pageBreakBefore") == Some("1")
+        });
+        let own = ["pageBreak", "columnBreak"]
+            .iter()
+            .any(|a| xml.el(n.el).attr_value(a).is_some_and(|v| v != "0"));
+        out.push((inherited || own, doc.para_text(n).unwrap().text));
+    }
+    out
+}
+
+fn insert_around(c: &mut Case, anchor: &str) {
+    let figure = c.root.join("figure.png");
+    for position in ["before", "after"] {
+        let mut table = Case::table_params(anchor);
+        table["position"] = json!(position);
+        c.ok("table.insert", table);
+        c.ok(
+            "equation.insert",
+            json!({"target":anchor,"position":position,"script":"a","width":2000,"height":1000}),
+        );
+        c.ok(
+            "image.insert",
+            json!({"target":anchor,"position":position,"path":figure,"width":1800,"height":900}),
+        );
+        c.ok(
+            "paragraph.insert",
+            json!({"target":anchor,"position":position,"text":"새 문단","count":2}),
+        );
+    }
+}
+
+#[test]
+fn new_content_does_not_inherit_the_anchor_shape_page_break() {
+    let mut c = Case::new();
+    let anchor = c.paragraph("table-anchor");
+    c.ok(
+        "paragraph.format",
+        json!({"target":anchor,"pageBreakBefore":true}),
+    );
+    let before = c.export();
+    let shapes = |d: &Document| {
+        let h = d.header().unwrap();
+        h.iter().filter(|(_, e)| e.local == "paraPr").count()
+    };
+    let base = shapes(&Document::open(before.clone(), &Limits::default()).unwrap());
+    let edits = c.version;
+    insert_around(&mut c, &anchor);
+    let doc = c.doc();
+    let starts: Vec<_> = page_starts(&doc).into_iter().filter(|p| p.0).collect();
+    assert_eq!(starts, [(true, "table-anchor".to_string())]);
+    // The shape without the break already exists, so nothing is added.
+    assert_eq!(shapes(&doc), base);
+    for _ in edits..c.version {
+        assert!(c.exec.call("history.undo", json!({}), None, false).ok);
+    }
+    assert_eq!(c.export(), before);
+}
+
+#[test]
+fn a_break_free_shape_is_added_once_when_none_exists() {
+    let mut c = Case::new();
+    let anchor = c.paragraph("table-anchor");
+    // A right-aligned page-breaking shape has no break-free twin.
+    c.ok(
+        "paragraph.format",
+        json!({"target":anchor,"pageBreakBefore":true,"alignment":"RIGHT"}),
+    );
+    let count = |d: &Document| {
+        let h = d.header().unwrap();
+        h.iter().filter(|(_, e)| e.local == "paraPr").count()
+    };
+    let base = count(&c.doc());
+    let r = c.ok("table.insert", Case::table_params(&anchor));
+    assert_eq!(r["outcome"], "applied");
+    assert_eq!(count(&c.doc()), base + 1);
+    insert_around(&mut c, &anchor);
+    let doc = c.doc();
+    assert_eq!(count(&doc), base + 1);
+    assert_eq!(page_starts(&doc).iter().filter(|p| p.0).count(), 1);
+}
+
+#[test]
+fn new_content_does_not_copy_an_explicit_break_and_the_verifier_requires_it() {
+    let mut c = Case::new();
+    let doc = c.doc();
+    let node = doc
+        .nodes
+        .iter()
+        .find(|n| {
+            n.kind == Kind::Paragraph && doc.para_text(n).is_ok_and(|p| p.text == "table-anchor")
+        })
+        .unwrap();
+    let xml = doc.doc_of(node);
+    let span = xml
+        .el(node.el)
+        .attr("pageBreak")
+        .unwrap()
+        .value_span
+        .clone();
+    let path = xml.path(node.el);
+    let entry = node.entry.clone();
+    let broken = xml
+        .splice(vec![(span, b"1".to_vec())], Default::default())
+        .unwrap();
+    let mut state = doc.state.clone();
+    assert!(state.set(&entry, broken.bytes().clone()));
+    let plan = hae_package::zip_plan(&doc.original, &state).unwrap();
+    let source = hae_zip::write(&doc.original, &plan).unwrap();
+    let file = c.root.join("explicit-break.hwpx");
+    fs::write(&file, &source).unwrap();
+    c.call("document.close", json!({}));
+    c.call("document.open", json!({"path":file}));
+    c.version = 0;
+    let anchor = c.paragraph("table-anchor");
+    c.ok(
+        "paragraph.insert",
+        json!({"target":anchor,"position":"after","text":"새 문단"}),
+    );
+    let valid = c.export();
+    let original = Document::open(source, &Limits::default()).unwrap();
+    let edited = Document::open(valid.clone(), &Limits::default()).unwrap();
+    assert_eq!(
+        page_starts(&edited)
+            .into_iter()
+            .filter(|p| p.0)
+            .collect::<Vec<_>>(),
+        [(true, "table-anchor".to_string())]
+    );
+    let op: VerifyOperation = serde_json::from_value(json!({"op":"paragraph.insert",
+        "entry":entry,"path":path,"position":"after","text":"새 문단","count":1}))
+    .unwrap();
+    verify_archive(
+        &original.original,
+        &valid,
+        std::slice::from_ref(&op),
+        &Limits::default(),
+    )
+    .unwrap();
+    // A candidate that kept the copied break is refused.
+    let added = edited
+        .nodes
+        .iter()
+        .find(|n| {
+            n.kind == Kind::Paragraph && edited.para_text(n).is_ok_and(|p| p.text == "새 문단")
+        })
+        .unwrap();
+    let xml = edited.doc_of(added);
+    let span = xml
+        .el(added.el)
+        .attr("pageBreak")
+        .unwrap()
+        .value_span
+        .clone();
+    let forged = xml
+        .splice(vec![(span, b"1".to_vec())], Default::default())
+        .unwrap();
+    let mut state = edited.state.clone();
+    assert!(state.set(&entry, forged.bytes().clone()));
+    let forged = edited.rebuild(state, vec![]).unwrap().to_hwpx().unwrap();
+    assert!(verify_archive(&original.original, &forged, &[op], &Limits::default()).is_err());
+}
+
+#[test]
+fn new_tables_get_native_cell_margins_only_when_they_fit() {
+    for (width, row_height, margins) in [
+        (28000, 2400, ["510", "510", "141", "141"]),
+        (4078, 2400, ["0", "0", "141", "141"]),
+        (4080, 563, ["510", "510", "0", "0"]),
+        (4080, 564, ["510", "510", "141", "141"]),
+    ] {
+        let mut c = Case::new();
+        let anchor = c.paragraph("table-anchor");
+        let mut p = Case::table_params(&anchor);
+        p["width"] = json!(width);
+        p["rowHeight"] = json!(row_height);
+        c.ok("table.insert", p);
+        let doc = c.doc();
+        let table = doc.nodes.iter().find(|n| n.kind == Kind::Table).unwrap();
+        let xml = doc.doc_of(table);
+        let mut seen = 0;
+        for i in xml.descendants(table.el) {
+            let e = xml.el(i);
+            if e.local == "inMargin" || e.local == "cellMargin" {
+                let actual = ["left", "right", "top", "bottom"].map(|a| e.attr_value(a).unwrap());
+                assert_eq!(actual, margins, "{width}x{row_height} {}", e.local);
+                seen += 1;
+            }
+        }
+        assert_eq!(seen, 5);
+    }
+}

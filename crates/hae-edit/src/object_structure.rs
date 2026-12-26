@@ -13,6 +13,7 @@
 //! being silently advertised. `table.delete` removes only the requested
 //! `hp:tbl` outer bytes, preserving the carrier paragraph, the section
 //! properties, sibling content and every existing media entry.
+use crate::paragraph_structure::page_break_free_shape;
 use crate::table::{gate, hp, unsupported};
 use crate::{
     equation_insert, image_insert, table_insert, CreatedNode, Draft, Intent, ObjectReport,
@@ -84,7 +85,7 @@ fn place(d: &XmlDoc, el: usize) -> Result<Place> {
 /// Insert `object` inside a new carrier paragraph cloned from `para`: the
 /// target's start tag without its `id`, its first run's start tag verbatim, the
 /// object content instead of `hp:t`, then the closing run and paragraph tags.
-fn carrier(d: &XmlDoc, para: usize, object: &[u8]) -> Result<Vec<u8>> {
+fn carrier(d: &XmlDoc, para: usize, object: &[u8], para_pr: Option<&str>) -> Result<Vec<u8>> {
     let tpl = |m: &str| unsupported("object_template_unsupported", m);
     if d.el(para).end.is_none() {
         return Err(tpl("template paragraph is self-closing"));
@@ -99,18 +100,7 @@ fn carrier(d: &XmlDoc, para: usize, object: &[u8]) -> Result<Vec<u8>> {
     if d.el(run).attr("charPrIDRef").is_none() {
         return Err(tpl("template run has no charPrIDRef"));
     }
-    let start = d.el(para).start.clone();
-    let mut open = d.raw(start.clone()).to_vec();
-    if let Some(a) = d.el(para).attr("id") {
-        // Drop the id token and one adjacent space, mirroring paragraph.insert.
-        let (mut from, mut to) = (a.span.start - start.start, a.span.end - start.start);
-        if from > 0 && open[from - 1].is_ascii_whitespace() {
-            from -= 1;
-        } else if to < open.len() && open[to].is_ascii_whitespace() {
-            to += 1;
-        }
-        open.drain(from..to);
-    }
+    let open = crate::paragraph_structure::new_start_tag(d, para, para_pr);
     let run_start = d.raw(d.el(run).start.clone()).to_vec();
     let mut out = open;
     if d.el(run).end.is_none() {
@@ -177,10 +167,11 @@ fn insert_object(
     object: Vec<u8>,
     state: PackageState,
     resources: Vec<ResourceChange>,
+    para_pr: Option<String>,
 ) -> Result<()> {
     let xml = d.doc.doc_of(node).clone();
     let place = place(&xml, node.el)?;
-    let blob = carrier(&xml, node.el, &object)?;
+    let blob = carrier(&xml, node.el, &object, para_pr.as_deref())?;
     let at = match position {
         Position::Before => xml.el(node.el).outer().start,
         Position::After => xml.el(node.el).outer().end,
@@ -338,6 +329,8 @@ pub(crate) fn insert_table(
     gate(d.doc.object_insert_block_reason(&node))?;
     check_carrier(&d.doc, &node, position)?;
     let xml = d.doc.doc_of(&node).clone();
+    // Before anything that reads or clones the package state.
+    let para_pr = page_break_free_shape(d, &xml, node.el)?;
     let built = table_insert::build_styled(
         &d.doc.state,
         &xml,
@@ -364,6 +357,7 @@ pub(crate) fn insert_table(
         built.bytes,
         d.doc.state.clone(),
         resources,
+        para_pr,
     )
 }
 
@@ -383,6 +377,7 @@ pub(crate) fn insert_equation(
     gate(d.doc.object_insert_block_reason(&node))?;
     check_carrier(&d.doc, &node, position)?;
     let xml = d.doc.doc_of(&node).clone();
+    let para_pr = page_break_free_shape(d, &xml, node.el)?;
     let object = equation_insert::build(&d.doc.state, &xml, node.el, script, width, height)?;
     // A font-command prefix is a warning about how the native script lexer
     // will read the token; it never rewrites or rejects the request. Pushing
@@ -397,6 +392,7 @@ pub(crate) fn insert_equation(
         object,
         d.doc.state.clone(),
         Vec::new(),
+        para_pr,
     )
 }
 
@@ -416,6 +412,7 @@ pub(crate) fn insert_image(
     gate(d.doc.object_insert_block_reason(&node))?;
     check_carrier(&d.doc, &node, position)?;
     let xml = d.doc.doc_of(&node).clone();
+    let para_pr = page_break_free_shape(d, &xml, node.el)?;
     let mut state = d.doc.state.clone();
     let object = image_insert::prepare(
         &mut state,
@@ -448,6 +445,7 @@ pub(crate) fn insert_image(
         object,
         state,
         resources,
+        para_pr,
     )
 }
 
