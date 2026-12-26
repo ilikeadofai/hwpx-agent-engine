@@ -1,4 +1,4 @@
-//! Correct edits that the 0.4 review found being refused. Every case is checked
+//! Correct edits that reviews and real documents showed being refused. Every case is checked
 //! through the real executor, the save verifier and an exact Undo.
 mod common;
 
@@ -309,4 +309,31 @@ fn inserts_stay_available_when_the_break_free_shape_cannot_be_added() {
         "paragraph.insert",
         json!({"target":id,"position":"after","text":"x"}),
     );
+}
+
+/// Hancom writes 4294967295 as "no id" and leaves picture references empty.
+#[test]
+fn objects_can_be_added_to_a_document_with_no_id_markers_and_empty_images() {
+    let body = t(0, "anchor").replace(r#"<hp:p id="0""#, r#"<hp:p id="4294967295""#)
+        + &p(
+            0,
+            &run(
+                r#"<hp:rect id="4294967295"><hc:fillBrush><hc:imgBrush mode="TILE"><hc:img binaryItemIDRef="" bright="0" contrast="0" effect="REAL_PIC" alpha="0"/></hc:imgBrush></hc:fillBrush></hp:rect>"#,
+            ),
+        );
+    let picture = include_bytes!("../../../tests/fixtures/editing/inputs/ok.png");
+    for command in ["table.insert", "image.insert", "equation.insert"] {
+        let mut c = Case::plain(&body);
+        let path = c.root.join("p.png");
+        fs::write(&path, picture).unwrap();
+        let id = c.para("anchor");
+        let mut params = match command {
+            "table.insert" => json!({"rows":1,"columns":2,"width":9000,"rowHeight":1000}),
+            "image.insert" => json!({"path":path,"width":900,"height":900}),
+            _ => json!({"script":"a","width":900,"height":900}),
+        };
+        params["target"] = json!(id);
+        params["position"] = json!("after");
+        c.accepts(command, params);
+    }
 }

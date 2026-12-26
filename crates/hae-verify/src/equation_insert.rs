@@ -101,6 +101,10 @@ fn scan_max(state: &PackageState, xml: &XmlDoc, ids: bool) -> u64 {
                 el.attr("zOrder")
             };
             if let Some(v) = value.and_then(|a| a.value.parse::<u64>().ok()) {
+                // Hancom writes the largest u32 for "no id".
+                if ids && v == u64::from(u32::MAX) {
+                    continue;
+                }
                 max = max.max(v);
             }
         }

@@ -59,35 +59,36 @@ pub(crate) struct Wanted {
 const UNIT_CHAR: &str = "http://www.hancom.co.kr/hwpml/2016/HwpUnitChar";
 const MARGIN_LIMIT: i64 = 200_000;
 
-/// Integer HWPUNIT value of the only `hc:<name>` in `margin`: `Ok(None)` when
-/// the child is absent or uses another unit, an error when it is repeated or
-/// not a number.
-fn hwpunit(doc: &XmlDoc, margin: usize, name: &str) -> Result<Option<(Splice, i64)>> {
-    let mut hit = None;
-    for &c in &doc.el(margin).children {
-        if !doc.el(c).is(NS_HC, name) {
-            continue;
-        }
-        if hit.is_some() {
-            return Err(unsupported("repeated margin value"));
-        }
-        hit = Some(c);
+/// Rewrite of the only `hc:<name>` in `margin` to `v` HWPUNIT, or `None` when
+/// the child is absent. A length shown in characters (`CHAR`) is stored on the
+/// same scale and becomes a plain `HWPUNIT` one.
+fn margin_cut(doc: &XmlDoc, margin: usize, name: &str, v: i64) -> Result<Option<Vec<Splice>>> {
+    let mut all = doc
+        .el(margin)
+        .children
+        .iter()
+        .copied()
+        .filter(|&c| doc.el(c).is(NS_HC, name));
+    let Some(c) = all.next() else { return Ok(None) };
+    if all.next().is_some() {
+        return Err(unsupported("repeated margin value"));
     }
-    let Some(c) = hit else { return Ok(None) };
-    if doc.el(c).attr_value("unit") != Some("HWPUNIT") {
-        return Ok(None);
+    let value = attr(doc, c, "value")?;
+    if value.value.parse::<i64>().is_err() {
+        return Err(unsupported("non-numeric margin value"));
     }
-    let a = attr(doc, c, "value")?;
-    let n = a
-        .value
-        .parse()
-        .map_err(|_| unsupported("non-numeric margin value"))?;
-    Ok(Some(((a.value_span.clone(), Vec::new()), n)))
+    let unit = attr(doc, c, "unit")?;
+    let mut cuts = vec![(value.value_span.clone(), v.to_string().into_bytes())];
+    match unit.value.as_str() {
+        "HWPUNIT" => {}
+        "CHAR" => cuts.push((unit.value_span.clone(), b"HWPUNIT".to_vec())),
+        _ => return Err(unsupported("margin in an unknown unit")),
+    }
+    Ok(Some(cuts))
 }
 
-/// Expected margin splices. The two branches of a switch are paired first, so
-/// the `HwpUnitChar` value is derived as half of the request only when the
-/// source itself shows that ratio in every field.
+/// Expected margin splices. The two branches of a switch are paired first; the
+/// `HwpUnitChar` one takes half of the request whatever both held before.
 fn margin_cuts(doc: &XmlDoc, p: usize, margins: ParagraphMargins) -> Result<Vec<Splice>> {
     if margins.is_empty() {
         return Ok(Vec::new());
@@ -131,46 +132,23 @@ fn margin_cuts(doc: &XmlDoc, p: usize, margins: ParagraphMargins) -> Result<Vec<
         if request.is_some_and(|v| v < low || v > MARGIN_LIMIT) {
             return Err(fail("margin outside the supported range"));
         }
-        let halved = match half {
-            None => None,
-            Some(c) => {
-                let present = |m: usize| {
-                    doc.el(m)
-                        .children
-                        .iter()
-                        .any(|&k| doc.el(k).is(NS_HC, name))
-                };
-                if present(c) != present(whole) {
-                    return Err(unsupported("margin branches hold different fields"));
-                }
-                Some(hwpunit(doc, c, name)?)
-            }
-        };
-        let full = if half.is_some() || request.is_some() {
-            hwpunit(doc, whole, name)?
-        } else {
-            None
-        };
-        if let Some(halved) = &halved {
-            let consistent = match (&full, halved) {
-                (Some((_, f)), Some((_, h))) => h.checked_add(*h) == Some(*f),
-                (None, None) => true,
-                _ => false,
+        if let Some(c) = half {
+            let count = |m: usize| {
+                let all = doc.el(m).children.iter();
+                all.filter(|&&k| doc.el(k).is(NS_HC, name)).count()
             };
-            if !consistent {
-                return Err(unsupported("margin branches are not in the 1:2 ratio"));
+            if count(c) != count(whole) || count(c) > 1 {
+                return Err(unsupported("margin branches hold different fields"));
             }
         }
         let Some(v) = request else { continue };
-        let ((span, _), _) = full.ok_or_else(|| unsupported("margin lacks requested field"))?;
-        cuts.push((span, v.to_string().into_bytes()));
-        if let Some(branch) = halved {
-            let ((span, _), _) =
-                branch.ok_or_else(|| unsupported("margin lacks requested field"))?;
+        let missing = || unsupported("margin lacks requested field");
+        cuts.extend(margin_cut(doc, whole, name, v)?.ok_or_else(missing)?);
+        if let Some(c) = half {
             if v.rem_euclid(2) != 0 {
                 return Err(fail("odd margin has no exact half"));
             }
-            cuts.push((span, (v / 2).to_string().into_bytes()));
+            cuts.extend(margin_cut(doc, c, name, v / 2)?.ok_or_else(missing)?);
         }
     }
     Ok(cuts)

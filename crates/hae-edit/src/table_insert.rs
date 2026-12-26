@@ -332,7 +332,11 @@ fn scan_ids(doc: &XmlDoc, shapes: &mut Option<u32>, paragraphs: &mut Option<u32>
         if !matches!(e.ns.as_deref(), Some(NS_HP) | Some(NS_HP10)) {
             continue;
         }
-        let value = e.attr_value("id").and_then(|v| v.parse::<u32>().ok());
+        // `u32::MAX` is Hancom's "no id" value, not an id in use.
+        let value = e
+            .attr_value("id")
+            .and_then(|v| v.parse::<u32>().ok())
+            .filter(|v| *v != u32::MAX);
         if e.local == "p" {
             if let Some(v) = value {
                 *paragraphs = Some((*paragraphs).map_or(v, |m| m.max(v)));

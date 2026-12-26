@@ -267,7 +267,7 @@ JSONL·MCP 응답이 4 MiB를 넘을 때의 `RESOURCE_LIMIT` 진단입니다. `d
 |---|---|---|
 | `INVALID_ARGUMENT` | `margin_out_of_range` | 여백·간격이 `0..=200000` 밖, 또는 `indent`가 `-200000..=200000` 밖 |
 | `INVALID_ARGUMENT` | `margin_not_representable` | 절반 값을 함께 저장하는 문단 모양에 홀수를 요청함 |
-| `UNSUPPORTED` | `paraPr_shape` | `hh:margin`이나 요청한 항목이 없음, `hp:switch` 안 여백에 같은 항목이 되풀이됨, 단위가 `HWPUNIT`이 아님, 또는 `HwpUnitChar` 가지와 `hp:default` 가지가 1:2 관계가 아님 |
+| `UNSUPPORTED` | `paraPr_shape` | `hh:margin`이나 요청한 항목이 없음, `hp:switch` 안 여백에 같은 항목이 되풀이됨, 단위가 `HWPUNIT`·`CHAR`가 아님 |
 
 근거: `tests/fixtures/`의 `.hwpx`에서 두 가지를 모두 가진 문단 모양 737개의 다섯 항목이 전부 정확히
 1:2였고(0이 아닌 쌍 1,359개), 고정 줄간격 값도 같은 비율이었다.
