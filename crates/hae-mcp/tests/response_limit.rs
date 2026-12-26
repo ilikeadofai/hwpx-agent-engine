@@ -7,8 +7,7 @@ use std::{fs, sync::Arc};
 
 // A double quote is one XML text byte, two bytes in the inner JSON string,
 // and four in the JSON-RPC content string. A body-only cap misses the latter.
-fn check_quote_response(count: usize) {
-    let temp = TempDir::new("wire-limit");
+fn quotes_file(temp: &TempDir, count: usize) -> std::path::PathBuf {
     let (original, mut state, _, _) = hae_package::open(
         include_bytes!("../../../tests/fixtures/adversarial/valid_base.hwpx").to_vec(),
         &Limits::default(),
@@ -26,6 +25,11 @@ fn check_quote_response(count: usize) {
     .unwrap();
     let path = temp.path().join("quotes.hwpx");
     fs::write(&path, bytes).unwrap();
+    path
+}
+fn check_quote_response(count: usize) {
+    let temp = TempDir::new("wire-limit");
+    let path = quotes_file(&temp, count);
     let mut c = McpClient::start(temp.path());
     let (open, _) = c.call_tool("document_open", json!({"path":path}));
     assert_eq!(open["ok"], true);
@@ -61,4 +65,35 @@ fn final_jsonrpc_wire_size_includes_nested_json_escaping() {
 #[test]
 fn oversized_inner_response_also_sets_tool_is_error() {
     check_quote_response(2_200_000);
+}
+
+#[test]
+fn element_query_text_of_an_oversized_paragraph_is_read_in_parts() {
+    let temp = TempDir::new("wire-text");
+    let path = quotes_file(&temp, 1_100_000);
+    let mut c = McpClient::start(temp.path());
+    let (open, _) = c.call_tool("document_open", json!({"path":path}));
+    assert_eq!(open["ok"], true);
+    let mut args = json!({"kind":"paragraph","textContains":"\"","includeText":true});
+    let mut read = 0;
+    let mut parts = 0;
+    loop {
+        args["documentId"] = open["result"]["documentId"].clone();
+        let reply = c.rpc(
+            "tools/call",
+            json!({"name":"element_query","arguments":args}),
+        );
+        assert!(serde_json::to_vec(&reply).unwrap().len() <= MAX_RESPONSE_BYTES);
+        let result = &reply["result"]["structuredContent"]["result"];
+        let m = &result["matches"][0];
+        read += m["text"].as_str().unwrap().matches('"').count();
+        parts += 1;
+        if m["textTruncated"] == false {
+            break;
+        }
+        assert_eq!(m["textContinuation"]["command"], "element.query");
+        args = m["textContinuation"]["params"].clone();
+    }
+    assert!(read >= 1_100_000 && parts > 1, "{read} in {parts}");
+    assert_eq!(c.finish().0, 0);
 }
