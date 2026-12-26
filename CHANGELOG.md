@@ -20,6 +20,11 @@
 - `style.list`의 `kind:"fontFace"`: 문서에 있는 글꼴 이름과 언어를 조회한다. 한 언어에 두 번 정의되어
   `text.format`이 거절하는 이름은 `ambiguous:true`로 표시한다. `kind`를 생략한 결과는
   이전과 같다.
+- `element.query`의 `includeText`·`limit`·`cursor`: 문단과 셀의 전체 글자를 한 번에 읽는다. 응답 한도에
+  맞춰 쪽을 나누고(`total`, `nextCursor`), 하나가 한도보다 크면 `textTruncated`와 나머지를 읽을 요청
+  `textContinuation`을 준다. 세 값을 모두 생략한 응답은 이전과 같다.
+- `text.format`의 `range` 생략: 문단 전체에 적용한다. 빈 문단은 `INVALID_RANGE`(`empty_paragraph`)로
+  거절한다.
 
 ## [0.4.0] - 2026-12-26
 

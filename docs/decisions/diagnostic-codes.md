@@ -118,7 +118,9 @@ batch 롤백 뒤 현재 문서에서 재조회한다. 코드는 추가하지 않
 
 
 0.2 §7-1: preserve 범위 안 필드 시작/끝(하이퍼링크 포함)은 RANGE_CROSSES_CONTROL(reason:field_boundary_in_range)로 거절한다. 개체 전용 문단의 유효한 경계 위치는 길이 0 textSpans로 광고한다.
-0.3 `text.format`은 새 코드를 만들지 않는다. 길이 0·역전·문단 밖 범위는 INVALID_RANGE, CDATA·주석·PI 교차와 해석 불가 속성은 UNSUPPORTED_CONTENT_IN_RANGE, 필드 경계는 field_boundary_in_range, 외부 namespace 요소를 품은 문단은 contains_opaque(UNSUPPORTED)로 0.2와 같은 코드를 쓴다.
+0.3 `text.format`은 새 코드를 만들지 않는다. 길이 0·역전·문단 밖 범위는 INVALID_RANGE, CDATA·주석·PI 교차와 해석 불가 속성은 UNSUPPORTED_CONTENT_IN_RANGE, 필드 경계는 field_boundary_in_range, 외부 namespace 요소를 품은 문단은 contains_opaque(UNSUPPORTED)로 0.2와 같은 코드를 쓴다. `range`를 생략했는데 문단에 글자가 없으면 INVALID_RANGE(reason:empty_paragraph)다.
+
+`element.query`의 쪽 나눔도 새 코드를 만들지 않는다. `limit`가 1..=500 밖이거나 커서 형식이 틀리면 INVALID_REQUEST, 다른 revision의 커서는 VERSION_CONFLICT, 글자를 뺀 일치 하나도 응답 한도에 안 들어가면 RESOURCE_LIMIT다. 잘린 글자는 오류가 아니라 `textTruncated`로 알린다.
 
 `text.format`의 `props.font` 거절은 새 최상위 코드를 만들지 않고 `UNSUPPORTED`의 reason으로 구분한다. `font_not_in_document`는 어느 언어 목록에도 없는 이름(`detail.availableFonts` 최대 50개·4096바이트, `availableFontCount`, `availableFontsTruncated`. `font_ambiguous`로 거절될 이름은 빼고 `ambiguousFonts`·`ambiguousFontCount`·`ambiguousFontsTruncated`에 같은 한도로 따로 담는다), `font_ambiguous`는 한 언어에 같은 이름이 둘 이상(`detail.language`, `detail.fontIds`), `font_shape`는 `fontfaces`가 하나가 아니거나 언어·글꼴 ID가 중복·비수치인 경우다. 글자 모양의 `fontRef` 누락·중복·언어 속성 누락과 내용이 든 `supscript`/`subscript`는 기존 `charPr_shape`다. 빈 `font`는 `INVALID_REQUEST`다.
 

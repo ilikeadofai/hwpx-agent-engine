@@ -323,6 +323,14 @@ AI 에이전트에게 *"보고서 제목을 바꾸고 가운데 정렬한 다음
 - `cell.setText`가 가능한 셀은 `edits["cell.setText"].supportsParagraphCountChange`로 opt-in 문단 수 resize 가능 여부를 함께 알립니다. `true`여도 실제 요청의 donor/문단 내용이 조건을 어기면 실행 시 reason과 함께 거절되므로, `requires`(기존 exact-count 안내)와 새 필드의 의미를 함께 확인합니다.
 - 같은 개요 계약을 `document_inspect.items`, `element_query.matches`, `element_get.outline`에 제공합니다. inspect 기본 페이지는 100개(최대 500개)입니다. 조회 최상위 `editable`(inspect/open)은 문서 전체 권한을 뜻하며 개별 노드의 편집 가능성과 구분합니다. `edits[명령].requires`가 있으면 그 인자를 반드시 함께 보냅니다. 예를 들어 `requires:{controls:"preserve"}`인 셀과 preserve 전용 `modes:["replace"]` 문단은 기본 `controls:"reject"` 대신 preserve가 필요합니다. 다문단 셀의 `requires:{paragraphs:3}`은 `paragraphs`에 정확히 문자열 3개의 배열을 보내라는 뜻입니다(숫자 3을 전달하는 것이 아닙니다). 개체도 있으면 `requires:{paragraphs:3,controls:"preserve"}`로 두 요건이 함께 표시됩니다. `requires`가 없으면 광고된 구간·모드는 기본 인자를 기준으로 합니다. `available`은 현재 노드에 지원되는 편집 경로가 있다는 뜻으로, 잘못된 인자·버전·자원 한도까지 면제하지는 않습니다.
 - 표의 특정 칸을 찾을 때는 `kind: "cell"`, `table: "<표 nodeId>"`, `row: 0`, `col: 0`(0부터 시작하는 행·열 번호)으로 검색하거나 `element_get`으로 문단 전체 텍스트와 글자 수를 확인합니다.
+- **본문을 한꺼번에 읽기(`includeText`)**: `"includeText": true`를 주면 문단마다 `element_get`을 부르지 않아도 됩니다.
+  ```json
+  { "documentId": "doc-1", "kind": "paragraph", "includeText": true, "limit": 200 }
+  ```
+  - 문단에는 전체 `text`와 글자 수 `graphemeCount`가 붙습니다. `element_get`과 같은 글자이므로 편집 `range`의 위치도 그대로 맞습니다. 셀에는 `paragraphs`(문단별 `nodeId`·`text`·`graphemeCount`)가 붙고, 셀 안 표의 문단도 들어 있습니다. 표·그림 등에는 글자가 붙지 않습니다.
+  - 결과는 쪽으로 나뉩니다. `limit`는 1~500(기본 100)이고, 응답 크기 한도 때문에 더 적게 올 수 있습니다. `nextCursor`가 `null`이 될 때까지 같은 인자에 `cursor`만 바꿔 다시 부릅니다. `total`은 전체 일치 수입니다. 문서가 바뀌면 이전 `cursor`는 `VERSION_CONFLICT`로 거절합니다. `includeText` 없이 `limit`나 `cursor`만 줘도 쪽으로 나뉩니다.
+  - 문단이나 셀 하나가 응답 한도보다 크면 `textTruncated: true`로 알리고, 나머지를 읽을 요청을 `textContinuation`(`command`와 `params`)에 담습니다. 그대로 보내면 이어지는 글자가 오고, `textStart`가 이어지기 시작한 글자 위치입니다. `textTruncated: false`이면 전부 읽은 것입니다.
+  - `includeText`·`limit`·`cursor`를 모두 생략하면 이전과 같은 응답입니다.
 
 ### ②-2 문서 요약 통계 조회 (`document_stats`, `document.stats`)
 문서의 전체 규모와 구조적 요소를 한눈에 파악합니다. 큰 문서를 다루거나 에이전트가 작업 계획을 세울 때 전체 문단·표·셀·그림·수식·각주·미주·메모 수와 전체 글자 수(grapheme 기준)를 빠르게 확인할 수 있습니다.
@@ -458,6 +466,7 @@ AI 에이전트에게 *"보고서 제목을 바꾸고 가운데 정렬한 다음
 }
 ```
 
+- **문단 전체**: `range`를 생략하면 문단의 모든 글자에 적용합니다. 배치에서는 앞 단계까지 반영된 글자가 기준이고, 실제 적용 범위는 `intents[].range`에 나옵니다. 탭·개체가 든 문단은 이때도 `controls: "preserve"`가 필요하고, 빈 문단은 `INVALID_RANGE`(`empty_paragraph`)로 거절합니다.
 - **`props` 항목**: `bold`, `italic`, `underline`, `strikeout`(참·거짓), `heightHwpunit`(글자 크기, `100`~`100000`), `textColor`(`"#RRGGBB"`), `font`(문서에 이미 있는 글꼴 이름), `script`(`"superscript"` 위첨자, `"subscript"` 아래첨자, `"normal"` 해제). 한 번에 여러 개를 줄 수 있고, 최소 하나는 있어야 합니다.
 - **글꼴(`font`)**: `{ "font": "함초롬돋움" }`처럼 이름을 정확히 적습니다. 문서의 글꼴 이름은 `style.list`에 `{"kind":"fontFace"}`를 주면 나오고, 그중 `ambiguous`가 `false`인 것을 쓸 수 있습니다. HWPX는 한글·영문·한자·일본어·기타·기호·사용자 언어마다 글꼴 목록이 따로 있으므로, **그 이름이 목록에 있는 언어만** 바꾸고 나머지는 그대로 둡니다. 바꾼 언어는 응답의 `intents[].fontLanguages`, 그대로 둔 언어는 `fontLanguagesUnchanged`에 담깁니다. 이미 그 글꼴이라 바뀐 것이 없으면 `intents`에 항목이 없고, 대신 `FONT_ALREADY_SET` 안내(`severity: info`)의 `detail`에 같은 두 목록이 담깁니다. 새 글꼴을 문서에 등록하지는 않습니다.
 - **글꼴이 거절되는 경우**(`UNSUPPORTED`): 어느 언어에도 없는 이름은 `font_not_in_document`이고 `detail.availableFonts`에 쓸 수 있는 이름을 최대 50개 알려 줍니다. 문서에 있지만 아래 `font_ambiguous`로 거절될 이름은 `detail.ambiguousFonts`에 따로 담깁니다. 한 언어에 같은 이름이 둘 이상이면 어느 것인지 정할 수 없어 `font_ambiguous`, 글꼴 목록 구조가 잘못됐으면 `font_shape`, 글자 모양의 `fontRef`가 없거나 바꿀 언어 속성이 빠졌으면 `charPr_shape`입니다.
