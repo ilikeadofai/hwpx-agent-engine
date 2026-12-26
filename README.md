@@ -73,6 +73,8 @@ AI 에이전트와 사람이 같은 명령으로 기존 `.hwpx` 문서를 안전
 
 ## 4. 빠른 시작
 
+앞으로의 계획과 현재 상태는 [로드맵](docs/ROADMAP.md)에 있습니다.
+
 이 호스트에서 다른 세션으로 실제 보고서 편집을 넘길 때는 [로컬 실행 경로와 인계문](docs/report-edit-handoff.md)을 따른다.
 
 저장소 루트(`rust-toolchain.toml`, Rust 1.93.1)에서 전체 실행 파일(`hae`, `hae-jsonl`, `hae-mcp`, `hae-raster`)을 빌드하거나 사용자 폴더에 설치한 뒤 `hae-mcp doctor`로 점검합니다([사용 안내서 §2·§3](docs/user-guide.md)).

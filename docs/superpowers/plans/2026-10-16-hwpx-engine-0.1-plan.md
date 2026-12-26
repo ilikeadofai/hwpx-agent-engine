@@ -1,5 +1,7 @@
 # 독립 HWPX 문서 엔진 0.1 구현 계획
 
+> **기록용 문서.** 현재 계획과 상태는 [로드맵](../../ROADMAP.md)만 따른다(2026-12-26).
+
 작성: 2026-10-16. 개정 1: 2026-10-16(GPT 6.1 Sol·Sonnet 5.5 검토 반영, 반영 기록은 docs/decisions/plan-review/반영기록.md). 상태: **검토 반영본, 사용자 확인 전**.
 
 기준 문서: docs/superpowers/specs/2026-10-16-hwpx-engine-0.1-design.md(이하 설계서), docs/decisions/stage0-results.md, docs/decisions/model-roles.md.

@@ -1,5 +1,7 @@
 # MCP 서버(hae-mcp) 완성 계획과 진행 기록
 
+> **기록용 문서.** 현재 계획과 상태는 [로드맵](../../ROADMAP.md)만 따른다(2026-12-26).
+
 작성: 2026-10-18, 총괄(Opus 5.5). 사용자 목표: "mcp서버를 완성시켜라." 기준: 현재 hae-mcp(stdio JSON-RPC, initialize·ping·tools/list·tools/call, 도구 22개, evaluate_mcp 146/146), 0.2 설계서.
 
 ## 완성의 정의
