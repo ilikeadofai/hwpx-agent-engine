@@ -10,7 +10,7 @@
 |---|---|
 | 명령 | 이름, CLI 별칭(`cliName`), MCP 도구 이름, 전제 조건(문서·`expectedVersion`·`dryRun`), 힌트(`annotations`) |
 | 입력 | 이름, 타입, 필수 여부, 기본값, 고를 수 있는 값, 범위 |
-| 결과 | `outputSchema`에 적힌 필드의 이름, 타입, 뜻, 항상 오는지 여부 |
+| 결과 | `command.describe`의 `outputSchema`에 적힌 필드의 이름, 타입, 뜻, 항상 오는지 여부 |
 | 진단 | `code`, `severity`, `stage`, 계약 파일에 있는 `reason` |
 | JSON-lines | hello 줄, 요청·응답 봉투의 필드. `schemaVersion`은 1 |
 | MCP | 도구 결과의 `structuredContent`(응답 봉투와 같음), `_meta`의 이름, `documentId`·`expectedVersion`·`dryRun` 인자 |
@@ -20,11 +20,23 @@
 환경 변수는 `HAE_RHWP`, `HAE_BWRAP`, `HAE_FONT_DIR`, `HAE_RASTER`, `HAE_RENDERER_DISCOVERY`,
 `HAE_ALLOW_UNSANDBOXED_PREVIEW`다.
 
+기본값은 입력 스키마의 `default`다. `default`가 `null`이거나 없으면 "주지 않음"이라는 뜻이다.
+다른 입력에 따라 달라지는 기본값은 설명과 안내서에만 있다. 이것도 약속하지만 계약 파일은 잡지 못한다.
+
+- `element.query`의 `limit`: `includeText`가 있으면 100, 없으면 전부.
+- `document.layoutMap`의 `kinds`: `nodeIds`가 있으면 전부, 없으면 `paragraph`.
+- `section.*`의 `sectionIndex`: `scope`가 없으면 0.
+- `field.setText`의 `occurrence`: 맞는 필드가 하나면 0, 여럿이면 반드시 준다.
+- `table.insert`의 `headerBold`: 굵게 하지 않는다. 값을 주려면 `headerRows`가 필요하다.
+- `project.save`의 `path`: 이미 연결된 프로젝트 파일.
+
 ## 2. 약속하지 않는 것
 
 - `message`, 명령 설명, `--help`, MCP `instructions`의 문장. 프로그램은 `code`와 `reason`으로 판단한다.
 - 미리보기 그림과 레이아웃 지도의 내용. `metadata`, `identity`, `sections`, `notes`와 매핑되지 않은 이유도
   포함한다. 렌더러에 따라 달라진다.
+- MCP `tools/list`의 `outputSchema`가 얼마나 자세한지. 크기를 줄이려고 설명과 일부 안쪽 모양을 뺀 사본이다.
+  전체는 `command_describe`가 준다.
 - `nodeId`, `documentId`, `layoutId`, 커서 값의 모양. 받은 값을 그대로 돌려준다.
 - 문서화하지 않은 순서.
 - `intents[]`에서 스키마에 이름이 없는 필드. 결과의 `path` 배열은 XML 안의 위치일 뿐 안정된 주소가 아니다.
@@ -83,8 +95,9 @@ cargo test -p hae-exec --test contract
 - 0.3.0이 저장한 프로젝트 파일을 연다([출처](../tests/fixtures/projects/v0.3.0.provenance.json)).
 
 `reason`은 코드에서 문자열로 전달되어 자동으로 모두 모을 수 없다. 시험은 목록에 있는 사유가 소스에서
-사라지는 것과, `with_reason("...")`에 바로 쓴 새 사유를 잡는다. 다른 함수로 전달하는 새 사유는
-`v1.json`에 직접 넣어야 한다.
+사라지는 것, `with_reason("...")`에 바로 쓴 새 사유, 렌더러 실행 사유(`RunError::REASONS`), 안내서와 도구
+설명에 적었는데 목록에 없는 사유를 잡는다. 다른 함수로 전달하고 문서에도 적지 않은 새 사유는 `v1.json`에
+직접 넣어야 한다.
 
 ## 7. 알고 있는 불일치
 
