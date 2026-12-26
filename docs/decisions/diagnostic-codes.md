@@ -217,3 +217,22 @@ batch 롤백 뒤 현재 문서에서 재조회한다. 코드는 추가하지 않
 - `document.create`가 만드는 문서에는 `Preview/PrvText.txt`가 없으므로 `stale.prvText`가 생기지 않습니다.
 - 응답 필드(코드 아님): `paragraph[]`(`{command, entry, position, count, created[], removed[]}`),
   `document.create`의 `{path, sha256, bytes, entries, paragraphCount, title}`.
+
+## 0.4 표 스타일 자원(`table.insert` 선택 필드·`cell.setFormat`)
+
+새 `Code` enum은 추가하지 않습니다. 설계: [표 스타일 자원](table-style-resources-2026-11-08.md).
+
+| 코드 | reason | 조건 |
+|---|---|---|
+| `UNSUPPORTED` | `table_style_resource_unavailable` | `createResources:false`에서 요청한 `borderFill`/`charPr`/`paraPr`와 정확히 같은 기존 정의가 없음. 정의 목록 누락/중복 ID/`itemCnt` 불일치도 이 reason이며, 목록·count 검사는 클론 바이트 생성 전에 끝난다 |
+| `UNSUPPORTED` | `background_resource_unavailable` | `cell.setFormat` 기본 정책에서 같은 테두리·채우기의 기존 `borderFill`이 없음 |
+| `UNSUPPORTED` | `complex_fill_unsafe` | `createResources:true`로 복제할 `borderFill`에 그림/그라데이션/비-`NONE` 해치/비영 알파 또는 알 수 없는/외부 네임스페이스 `fillBrush`/`winBrush` 속성·자식이 있어 평탄화하지 않고 거절. 복제하지 않는 경로는 같은 allowlist로 재사용을 거부하고 `*_resource_unavailable`을 씀 |
+| `UNSUPPORTED` | `style_resource_id_exhausted` | 해당 종류의 다음 숫자 ID가 `u32` 범위를 넘음 |
+| `UNSUPPORTED` | `table_style_resource_limit` | 한 작업/배치에서 새로 만들어질 **고유** 정의 수, 직렬화 바이트 또는 `apply` 전 단계별 상한 추정치가 남은 세션 예산을 넘음. 배치 상한은 요청 수가 아니라 고유 정의 수를 센다 |
+| `TARGET_NOT_FOUND` | — | 명시한 `borderFillId`가 요청한 `borderFill` 종류에 없음(다른 종류의 같은 숫자 ID로 대체하지 않음) |
+| `INVALID_ARGUMENT` | — | `headerRows > rows`, `headerBold`/`headerBackground` without `headerRows`, `columnAlign` 길이≠`columns`, `textHeightHwpunit` 범위 밖, 색 형식 오류, 숫자가 아닌 `borderFillId` |
+| `INVALID_REQUEST` | — | `createResources`가 boolean이 아님(예: JSON `null`). 선택 필드의 `null`은 생략으로 처리 |
+| `RESOURCE_LIMIT` | `table_style_resource_limit` | `hae_edit::preflight_edit_budget`가 `apply` 전에 남은 세션 예산을 초과한다고 판정 |
+| `VERIFY_FAILED` | 검증 reason | 후보의 헤더/표가 독립 도출한 정의·ID·`itemCnt`·참조와 다르거나 요청 밖 자원/참조가 바뀜 |
+
+`headerRows`는 스타일 전용입니다. `repeatHeader`나 `hp:tc/@header`를 바꾸지 않으므로 페이지 반복 머리행 진단·기능과 혼동하지 않습니다.

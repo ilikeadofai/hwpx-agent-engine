@@ -13,10 +13,10 @@ use crate::registry::{
     LineSpacingParam, LinkListParams, MemoListParams, ParagraphDeleteParams, ParagraphFormatParams,
     ParagraphInsertParams, ParagraphSetStyleParams, ParsedCommand, ProjectSaveParams,
     SectionSetPageNumberingParams, SectionSetPageParams, SectionSetVisibilityParams,
-    SnapshotCreateParams, SnapshotReleaseParams, TableDeleteColumnParams, TableDeleteParams,
-    TableDeleteRowParams, TableInsertColumnParams, TableInsertParams, TableInsertRowParams,
-    TableSetColumnWidthsParams, TableSetRowHeightsParams, TextFormatParams, TextReplaceAllParams,
-    TextReplaceParams, TrackChangeListParams,
+    SnapshotCreateParams, SnapshotReleaseParams, TableColumnAlign, TableDeleteColumnParams,
+    TableDeleteParams, TableDeleteRowParams, TableInsertColumnParams, TableInsertParams,
+    TableInsertRowParams, TableSetColumnWidthsParams, TableSetRowHeightsParams, TextFormatParams,
+    TextReplaceAllParams, TextReplaceParams, TrackChangeListParams,
 };
 use crate::registry::{
     ControlsPlacement as ParamControlsPlacement, TextPlacement as ParamTextPlacement,
@@ -295,6 +295,22 @@ fn parse_alignment(s: &str) -> Result<(Alignment, VerifyAlignment)> {
     Ok((a, va))
 }
 
+fn table_alignments(
+    values: Option<&[TableColumnAlign]>,
+) -> Result<(Option<Vec<Alignment>>, Option<Vec<VerifyAlignment>>)> {
+    let Some(values) = values else {
+        return Ok((None, None));
+    };
+    let mut edit = Vec::with_capacity(values.len());
+    let mut verify = Vec::with_capacity(values.len());
+    for value in values {
+        let (a, b) = parse_alignment((*value).as_str())?;
+        edit.push(a);
+        verify.push(b);
+    }
+    Ok((Some(edit), Some(verify)))
+}
+
 fn parse_line_spacing(ls: LineSpacingParam) -> Result<(LineSpacing, VerifyLineSpacing)> {
     if !ls.kind.eq_ignore_ascii_case("percent") {
         return Err(EngineError::new(
@@ -496,13 +512,28 @@ fn add_op_bytes(seen: &mut HashSet<(usize, usize)>, total: &mut u64, op: &Verify
         VerifyOperation::TableDelete { entry, .. } => {
             add_slice_bytes(seen, total, entry.as_bytes())
         }
-        VerifyOperation::TableInsert { entry, cells, .. } => {
+        VerifyOperation::TableInsert {
+            entry,
+            cells,
+            style,
+            ..
+        } => {
             add_slice_bytes(seen, total, entry.as_bytes());
             for row in cells {
                 for cell in row {
                     add_slice_bytes(seen, total, cell.as_bytes());
                 }
             }
+            if let Some(value) = &style.header_background {
+                add_slice_bytes(seen, total, value.as_bytes());
+            }
+            if let Some(value) = &style.border_fill_id {
+                add_slice_bytes(seen, total, value.as_bytes());
+            }
+            if let Some(values) = &style.column_align {
+                *total = total.saturating_add(values.len() as u64 * 4);
+            }
+            *total = total.saturating_add(16);
         }
         VerifyOperation::EquationInsert { entry, script, .. } => {
             add_slice_bytes(seen, total, entry.as_bytes());
@@ -2542,6 +2573,26 @@ impl SessionExecutor {
                     .map(|n| (n.entry.clone(), doc.doc_of(n).path(n.el)))
                     .unwrap_or_default();
                 let cells = p.cells.unwrap_or_default();
+                let (edit_align, verify_align) = table_alignments(p.column_align.as_deref())?;
+                let border_fill_id = p.border_fill_id.as_ref().map(|v| v.value());
+                let edit_style = hae_edit::TableStyle {
+                    header_rows: p.header_rows,
+                    header_bold: p.header_bold,
+                    header_background: p.header_background.clone(),
+                    text_height_hwpunit: p.text_height_hwpunit,
+                    column_align: edit_align,
+                    border_fill_id: border_fill_id.clone(),
+                    create_resources: p.create_resources,
+                };
+                let verify_style = hae_verify::TableStyle {
+                    header_rows: p.header_rows,
+                    header_bold: p.header_bold,
+                    header_background: p.header_background,
+                    text_height_hwpunit: p.text_height_hwpunit,
+                    column_align: verify_align,
+                    border_fill_id,
+                    create_resources: p.create_resources,
+                };
                 Ok((
                     EditOp::TableInsert {
                         target: p.target,
@@ -2551,6 +2602,7 @@ impl SessionExecutor {
                         width: p.width,
                         row_height: p.row_height,
                         cells: cells.clone(),
+                        style: edit_style,
                     },
                     VerifyOperation::TableInsert {
                         entry,
@@ -2561,6 +2613,7 @@ impl SessionExecutor {
                         width: p.width,
                         row_height: p.row_height,
                         cells,
+                        style: verify_style,
                     },
                 ))
             }
@@ -2697,6 +2750,7 @@ impl SessionExecutor {
                         top: m.top,
                         bottom: m.bottom,
                     }),
+                    create_resources: p.create_resources,
                 };
                 let independent = hae_verify::CellFormat {
                     border_fill_id,
@@ -2707,6 +2761,7 @@ impl SessionExecutor {
                         top: m.top,
                         bottom: m.bottom,
                     }),
+                    create_resources: p.create_resources,
                 };
                 Ok((
                     EditOp::CellSetFormat {
@@ -3408,6 +3463,10 @@ impl SessionExecutor {
             verify_ops.push(vop);
         }
 
+        // Two independent reservations: styled table/resource requests are charged
+        // by the preflight, paragraph-count resizes inside `apply_with_budget`.
+        // Requests that use neither keep their earlier behavior.
+        hae_edit::preflight_edit_budget(&s.current.doc, &edit_ops, edit_budget.remaining_memory)?;
         let applied: Applied = hae_edit::apply_with_budget(&s.current.doc, &edit_ops, edit_budget)?;
 
         let is_noop =

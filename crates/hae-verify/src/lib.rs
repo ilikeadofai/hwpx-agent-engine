@@ -47,6 +47,7 @@ mod narrow;
 mod object_structure;
 mod paragraph_structure;
 mod section;
+mod style_resources;
 mod table;
 mod table_insert;
 mod table_structure;
@@ -54,8 +55,8 @@ mod text;
 
 pub use contract::{
     Alignment, CellFormat, CellMargin, CharProps, ControlsPlacement, CreateSpec, EquationProps,
-    FitMode, LineSpacing, LineSpacingKind, Margins, PageNumbering, PageSettings, TextInsertAt,
-    TextPlacement, VerifyOperation, VerifyReport, VerifyScope, Visibility,
+    FitMode, LineSpacing, LineSpacingKind, Margins, PageNumbering, PageSettings, TableStyle,
+    TextInsertAt, TextPlacement, VerifyOperation, VerifyReport, VerifyScope, Visibility,
 };
 pub use format::Pagination;
 use hae_diag::{Budget, Code, EngineError, Limits, Result, Stage};

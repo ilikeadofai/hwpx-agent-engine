@@ -4,6 +4,7 @@
 //! of byte splices followed by [`Document::rebuild`] (the commit gate). Cache
 //! invalidation and PrvText run once at the end of a batch (spec §8, §11).
 
+mod budget;
 mod cell_resize;
 mod char_format;
 mod equation;
@@ -20,6 +21,7 @@ mod object_structure;
 mod paragraph_structure;
 mod replace_all;
 mod section;
+mod style_resources;
 mod table;
 mod table_insert;
 mod table_structure;
@@ -33,6 +35,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
 
+pub use budget::{preflight_edit_budget, preflight_edit_budget_plan, EditBudgetPlan};
 pub use char_format::CharProps;
 pub use equation::EquationProps;
 pub use equation_insert::validate_script;
@@ -51,6 +54,7 @@ pub use replace_all::{
 };
 pub use section::{resolve_section, Margins, PageNumbering, PageSettings, Visibility};
 pub use table::{CellFormat, CellMargin};
+pub use table_insert::TableStyle;
 pub use text::{ControlsPlacement, TextInsertAt, TextPlacement};
 
 /// Resource allowance for one [`apply_with_budget`] call.
@@ -346,6 +350,7 @@ pub enum EditOp {
         width: u32,
         row_height: u32,
         cells: Vec<Vec<String>>,
+        style: TableStyle,
     },
     /// Remove only the `target` table's XML subtree (0.4 object creation).
     TableDelete {
@@ -1208,6 +1213,7 @@ pub fn apply_with_budget(doc: &Document, ops: &[EditOp], budget: EditBudget) -> 
                 width,
                 row_height,
                 cells,
+                style,
             } => object_structure::insert_table(
                 &mut d,
                 "table.insert",
@@ -1218,6 +1224,7 @@ pub fn apply_with_budget(doc: &Document, ops: &[EditOp], budget: EditBudget) -> 
                 *width,
                 *row_height,
                 cells,
+                style,
             ),
             EditOp::TableDelete { target } => {
                 object_structure::delete_table(&mut d, "table.delete", target)

@@ -15,15 +15,148 @@
 //!
 //! Contract and remaining uncertainty: `docs/decisions/new-node-table-notes.md`.
 
+use crate::style_resources::{Allocator, HeaderPlan};
+use crate::{Alignment, ResourceChange};
 use hae_diag::{Code, EngineError, Result, Stage};
 use hae_package::{PackageState, NS_HH, NS_HP, NS_HP10};
 use hae_xml::{escape_text, is_xml_char, XmlDoc};
+use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, fmt::Write as _};
 
 /// HWPUNIT value bound for explicit `width`/`rowHeight` requests.
 const MAX_HWPUNIT: u32 = 1_000_000;
 /// Bound on rows × columns, checked before any cell-sized allocation.
 const MAX_CELLS: u64 = 1024;
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+/// Optional table styling. Every field is absent by default, so an omitted
+/// `style` produces the exact legacy `table.insert` bytes. `headerRows` is a
+/// style-row count only: it never sets `repeatHeader`, `hp:tc/@header` or any
+/// page-repeat behavior. See `docs/decisions/table-style-resources-2026-11-08.md`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TableStyle {
+    /// Number of leading rows that receive header styling. `0` is a no-op;
+    /// a value greater than `rows` is refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header_rows: Option<u32>,
+    /// Explicit bold request for the header rows. Requires `headerRows > 0`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header_bold: Option<bool>,
+    /// Solid header shading (`#RRGGBB` or `none`). Requires `headerRows > 0`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header_background: Option<String>,
+    /// Common text height for every new cell paragraph, written to native
+    /// `hh:charPr/@height` (1/100 pt, 100..=100000). No points are inferred.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_height_hwpunit: Option<u32>,
+    /// Per-column paragraph alignment; the array must have exactly `columns`
+    /// entries. Values are the native `hh:align/@horizontal` enum.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub column_align: Option<Vec<Alignment>>,
+    /// Existing numeric `hh:borderFill/@id` used as the table/cell donor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_fill_id: Option<String>,
+    /// Explicit opt-in for adding validated header resources. Default `false`:
+    /// only byte-identical existing resources may be referenced. A `false`
+    /// value is omitted from serialized intents/params for legacy response
+    /// compatibility.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub create_resources: bool,
+}
+
+impl TableStyle {
+    /// True when the request names any style field at all. `createResources`
+    /// alone does not change legacy bytes because no resource is needed.
+    pub(crate) fn styled(&self) -> bool {
+        self.header_rows.is_some()
+            || self.header_bold.is_some()
+            || self.header_background.is_some()
+            || self.text_height_hwpunit.is_some()
+            || self.column_align.is_some()
+            || self.border_fill_id.is_some()
+    }
+
+    pub(crate) fn validate(&self, rows: u32, columns: u32) -> Result<()> {
+        if let Some(count) = self.header_rows {
+            if count > rows {
+                return Err(invalid(
+                    "table.insert headerRows must not exceed the table row count",
+                ));
+            }
+            if count == 0 && (self.header_bold.is_some() || self.header_background.is_some()) {
+                return Err(invalid(
+                    "table.insert headerBold/headerBackground requires headerRows > 0",
+                ));
+            }
+        } else if self.header_bold.is_some() || self.header_background.is_some() {
+            return Err(invalid(
+                "table.insert headerBold/headerBackground requires headerRows",
+            ));
+        }
+        if let Some(color) = &self.header_background {
+            normalized_color(color)?;
+        }
+        if self
+            .text_height_hwpunit
+            .is_some_and(|h| !(100..=100_000).contains(&h))
+        {
+            return Err(invalid(
+                "table.insert textHeightHwpunit must be in 100..=100000 (1/100 pt)",
+            ));
+        }
+        if let Some(id) = &self.border_fill_id {
+            if id.is_empty()
+                || !id.bytes().all(|b| b.is_ascii_digit())
+                || id.parse::<u32>().is_err()
+            {
+                return Err(invalid(
+                    "table.insert borderFillId must be a numeric header resource id",
+                ));
+            }
+        }
+        if let Some(aligns) = &self.column_align {
+            if aligns.len() as u64 != u64::from(columns) {
+                return Err(invalid(
+                    "table.insert columnAlign must contain exactly one value per column",
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn normalized_color(color: &str) -> Result<String> {
+    if color.eq_ignore_ascii_case("none") {
+        return Ok("none".into());
+    }
+    if color.len() != 7
+        || !color.starts_with('#')
+        || !color.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit)
+    {
+        return Err(invalid("background must be #RRGGBB or none"));
+    }
+    Ok(color.to_ascii_uppercase())
+}
+
+/// The table element bytes plus an optional header splice plan. A legacy
+/// request returns `None` and its bytes are exactly the pre-existing builder.
+pub(crate) struct TableBuild {
+    pub bytes: Vec<u8>,
+    pub header: Option<HeaderPlan>,
+}
+
+impl TableBuild {
+    pub(crate) fn resources(&self) -> Vec<ResourceChange> {
+        self.header
+            .as_ref()
+            .map(|h| h.resources.clone())
+            .unwrap_or_default()
+    }
+}
 
 /// Element names that own a numeric shape/object id in a section document.
 /// Paragraph ids are a separate space and are handled explicitly.
@@ -75,19 +208,19 @@ fn definitions(header: &XmlDoc, local: &str) -> Result<Vec<(String, usize)>> {
         }
         let id = e.attr_value("id").ok_or_else(|| {
             unavailable(
-                "table_insert_style_resource_unavailable",
+                "table_style_resource_unavailable",
                 format!("hh:{local} has no id"),
             )
         })?;
         if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) || id.parse::<u32>().is_err() {
             return Err(unavailable(
-                "table_insert_style_resource_unavailable",
+                "table_style_resource_unavailable",
                 format!("hh:{local} has a non-numeric id"),
             ));
         }
         if !seen.insert(id.to_string()) {
             return Err(unavailable(
-                "table_insert_style_resource_unavailable",
+                "table_style_resource_unavailable",
                 format!("duplicate hh:{local} id {id}"),
             ));
         }
@@ -124,7 +257,7 @@ fn header_name(state: &PackageState) -> Result<&str> {
         .find(|name| name.rsplit('/').next() == Some("header.xml"))
         .ok_or_else(|| {
             unavailable(
-                "table_insert_style_resource_unavailable",
+                "table_style_resource_unavailable",
                 "package has no header.xml",
             )
         })
@@ -134,13 +267,13 @@ fn refs(state: &PackageState) -> Result<Refs> {
     let name = header_name(state)?;
     let payload = state.get(name).cloned().ok_or_else(|| {
         unavailable(
-            "table_insert_style_resource_unavailable",
+            "table_style_resource_unavailable",
             "header.xml payload is missing",
         )
     })?;
     let header = XmlDoc::parse(payload).map_err(|e| {
         unavailable(
-            "table_insert_style_resource_unavailable",
+            "table_style_resource_unavailable",
             format!("header.xml is not usable: {}", e.diagnostic().message),
         )
     })?;
@@ -154,7 +287,7 @@ fn refs(state: &PackageState) -> Result<Refs> {
         .collect();
     if borders.is_empty() || chars.is_empty() || paras.is_empty() || styles.is_empty() {
         return Err(unavailable(
-            "table_insert_style_resource_unavailable",
+            "table_style_resource_unavailable",
             "header must define at least one borderFill, charPr, paraPr and PARA style",
         ));
     }
@@ -249,11 +382,12 @@ struct TableNamespace {
     local_xmlns: Option<String>,
 }
 
-/// Resolve a non-empty prefix bound to the paragraph namespace in the target
-/// paragraph's scope. The chosen prefix is guaranteed to be declared, so the
-/// generated fragment never relies on an unbound name. `None` when the scope
-/// declares no such prefix (a default-namespace section).
-fn declared_paragraph_prefix(xml: &XmlDoc, at: usize) -> Option<String> {
+/// Resolve a non-empty prefix bound to the target paragraph's own expanded
+/// namespace in the target paragraph's scope. A prefix for the other HWPML
+/// generation is not interchangeable: choosing it would emit a table in the
+/// wrong namespace inside a mixed 2011/2016 document. `None` when the scope
+/// declares no prefix for exactly `target_ns`.
+fn declared_paragraph_prefix(xml: &XmlDoc, at: usize, target_ns: &str) -> Option<String> {
     let mut chain = Vec::new();
     let mut current = Some(at);
     while let Some(i) = current {
@@ -271,52 +405,40 @@ fn declared_paragraph_prefix(xml: &XmlDoc, at: usize) -> Option<String> {
 
     let mut fallback: Option<String> = None;
     for (prefix, uri) in &bindings {
-        if uri == NS_HP {
-            if prefix == "hp" {
-                return Some(prefix.clone());
-            }
-            if fallback.is_none() {
-                fallback = Some(prefix.clone());
-            }
+        if uri != target_ns {
+            continue;
         }
-    }
-    if let Some(prefix) = fallback.take() {
-        return Some(prefix);
-    }
-    for (prefix, uri) in &bindings {
-        if uri == NS_HP10 {
-            if prefix == "hp" || prefix == "hp10" {
-                return Some(prefix.clone());
-            }
-            if fallback.is_none() {
-                fallback = Some(prefix.clone());
-            }
+        if prefix == "hp" || (target_ns == NS_HP10 && prefix == "hp10") {
+            return Some(prefix.clone());
+        }
+        if fallback.is_none() {
+            fallback = Some(prefix.clone());
         }
     }
     fallback
 }
 
-/// Choose the namespace the generated table uses. A declared prefix keeps the
-/// existing deterministic preference and byte-for-byte output. When the scope
-/// declares no paragraph prefix, the new root declares `xmlns:hp` locally with
-/// the anchor's native HWPML paragraph URI (2011 or 2016), never a synthesized
-/// namespace.
+/// Choose the namespace the generated table uses. A declared prefix for the
+/// anchor's exact native namespace keeps byte-for-byte output. Otherwise the
+/// new root declares `xmlns:hp` locally with that same URI, never a sibling
+/// generation's URI and never an unrelated first namespace in scope.
 fn table_namespace(xml: &XmlDoc, paragraph: usize) -> Result<TableNamespace> {
-    if let Some(prefix) = declared_paragraph_prefix(xml, paragraph) {
+    let uri = match xml.el(paragraph).ns.as_deref() {
+        Some(NS_HP) => NS_HP,
+        Some(NS_HP10) => NS_HP10,
+        _ => {
+            return Err(unavailable(
+                "table_insert_namespace_unavailable",
+                "target paragraph has no non-empty HWPX paragraph namespace",
+            ))
+        }
+    };
+    if let Some(prefix) = declared_paragraph_prefix(xml, paragraph, uri) {
         return Ok(TableNamespace {
             prefix,
             local_xmlns: None,
         });
     }
-    let uri =
-        match xml.el(paragraph).ns.as_deref() {
-            Some(NS_HP) => NS_HP,
-            Some(NS_HP10) => NS_HP10,
-            _ => return Err(unavailable(
-                "table_insert_namespace_unavailable",
-                "target paragraph has no non-empty prefix bound to the HWPX paragraph namespace",
-            )),
-        };
     Ok(TableNamespace {
         prefix: "hp".to_string(),
         local_xmlns: Some(uri.to_string()),
@@ -325,7 +447,7 @@ fn table_namespace(xml: &XmlDoc, paragraph: usize) -> Result<TableNamespace> {
 
 /// Cell text follows the paragraph-insertion rule: no tabs or breaks, valid
 /// XML characters only, and no other control characters.
-fn check_text(text: &str) -> Result<()> {
+pub(crate) fn check_text(text: &str) -> Result<()> {
     if text.contains(['\t', '\n', '\r']) {
         return Err(invalid(
             "table.insert cell text must not contain tabs or line breaks",
@@ -356,7 +478,7 @@ fn check_text(text: &str) -> Result<()> {
 /// `width`. Every row has `row_height`, and the table height is their checked
 /// sum.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn build(
+fn build_legacy(
     state: &PackageState,
     xml: &XmlDoc,
     paragraph: usize,
@@ -513,6 +635,236 @@ pub(crate) fn build(
     }
     write!(out, "</{p}:tbl>").expect("writing to a String cannot fail");
     Ok(out.into_bytes())
+}
+
+/// Legacy contract used by internal callers and tests: no style, no header
+/// mutation. The returned bytes are exactly [`build_legacy`]'s output.
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build(
+    state: &PackageState,
+    xml: &XmlDoc,
+    paragraph: usize,
+    rows: u32,
+    columns: u32,
+    width: u32,
+    row_height: u32,
+    cells: &[Vec<String>],
+) -> Result<Vec<u8>> {
+    Ok(build_styled(
+        state,
+        xml,
+        paragraph,
+        rows,
+        columns,
+        width,
+        row_height,
+        cells,
+        &TableStyle::default(),
+    )?
+    .bytes)
+}
+
+/// Build a table with optional style requests. Legacy requests delegate to the
+/// unchanged builder above; styled requests may return a header splice plan
+/// that the caller must apply before or atomically with the section splice.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_styled(
+    state: &PackageState,
+    xml: &XmlDoc,
+    paragraph: usize,
+    rows: u32,
+    columns: u32,
+    width: u32,
+    row_height: u32,
+    cells: &[Vec<String>],
+    style: &TableStyle,
+) -> Result<TableBuild> {
+    if !style.styled() {
+        return Ok(TableBuild {
+            bytes: build_legacy(
+                state, xml, paragraph, rows, columns, width, row_height, cells,
+            )?,
+            header: None,
+        });
+    }
+    // Reuse the legacy validator first, so a styled request cannot bypass any
+    // existing bound, text/control rule, namespace check or shape rule.
+    build_legacy(
+        state, xml, paragraph, rows, columns, width, row_height, cells,
+    )?;
+    style.validate(rows, columns)?;
+
+    let refs = refs(state)?;
+    let mut alloc = Allocator::new(state, "table_style_resource_unavailable")?;
+
+    let base_border = match style.border_fill_id.as_deref() {
+        Some(id) => {
+            alloc.validate_border_fill(id)?;
+            id.to_string()
+        }
+        None => refs.border_fill.clone(),
+    };
+    let body_char = match style.text_height_hwpunit {
+        Some(height) => {
+            alloc.ensure_char_pr(&refs.char_pr, None, Some(height), style.create_resources)?
+        }
+        None => refs.char_pr.clone(),
+    };
+    let (header_char, header_border) = if style.header_rows.unwrap_or(0) > 0 {
+        let char = if style.header_bold.is_some() || style.text_height_hwpunit.is_some() {
+            alloc.ensure_char_pr(
+                &refs.char_pr,
+                style.header_bold,
+                style.text_height_hwpunit,
+                style.create_resources,
+            )?
+        } else {
+            body_char.clone()
+        };
+        let border = match &style.header_background {
+            Some(color) => {
+                let color = normalized_color(color)?;
+                alloc.ensure_border_fill(&base_border, &color, style.create_resources)?
+            }
+            None => base_border.clone(),
+        };
+        (char, border)
+    } else {
+        (body_char.clone(), base_border.clone())
+    };
+    let para_prs = match &style.column_align {
+        Some(aligns) => {
+            // Canonicalize one donor per distinct alignment (at most six) and
+            // then fill the per-column vector from that cache. A 1024-column
+            // request must not re-serialize the same donor 1024 times.
+            let mut cache: std::collections::BTreeMap<&'static str, String> =
+                std::collections::BTreeMap::new();
+            let mut ids = Vec::with_capacity(columns as usize);
+            for align in aligns {
+                let id = match cache.get(align.as_str()) {
+                    Some(id) => id.clone(),
+                    None => {
+                        let id =
+                            alloc.ensure_para_pr(&refs.para_pr, *align, style.create_resources)?;
+                        cache.insert(align.as_str(), id.clone());
+                        id
+                    }
+                };
+                ids.push(id);
+            }
+            ids
+        }
+        None => vec![refs.para_pr.clone(); columns as usize],
+    };
+    let header = alloc.finish()?;
+
+    let ns = table_namespace(xml, paragraph)?;
+    let (shape_id, first_pid) = ids(state, xml)?;
+    let total_cells = u64::from(rows) * u64::from(columns);
+    first_pid
+        .checked_add((total_cells - 1) as u32)
+        .ok_or_else(|| {
+            unavailable(
+                "table_insert_id_exhausted",
+                "no unused numeric paragraph id range remains",
+            )
+        })?;
+    let total_height = u64::from(rows) * u64::from(row_height);
+    let total_height: u32 = total_height
+        .try_into()
+        .map_err(|_| invalid("table.insert total table height exceeds the HWPUNIT range"))?;
+
+    let base = width / columns;
+    let extra = width % columns;
+    let mut column_widths = Vec::with_capacity(columns as usize);
+    for c in 0..columns {
+        column_widths.push(base + u32::from(c < extra));
+    }
+
+    let p = ns.prefix.as_str();
+    let xmlns = ns
+        .local_xmlns
+        .as_deref()
+        .map(|uri| format!(" xmlns:hp=\"{uri}\""))
+        .unwrap_or_default();
+    let bf = base_border.as_str();
+    let st = refs.style.as_str();
+    let header_rows = style.header_rows.unwrap_or(0);
+    let mut out = String::with_capacity(512 + total_cells as usize * 448);
+
+    write!(
+        out,
+        "<{p}:tbl{xmlns} id=\"{shape_id}\" zOrder=\"0\" numberingType=\"TABLE\" \
+         textWrap=\"TOP_AND_BOTTOM\" textFlow=\"BOTH_SIDES\" lock=\"0\" \
+         dropcapstyle=\"None\" pageBreak=\"CELL\" repeatHeader=\"0\" \
+         rowCnt=\"{rows}\" colCnt=\"{columns}\" cellSpacing=\"0\" \
+         borderFillIDRef=\"{bf}\" noAdjust=\"0\">\
+         <{p}:sz width=\"{width}\" widthRelTo=\"ABSOLUTE\" height=\"{total_height}\" \
+         heightRelTo=\"ABSOLUTE\" protect=\"0\"/>\
+         <{p}:pos treatAsChar=\"1\" affectLSpacing=\"0\" flowWithText=\"1\" \
+         allowOverlap=\"0\" holdAnchorAndSO=\"0\" vertRelTo=\"PARA\" \
+         horzRelTo=\"PARA\" vertAlign=\"TOP\" horzAlign=\"LEFT\" \
+         vertOffset=\"0\" horzOffset=\"0\"/>\
+         <{p}:outMargin left=\"0\" right=\"0\" top=\"0\" bottom=\"0\"/>\
+         <{p}:inMargin left=\"0\" right=\"0\" top=\"0\" bottom=\"0\"/>"
+    )
+    .expect("writing to a String cannot fail");
+
+    for r in 0..rows {
+        write!(out, "<{p}:tr>").expect("writing to a String cannot fail");
+        let is_header = r < header_rows;
+        let cell_bf = if is_header {
+            &header_border
+        } else {
+            &base_border
+        };
+        let cell_cp = if is_header { &header_char } else { &body_char };
+        for c in 0..columns {
+            let cell_width = column_widths[c as usize];
+            let pid = first_pid + r * columns + c;
+            let text = if cells.is_empty() {
+                ""
+            } else {
+                cells[r as usize][c as usize].as_str()
+            };
+            let cell_pp = &para_prs[c as usize];
+            write!(
+                out,
+                "<{p}:tc name=\"\" header=\"0\" hasMargin=\"0\" protect=\"0\" \
+                 editable=\"0\" dirty=\"0\" borderFillIDRef=\"{cell_bf}\">\
+                 <{p}:subList id=\"\" textDirection=\"HORIZONTAL\" lineWrap=\"BREAK\" \
+                 vertAlign=\"TOP\" linkListIDRef=\"0\" linkListNextIDRef=\"0\" \
+                 textWidth=\"0\" textHeight=\"0\" hasTextRef=\"0\" hasNumRef=\"0\">\
+                 <{p}:p id=\"{pid}\" paraPrIDRef=\"{cell_pp}\" styleIDRef=\"{st}\" \
+                 pageBreak=\"0\" columnBreak=\"0\" merged=\"0\">\
+                 <{p}:run charPrIDRef=\"{cell_cp}\">"
+            )
+            .expect("writing to a String cannot fail");
+            if text.is_empty() {
+                write!(out, "<{p}:t/>").expect("writing to a String cannot fail");
+            } else {
+                write!(out, "<{p}:t>{}</{p}:t>", escape_text(text))
+                    .expect("writing to a String cannot fail");
+            }
+            write!(
+                out,
+                "</{p}:run></{p}:p></{p}:subList>\
+                 <{p}:cellAddr colAddr=\"{c}\" rowAddr=\"{r}\"/>\
+                 <{p}:cellSpan colSpan=\"1\" rowSpan=\"1\"/>\
+                 <{p}:cellSz width=\"{cell_width}\" height=\"{row_height}\"/>\
+                 <{p}:cellMargin left=\"0\" right=\"0\" top=\"0\" bottom=\"0\"/>\
+                 </{p}:tc>"
+            )
+            .expect("writing to a String cannot fail");
+        }
+        write!(out, "</{p}:tr>").expect("writing to a String cannot fail");
+    }
+    write!(out, "</{p}:tbl>").expect("writing to a String cannot fail");
+    Ok(TableBuild {
+        bytes: out.into_bytes(),
+        header: Some(header),
+    })
 }
 
 #[cfg(test)]
@@ -1005,10 +1357,7 @@ merged=\"0\"><hp:run charPrIDRef=\"0\"><hp:t>가&lt;&amp;</hp:t></hp:run></hp:p>
         let (state, doc) = package(&no_style, &base_section());
         let p = paragraph(&doc);
         let err = build(&state, &doc, p, 1, 1, 3000, 900, &[]).unwrap_err();
-        assert_eq!(
-            err.reason(),
-            Some("table_insert_style_resource_unavailable")
-        );
+        assert_eq!(err.reason(), Some("table_style_resource_unavailable"));
 
         let duplicate = format!(
             "<hh:head xmlns:hh=\"{NS_HH}\"><hh:refList>\
@@ -1023,9 +1372,40 @@ merged=\"0\"><hp:run charPrIDRef=\"0\"><hp:t>가&lt;&amp;</hp:t></hp:run></hp:p>
         let (state, doc) = package(&duplicate, &base_section());
         let p = paragraph(&doc);
         let err = build(&state, &doc, p, 1, 1, 3000, 900, &[]).unwrap_err();
-        assert_eq!(
-            err.reason(),
-            Some("table_insert_style_resource_unavailable")
+        assert_eq!(err.reason(), Some("table_style_resource_unavailable"));
+    }
+
+    #[test]
+    fn mixed_2011_default_and_hp10_declaration_uses_the_target_uri() {
+        let body = "<p id=\"0\"><run charPrIDRef=\"0\"/></p>";
+        let source = format!(
+            "<hs:sec xmlns:hs=\"{HS}\" xmlns=\"{NS_HP}\" xmlns:hp10=\"{NS_HP10}\">{body}</hs:sec>"
         );
+        let (state, doc) = package(&header(), &source);
+        let p = paragraph(&doc);
+        let out = build(&state, &doc, p, 1, 1, 3000, 900, &[]).unwrap();
+        let text = std::str::from_utf8(&out).unwrap();
+        assert!(
+            text.starts_with(&format!("<hp:tbl xmlns:hp=\"{NS_HP}\" ")),
+            "{text}"
+        );
+        assert!(!text.contains("<hp10:tbl"), "{text}");
+    }
+
+    #[test]
+    fn mixed_2016_default_and_hp_declaration_uses_the_target_uri() {
+        let body = "<p id=\"0\"><run charPrIDRef=\"0\"/></p>";
+        let source = format!(
+            "<hs:sec xmlns:hs=\"{HS}\" xmlns=\"{NS_HP10}\" xmlns:hp=\"{NS_HP}\">{body}</hs:sec>"
+        );
+        let (state, doc) = package(&header(), &source);
+        let p = paragraph(&doc);
+        let out = build(&state, &doc, p, 1, 1, 3000, 900, &[]).unwrap();
+        let text = std::str::from_utf8(&out).unwrap();
+        assert!(
+            text.starts_with(&format!("<hp:tbl xmlns:hp=\"{NS_HP10}\" ")),
+            "{text}"
+        );
+        assert!(!text.contains(&format!("xmlns:hp=\"{NS_HP}\"")), "{text}");
     }
 }

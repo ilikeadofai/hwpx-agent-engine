@@ -105,7 +105,7 @@ fn unsupported(msg: impl Into<String>) -> EngineError {
 }
 
 /// Splices (relative to `pp_start`) that turn paraPr `pp` into the target.
-fn rewrite(
+pub(crate) fn rewrite(
     doc: &XmlDoc,
     pp: usize,
     new_id: &str,

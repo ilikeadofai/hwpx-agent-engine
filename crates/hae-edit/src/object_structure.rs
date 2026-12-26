@@ -331,13 +331,14 @@ pub(crate) fn insert_table(
     width: u32,
     row_height: u32,
     cells: &[Vec<String>],
+    style: &table_insert::TableStyle,
 ) -> Result<()> {
     let position = Position::parse(position)?;
     let node = d.node(target, Some(Kind::Paragraph))?;
     gate(d.doc.object_insert_block_reason(&node))?;
     check_carrier(&d.doc, &node, position)?;
     let xml = d.doc.doc_of(&node).clone();
-    let object = table_insert::build(
+    let built = table_insert::build_styled(
         &d.doc.state,
         &xml,
         node.el,
@@ -346,16 +347,23 @@ pub(crate) fn insert_table(
         width,
         row_height,
         cells,
+        style,
     )?;
+    let resources = built.resources();
+    if let Some(plan) = built.header {
+        if !plan.is_empty() {
+            d.splice_entry(&plan.entry, plan.cuts)?;
+        }
+    }
     insert_object(
         d,
         command,
         &node,
         position,
         Kind::Table,
-        object,
+        built.bytes,
         d.doc.state.clone(),
-        Vec::new(),
+        resources,
     )
 }
 

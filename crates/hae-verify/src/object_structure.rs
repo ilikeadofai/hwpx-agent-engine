@@ -150,8 +150,9 @@ fn insert(
             width,
             row_height,
             cells,
+            style,
             ..
-        } => table_insert::build(
+        } => table_insert::build_styled(
             state,
             d,
             target,
@@ -160,6 +161,8 @@ fn insert(
             *width,
             *row_height,
             cells,
+            style,
+            limits,
         )?,
         Op::EquationInsert {
             script,

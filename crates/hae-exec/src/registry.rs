@@ -11,6 +11,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 pub use hae_model::query::{
     ColumnSettings, DocumentStatsParams, DocumentStatsResult, NoteItem, NoteListParams,
     NoteListResult, PageMargin, PageSettings, SectionInfo, SectionListParams, SectionListResult,
@@ -459,9 +463,36 @@ pub struct ParagraphDeleteParams {
     pub target: String,
     pub count: Option<usize>,
 }
+/// Native paragraph-alignment enum for per-column table alignment. Values map
+/// directly to `hh:align/@horizontal`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum TableColumnAlign {
+    Left,
+    Right,
+    Center,
+    Justify,
+    Distribute,
+    DistributeSpace,
+}
+
+impl TableColumnAlign {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Left => "left",
+            Self::Right => "right",
+            Self::Center => "center",
+            Self::Justify => "justify",
+            Self::Distribute => "distribute",
+            Self::DistributeSpace => "distribute_space",
+        }
+    }
+}
+
 /// `table.insert`: one new carrier paragraph and a rectangular HWPUNIT table.
 /// `cells` is omitted/empty for a blank grid or exactly `rows * columns`
-/// strings in row-major order (at most 1024 cells).
+/// strings in row-major order (at most 1024 cells). All style fields are
+/// optional; `headerRows` is style-only and never enables page-repeat headers.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TableInsertParams {
@@ -473,6 +504,28 @@ pub struct TableInsertParams {
     pub row_height: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cells: Option<Vec<Vec<String>>>,
+    /// Number of leading rows to style (bold/shading/alignment). `0` is a
+    /// no-op; a value greater than `rows` is refused. This is NOT a native
+    /// repeated-header row count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header_rows: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header_bold: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header_background: Option<String>,
+    /// Common native `hh:charPr/@height` in 1/100 pt (100..=100000).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_height_hwpunit: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub column_align: Option<Vec<TableColumnAlign>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_fill_id: Option<BorderFillId>,
+    /// Explicit permission to append validated header resources. Default
+    /// `false`; without it, only existing matching resources are referenced.
+    /// A `false` value is omitted when the input struct is serialized, so the
+    /// legacy command surface keeps its previous shape.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub create_resources: bool,
 }
 /// `table.delete`: remove only the target table's XML subtree.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -579,6 +632,10 @@ pub struct CellSetFormatParams {
     pub border_fill_id: Option<BorderFillId>,
     pub background: Option<String>,
     pub cell_margin: Option<CellMarginParam>,
+    /// Explicit permission to append one validated borderFill when no existing
+    /// resource matches the requested background. Default `false`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub create_resources: bool,
 }
 
 pub(crate) fn reject_structure_change(name: &str) -> Result<()> {
@@ -1474,9 +1531,48 @@ fn schema_json<T: JsonSchema>() -> Value {
         schema["properties"]["columns"] =
             serde_json::json!({"type":"integer","minimum":1,"maximum":1024});
         schema["properties"]["cells"] = serde_json::json!({
-            "type":"array","maxItems":1024,
+            "type":["array","null"],"maxItems":1024,
             "items":{"type":"array","items":{"type":"string"}},
             "description":"Empty/omitted for a blank grid, or exactly rows * columns cell strings in row-major order."
+        });
+        schema["properties"]["headerRows"] = serde_json::json!({
+            "type":["integer","null"],"minimum":0,"maximum":1024,"default":0,
+            "description":"Leading style rows (bold/shading/alignment). Style only: does not set repeatHeader or hp:tc/@header. Must be <= rows."
+        });
+        schema["properties"]["headerBold"] = serde_json::json!({
+            "type":["boolean","null"],
+            "description":"Bold the headerRows. Requires headerRows > 0; reuses or, with createResources=true, clones one charPr."
+        });
+        schema["properties"]["headerBackground"] = serde_json::json!({
+            "type":["string","null"],"pattern":"^(#[0-9A-Fa-f]{6}|none)$",
+            "description":"Solid header shading. Reuses an identical existing borderFill or, with createResources=true, clones the donor borderFill with a native hc:winBrush fill."
+        });
+        schema["properties"]["textHeightHwpunit"] = serde_json::json!({
+            "type":["integer","null"],"minimum":100,"maximum":100000,
+            "description":"Common native hh:charPr/@height for every new cell paragraph, 1/100 pt. No point conversion is inferred."
+        });
+        schema["properties"]["columnAlign"] = serde_json::json!({
+            "type":["array","null"],"maxItems":1024,
+            "items":{"type":"string","enum":["LEFT","RIGHT","CENTER","JUSTIFY","DISTRIBUTE","DISTRIBUTE_SPACE"]},
+            "description":"Exactly one native hh:align/@horizontal value per column; reuses or clones paraPr."
+        });
+        schema["properties"]["borderFillId"] = serde_json::json!({
+            "anyOf":[
+                {"type":"integer","minimum":0,"maximum":4294967295u32},
+                {"type":"string","pattern":"^[0-9]+$"},
+                {"type":"null"}
+            ],
+            "description":"Existing numeric hh:borderFill/@id used as the table/cell border donor; never a raw unvalidated id. JSON null is treated as omitted."
+        });
+        schema["properties"]["createResources"] = serde_json::json!({
+            "type":"boolean","default":false,
+            "description":"Explicit permission to append validated header borderFill/charPr/paraPr clones. Default false: only existing exact resources are referenced."
+        });
+    }
+    if schema["title"] == "CellSetFormatParams" {
+        schema["properties"]["createResources"] = serde_json::json!({
+            "type":"boolean","default":false,
+            "description":"Explicit permission to append one validated borderFill clone when no existing resource matches the requested background. Default false."
         });
     }
     if schema["title"] == "EquationMeasureParams" {
@@ -1926,7 +2022,7 @@ define_commands! {
     },
     CellSetFormat {
         name: "cell.setFormat", cli: "cell-set-format", mcp: "cell_set_format",
-        summary: "Set existing borderFillId, background #RRGGBB or none via an existing matching resource, and partial cellMargin; never create or mutate shared resources", category: Mutation,
+        summary: "Set existing borderFillId, background #RRGGBB or none, and partial cellMargin; default reuses only an exact existing resource, while createResources=true may append one validated borderFill clone with preserved donor borders; never mutates an existing resource", category: Mutation,
         mutates: true, doc: true, ver: true, seq: true, dry: true, hist: true,
         stage1: true, reason: None, params: CellSetFormatParams, output: MutationResultShape,
     },
@@ -1974,7 +2070,7 @@ define_commands! {
     },
     TableInsert {
         name: "table.insert", cli: "table-insert", mcp: "table_insert",
-        summary: "Insert one rectangular table on a new carrier paragraph before/after a top-level `target`; explicit rows, columns and positive HWPUNIT width/rowHeight (<=1000000), optional exact rows*columns `cells` (<=1024); uses existing header resources only; creates new carrier/table/cell/paragraph nodes with new nodeIds; refuses nested anchors and a `before` insert over the section-properties paragraph", category: Mutation,
+        summary: "Insert one rectangular table on a new carrier paragraph before/after a top-level `target`; explicit rows, columns and positive HWPUNIT width/rowHeight (<=1000000), optional exact rows*columns `cells` (<=1024); optional style fields headerRows/headerBold/headerBackground/textHeightHwpunit/columnAlign/borderFillId; headerRows is style-only and never sets repeatHeader; default reuses existing header resources only, while createResources=true may append validated borderFill/charPr/paraPr clones; creates new carrier/table/cell/paragraph nodes with new nodeIds; refuses nested anchors and a `before` insert over the section-properties paragraph", category: Mutation,
         mutates: true, doc: true, ver: true, seq: true, dry: true, hist: true,
         stage1: true, reason: None, params: TableInsertParams, output: ObjectStructureResultShape,
     },

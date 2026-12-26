@@ -2,12 +2,15 @@
 use crate::{Draft, Intent};
 use hae_diag::{Code, EngineError, Result, Stage};
 use hae_model::{Kind, Node};
-use hae_package::{NS_HC, NS_HH};
+use hae_package::NS_HH;
 use hae_xml::XmlDoc;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, ops::Range};
 
 type Cut = (Range<usize>, Vec<u8>);
+fn is_false(value: &bool) -> bool {
+    !*value
+}
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CellMargin {
@@ -22,6 +25,12 @@ pub struct CellFormat {
     pub border_fill_id: Option<String>,
     pub background: Option<String>,
     pub cell_margin: Option<CellMargin>,
+    /// Explicit opt-in for adding one validated borderFill clone when no
+    /// existing resource matches the requested background. Default `false`.
+    /// A `false` value is omitted from serialized intents/responses so a
+    /// legacy `cell.setFormat` response keeps its previous JSON shape.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub create_resources: bool,
 }
 pub(crate) fn bad(message: &str) -> EngineError {
     EngineError::new(Code::InvalidArgument, Stage::Validate, message)
@@ -496,69 +505,23 @@ pub(crate) fn cell_size(
     }
     resize(d, &node, &table, &g, w, h, "cell.setSize")
 }
-fn blank_fill(d: &XmlDoc, i: usize) -> Result<Vec<u8>> {
-    let outer = d.el(i).outer();
-    let mut edits: Vec<Cut> = vec![(
-        d.el(i)
-            .attr("id")
-            .ok_or_else(|| shape("borderFill without id"))?
-            .value_span
-            .clone(),
-        Vec::new(),
-    )];
-    edits.extend(
-        d.el(i)
-            .children
-            .iter()
-            .filter(|&&c| d.el(c).is(NS_HC, "fillBrush"))
-            .map(|&c| (d.el(c).outer(), Vec::new())),
-    );
-    let mut out = Vec::new();
-    let mut pos = outer.start;
-    edits.sort_by_key(|(r, _)| r.start);
-    for (r, v) in edits {
-        out.extend_from_slice(d.raw(pos..r.start));
-        out.extend(v);
-        pos = r.end;
+pub(crate) fn normalized_background(color: &str) -> Result<String> {
+    if color.eq_ignore_ascii_case("none") {
+        return Ok("none".into());
     }
-    out.extend_from_slice(d.raw(pos..outer.end));
-    Ok(out)
-}
-fn fill_color(d: &XmlDoc, i: usize) -> Option<String> {
-    let brushes: Vec<_> = d
-        .el(i)
-        .children
-        .iter()
-        .copied()
-        .filter(|&c| d.el(c).is(NS_HC, "fillBrush"))
-        .collect();
-    if brushes.is_empty() {
-        return Some("none".into());
-    }
-    if brushes.len() != 1 {
-        return None;
-    }
-    let brush = d.el(brushes[0]);
-    if brush.children.len() != 1 {
-        return None;
-    }
-    let win = d.el(brush.children[0]);
-    if !win.is(NS_HC, "winBrush")
-        || win.attr_value("hatchStyle").is_some()
-        || win.attr_value("alpha").is_some_and(|v| v != "0")
+    if color.len() != 7
+        || !color.starts_with('#')
+        || !color.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit)
     {
-        return None;
+        return Err(bad("background must be #RRGGBB or none"));
     }
-    win.attr_value("faceColor").map(|v| {
-        if v.eq_ignore_ascii_case("none") {
-            "none".into()
-        } else {
-            v.to_ascii_uppercase()
-        }
-    })
+    Ok(color.to_ascii_uppercase())
 }
+
 pub(crate) fn cell_format(d: &mut Draft, target: &str, format: &CellFormat) -> Result<()> {
-    if format == &CellFormat::default()
+    if (format.border_fill_id.is_none()
+        && format.background.is_none()
+        && format.cell_margin.is_none())
         || format
             .cell_margin
             .as_ref()
@@ -577,73 +540,125 @@ pub(crate) fn cell_format(d: &mut Draft, target: &str, format: &CellFormat) -> R
             return Err(bad("background must be #RRGGBB or none"));
         }
     }
+    if let Some(id) = &format.border_fill_id {
+        if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) || id.parse::<u32>().is_err() {
+            return Err(bad("borderFillId must be a numeric header resource id"));
+        }
+    }
     let node = d.node(target, Some(Kind::Cell))?;
     gate(d.doc.cell_command_block_reason("cell.setFormat", &node))?;
     let table = parent_table(d, &node)?;
-    let doc = d.doc.doc_of(&node);
+    let doc = d.doc.doc_of(&node).clone();
     let mut cuts = Vec::new();
     if format.border_fill_id.is_some() || format.background.is_some() {
-        let header = d
-            .doc
-            .info
-            .header
-            .as_ref()
-            .and_then(|n| d.doc.xml.get(n))
-            .ok_or_else(|| shape("missing header"))?;
-        let defs: Vec<_> = header
-            .iter()
-            .filter(|(_, e)| e.is(NS_HH, "borderFill"))
-            .map(|(i, _)| i)
-            .collect();
-        let mut ids = BTreeSet::new();
-        for &i in &defs {
-            if !ids.insert(
-                header
-                    .el(i)
-                    .attr_value("id")
-                    .ok_or_else(|| shape("borderFill lacks id"))?,
-            ) {
-                return Err(shape("duplicate borderFill ID"));
-            }
-        }
-        let base = format
-            .border_fill_id
-            .as_deref()
-            .or_else(|| doc.el(node.el).attr_value("borderFillIDRef"))
-            .ok_or_else(|| shape("cell lacks borderFillIDRef"))?;
-        let source = *defs
-            .iter()
-            .find(|&&i| header.el(i).attr_value("id") == Some(base))
-            .ok_or_else(|| {
-                EngineError::new(
-                    Code::TargetNotFound,
-                    Stage::Validate,
-                    "borderFillId is not defined in header",
-                )
-            })?;
-        let selected = if let Some(color) = &format.background {
-            let color = if color == "none" {
-                color.clone()
-            } else {
-                color.to_ascii_uppercase()
-            };
-            let borders = blank_fill(header, source)?;
-            defs.iter().copied().find(|&i| fill_color(header,i).as_deref()==Some(&color) && blank_fill(header,i).is_ok_and(|b|b==borders)).ok_or_else(||unsupported("background_resource_unavailable","no existing borderFill has the requested background and identical borders; new resources are forbidden"))?
+        let requested_background = if format.create_resources {
+            format.background.as_deref()
         } else {
-            source
+            None
         };
-        put(
-            doc,
-            node.el,
-            "borderFillIDRef",
-            header.el(selected).attr_value("id").unwrap(),
-            &mut cuts,
-        )?;
+        if let Some(background) = requested_background {
+            // Explicit opt-in path: one operation-local allocator reuses a
+            // byte-identical existing resource or appends one validated clone
+            // from the current cell/table borderFill donor.
+            let base = format
+                .border_fill_id
+                .clone()
+                .or_else(|| {
+                    doc.el(node.el)
+                        .attr_value("borderFillIDRef")
+                        .map(str::to_string)
+                })
+                .ok_or_else(|| shape("cell lacks borderFillIDRef"))?;
+            let color = normalized_background(background)?;
+            let mut alloc = crate::style_resources::Allocator::new(
+                &d.doc.state,
+                "background_resource_unavailable",
+            )?;
+            let selected = alloc.ensure_border_fill(&base, &color, true)?;
+            let plan = alloc.finish()?;
+            if !plan.is_empty() {
+                d.splice_entry(&plan.entry, plan.cuts)?;
+            }
+            d.resources.extend(plan.resources);
+            put(&doc, node.el, "borderFillIDRef", selected, &mut cuts)?;
+        } else {
+            let header = d
+                .doc
+                .info
+                .header
+                .as_ref()
+                .and_then(|n| d.doc.xml.get(n))
+                .ok_or_else(|| shape("missing header"))?;
+            let defs: Vec<_> = header
+                .iter()
+                .filter(|(_, e)| e.is(NS_HH, "borderFill"))
+                .map(|(i, _)| i)
+                .collect();
+            let mut ids = BTreeSet::new();
+            for &i in &defs {
+                if !ids.insert(
+                    header
+                        .el(i)
+                        .attr_value("id")
+                        .ok_or_else(|| shape("borderFill lacks id"))?,
+                ) {
+                    return Err(shape("duplicate borderFill ID"));
+                }
+            }
+            let base = format
+                .border_fill_id
+                .as_deref()
+                .or_else(|| doc.el(node.el).attr_value("borderFillIDRef"))
+                .ok_or_else(|| shape("cell lacks borderFillIDRef"))?;
+            let source = *defs
+                .iter()
+                .find(|&&i| header.el(i).attr_value("id") == Some(base))
+                .ok_or_else(|| {
+                    EngineError::new(
+                        Code::TargetNotFound,
+                        Stage::Validate,
+                        "borderFillId is not defined in header",
+                    )
+                })?;
+            let selected = if let Some(color) = &format.background {
+                // Reuse only a fill that the same clone allowlist accepts: one
+                // hc:fillBrush with one childless hc:winBrush whose attributes
+                // are native, and only NONE/absent hatch plus zero alpha. A
+                // foreign-namespace or unknown fill attribute/child must not be
+                // treated as a simple solid fill.
+                let color = normalized_background(color)?;
+                let signature = crate::style_resources::border_signature(header, source)?;
+                defs.iter()
+                    .copied()
+                    .find(|&i| {
+                        crate::style_resources::simple_fill(header, i).as_deref()
+                            == Some(color.as_str())
+                            && crate::style_resources::border_signature(header, i)
+                                .is_ok_and(|bytes| bytes == signature)
+                    })
+                    .ok_or_else(|| {
+                        unsupported(
+                            "background_resource_unavailable",
+                            "no existing borderFill has the requested background and identical \
+                             borders; new resources are forbidden",
+                        )
+                    })?
+            } else {
+                source
+            };
+            put(
+                &doc,
+                node.el,
+                "borderFillIDRef",
+                header.el(selected).attr_value("id").unwrap(),
+                &mut cuts,
+            )?;
+        }
     }
     if let Some(m) = &format.cell_margin {
-        let g = grid(doc, table.el)?;
+        let g = grid(&doc, table.el)?;
         let cell = g.cells.iter().find(|c| c.el == node.el).unwrap();
-        let el = child(doc, node.el, "cellMargin")?;
+        let el = child(&doc, node.el, "cellMargin")?;
         for (name, value) in [
             ("left", m.left),
             ("right", m.right),
@@ -654,18 +669,18 @@ pub(crate) fn cell_format(d: &mut Draft, target: &str, format: &CellFormat) -> R
                 if value > i32::MAX as u32 {
                     return Err(bad("margin exceeds signed HWPUNIT"));
                 }
-                put(doc, el, name, value, &mut cuts)?;
+                put(&doc, el, name, value, &mut cuts)?;
             }
         }
         // Enabling hasMargin activates all four stored values, including unspecified sides.
         let effective = [
-            m.left.unwrap_or(number(doc, el, "left")?),
-            m.right.unwrap_or(number(doc, el, "right")?),
-            m.top.unwrap_or(number(doc, el, "top")?),
-            m.bottom.unwrap_or(number(doc, el, "bottom")?),
+            m.left.unwrap_or(number(&doc, el, "left")?),
+            m.right.unwrap_or(number(&doc, el, "right")?),
+            m.top.unwrap_or(number(&doc, el, "top")?),
+            m.bottom.unwrap_or(number(&doc, el, "bottom")?),
         ];
         minimum(cell.w, cell.h, effective)?;
-        put(doc, node.el, "hasMargin", 1, &mut cuts)?;
+        put(&doc, node.el, "hasMargin", 1, &mut cuts)?;
     }
     let intent = Intent::CellFormat {
         entry: node.entry.clone(),

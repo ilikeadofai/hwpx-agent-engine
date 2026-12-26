@@ -2,6 +2,10 @@
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, ops::Range};
 
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum Alignment {
@@ -77,6 +81,26 @@ pub struct CellFormat {
     pub border_fill_id: Option<String>,
     pub background: Option<String>,
     pub cell_margin: Option<CellMargin>,
+    /// Explicit opt-in for one validated borderFill clone when no existing
+    /// resource matches the requested background. Default `false`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub create_resources: bool,
+}
+
+/// Independent request type for optional `table.insert` styling. It mirrors the
+/// editor contract but is owned by the verifier. `headerRows` is style-only and
+/// never implies `repeatHeader` or `hp:tc/@header`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TableStyle {
+    pub header_rows: Option<u32>,
+    pub header_bold: Option<bool>,
+    pub header_background: Option<String>,
+    pub text_height_hwpunit: Option<u32>,
+    pub column_align: Option<Vec<Alignment>>,
+    pub border_fill_id: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub create_resources: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -254,6 +278,8 @@ pub enum VerifyOperation {
         row_height: u32,
         #[serde(default)]
         cells: Vec<Vec<String>>,
+        #[serde(default)]
+        style: TableStyle,
     },
     /// Remove only the table at `path`'s XML subtree (0.4 object creation).
     #[serde(rename = "table.delete")]

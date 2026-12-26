@@ -1,4 +1,5 @@
 //! Request/source-only table verifier. No hae-model or hae-edit dependency.
+use crate::style_resources::Allocator;
 use crate::{
     attr, change, fail, hp, parse, patched, unsupported, CellFormat, Splice, VerifyOperation,
 };
@@ -273,40 +274,77 @@ fn border_signature(d: &XmlDoc, i: usize) -> Result<Vec<u8>> {
     )
 }
 fn background(d: &XmlDoc, i: usize) -> Option<String> {
-    let b: Vec<_> = d
+    // The verifier must apply the same clone allowlist as the editor: one
+    // attribute-free `hc:fillBrush` with one childless `hc:winBrush`, only
+    // native `alpha`/`faceColor`/`hatchColor`/`hatchStyle`, hatch NONE/absent
+    // and zero alpha. A foreign `x:alpha` is not a native alpha, so it fails
+    // closed instead of being silently dropped by a later clone.
+    let brushes: Vec<_> = d
         .el(i)
         .children
         .iter()
         .copied()
         .filter(|&c| d.el(c).is(NS_HC, "fillBrush"))
         .collect();
-    match b.as_slice() {
+    match brushes.as_slice() {
         [] => Some("none".into()),
-        [b] => {
-            let c = &d.el(*b).children;
-            if c.len() != 1 {
+        [brush] => {
+            if !d.el(*brush).attrs.is_empty() {
                 return None;
             }
-            let w = d.el(c[0]);
-            if !w.is(NS_HC, "winBrush")
-                || w.attr("hatchStyle").is_some()
-                || !matches!(w.attr_value("alpha"), None | Some("0"))
+            let children = &d.el(*brush).children;
+            if children.len() != 1 {
+                return None;
+            }
+            let win = d.el(children[0]);
+            if !win.is(NS_HC, "winBrush") || !win.children.is_empty() {
+                return None;
+            }
+            for attr in &win.attrs {
+                if attr.ns.is_some()
+                    || !matches!(
+                        attr.local.as_str(),
+                        "alpha" | "faceColor" | "hatchColor" | "hatchStyle"
+                    )
+                {
+                    return None;
+                }
+            }
+            if win
+                .attr_value("hatchStyle")
+                .is_some_and(|value| !value.eq_ignore_ascii_case("NONE"))
             {
                 return None;
             }
-            w.attr_value("faceColor").map(|s| {
-                if s.eq_ignore_ascii_case("none") {
+            if win.attr_value("alpha").is_some_and(|value| value != "0") {
+                return None;
+            }
+            win.attr_value("faceColor").map(|value| {
+                if value.eq_ignore_ascii_case("none") {
                     "none".into()
                 } else {
-                    s.to_ascii_uppercase()
+                    value.to_ascii_uppercase()
                 }
             })
         }
         _ => None,
     }
 }
+fn normalized_background(color: &str) -> Result<String> {
+    if color.eq_ignore_ascii_case("none") {
+        return Ok("none".into());
+    }
+    if color.len() != 7
+        || !color.starts_with('#')
+        || !color.bytes().skip(1).all(|b| b.is_ascii_hexdigit())
+    {
+        return Err(fail("invalid cell background"));
+    }
+    Ok(color.to_ascii_uppercase())
+}
+
 fn formatting(
-    state: &PackageState,
+    state: &mut PackageState,
     info: &PackageInfo,
     d: &XmlDoc,
     t: usize,
@@ -317,67 +355,78 @@ fn formatting(
     if f.border_fill_id.is_none() && f.background.is_none() && f.cell_margin.is_none() {
         return Err(fail("empty cell format"));
     }
+    if let Some(id) = &f.border_fill_id {
+        if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) || id.parse::<u32>().is_err() {
+            return Err(fail("borderFillId must be a numeric header resource id"));
+        }
+    }
     let mut cuts = vec![];
     if f.border_fill_id.is_some() || f.background.is_some() {
-        let h = parse(
-            state,
-            info.header.as_deref().ok_or_else(|| fail("no header"))?,
-            limits,
-        )?;
-        let definitions: Vec<_> = h
-            .iter()
-            .filter(|(_, e)| e.is(NS_HH, "borderFill"))
-            .map(|(i, _)| i)
-            .collect();
-        let mut ids = BTreeSet::new();
-        for &i in &definitions {
-            if !ids.insert(attr(&h, i, "id")?.value.as_str()) {
-                return Err(fail("duplicate borderFill"));
-            }
-        }
-        let base = f
-            .border_fill_id
-            .as_deref()
-            .unwrap_or(&attr(d, c, "borderFillIDRef")?.value);
-        let source = *definitions
-            .iter()
-            .find(|&&i| h.el(i).attr_value("id") == Some(base))
-            .ok_or_else(|| fail("missing borderFillId"))?;
-        let selected = match &f.background {
-            None => source,
-            Some(color) => {
-                if color != "none"
-                    && (color.len() != 7
-                        || !color.starts_with('#')
-                        || !color.bytes().skip(1).all(|b| b.is_ascii_hexdigit()))
-                {
-                    return Err(fail("invalid cell background"));
-                }
-                let color = if color == "none" {
-                    color.clone()
-                } else {
-                    color.to_ascii_uppercase()
-                };
-                let signature = border_signature(&h, source)?;
-                let mut found = None;
-                for &i in &definitions {
-                    if background(&h, i).as_deref() == Some(color.as_str())
-                        && border_signature(&h, i)? == signature
-                    {
-                        found = Some(i);
-                        break;
-                    }
-                }
-                found.ok_or_else(|| unsupported("no existing background resource"))?
-            }
+        let requested_background = if f.create_resources {
+            f.background.as_deref()
+        } else {
+            None
         };
-        set(
-            d,
-            c,
-            "borderFillIDRef",
-            &attr(&h, selected, "id")?.value,
-            &mut cuts,
-        )?;
+        if let Some(background) = requested_background {
+            let base = match f.border_fill_id.clone() {
+                Some(id) => id,
+                None => attr(d, c, "borderFillIDRef")?.value.clone(),
+            };
+            let color = normalized_background(background)?;
+            let mut alloc = Allocator::new(state, limits, "background_resource_unavailable")?;
+            let selected = alloc.ensure_border_fill(&base, &color, true)?;
+            alloc.finish(state)?;
+            set(d, c, "borderFillIDRef", selected, &mut cuts)?;
+        } else {
+            let h = parse(
+                state,
+                info.header.as_deref().ok_or_else(|| fail("no header"))?,
+                limits,
+            )?;
+            let definitions: Vec<_> = h
+                .iter()
+                .filter(|(_, e)| e.is(NS_HH, "borderFill"))
+                .map(|(i, _)| i)
+                .collect();
+            let mut ids = BTreeSet::new();
+            for &i in &definitions {
+                if !ids.insert(attr(&h, i, "id")?.value.as_str()) {
+                    return Err(fail("duplicate borderFill"));
+                }
+            }
+            let base = f
+                .border_fill_id
+                .as_deref()
+                .unwrap_or(&attr(d, c, "borderFillIDRef")?.value);
+            let source = *definitions
+                .iter()
+                .find(|&&i| h.el(i).attr_value("id") == Some(base))
+                .ok_or_else(|| fail("missing borderFillId"))?;
+            let selected = match &f.background {
+                None => source,
+                Some(color) => {
+                    let color = normalized_background(color)?;
+                    let signature = border_signature(&h, source)?;
+                    let mut found = None;
+                    for &i in &definitions {
+                        if background(&h, i).as_deref() == Some(color.as_str())
+                            && border_signature(&h, i)? == signature
+                        {
+                            found = Some(i);
+                            break;
+                        }
+                    }
+                    found.ok_or_else(|| unsupported("no existing background resource"))?
+                }
+            };
+            set(
+                d,
+                c,
+                "borderFillIDRef",
+                &attr(&h, selected, "id")?.value,
+                &mut cuts,
+            )?;
+        }
     }
     if let Some(m) = &f.cell_margin {
         if m.left.is_none() && m.right.is_none() && m.top.is_none() && m.bottom.is_none() {

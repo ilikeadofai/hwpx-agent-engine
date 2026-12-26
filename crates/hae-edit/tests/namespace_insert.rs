@@ -117,6 +117,7 @@ fn table_after(target: &str) -> EditOp {
         width: 3000,
         row_height: 900,
         cells: Vec::new(),
+        style: hae_edit::TableStyle::default(),
     }
 }
 

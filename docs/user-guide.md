@@ -474,7 +474,7 @@ AI 에이전트에게 *"보고서 제목을 바꾸고 가운데 정렬한 다음
 
 - **`table.setColumnWidths`**: 열 너비를 HWPUNIT으로 지정합니다. `widths`는 **표의 열 수와 정확히 같아야** 하고, 모든 열을 같은 값으로 하려면 `width`를 씁니다. 병합 셀은 열 합계에 맞춰 함께 조정됩니다. 가로 격자와 바뀌는 너비의 좌우 여백만 검증합니다. 한컴 문서의 배치 높이(`hp:sz height`)가 행 높이 합과 달라도 사용할 수 있고, 높이·상하 여백은 그대로 보존됩니다.
 - **`table.setRowHeights`**: 행 높이를 지정합니다. 저장된 값은 **최소 높이**라서, 글자가 많으면 한컴이 행을 더 늘릴 수 있습니다. 행 트랙은 셀의 저장 높이에서 복원하며, 기존 배치 높이가 행 합과 같을 필요는 없습니다. 지정한 행 높이 합을 새 표 높이로 기록하고 너비는 보존합니다. 셀 사이의 높이 제약이 모순되거나 행을 유일하게 복원할 수 없는 경우, 바뀌는 높이가 상하 여백 이하인 경우에는 거절합니다.
-- **`cell.setFormat`**: 셀의 **테두리·배경·안 여백**을 바꿉니다. `borderFillId`는 `header.xml`에 **이미 있는** 값만 쓸 수 있고(없으면 `TARGET_NOT_FOUND`), `background`는 `"#RRGGBB"` 또는 `"none"`이며 **테두리가 같은 기존 자원이 있을 때만** 적용됩니다(없으면 `UNSUPPORTED`/`background_resource_unavailable`). `cellMargin`은 `{left,right,top,bottom}` 중 지정한 것만 바뀝니다. 이때는 해당 셀의 크기와 유효 여백을 검증하며 표 전체의 트랙 합 일치를 요구하지 않습니다.
+- **`cell.setFormat`**: 셀의 **테두리·배경·안 여백**을 바꿉니다. `borderFillId`는 `header.xml`에 **이미 있는** 숫자 ID만 쓸 수 있고(없으면 `TARGET_NOT_FOUND`), `background`는 `"#RRGGBB"` 또는 `"none"`입니다. 기본값 `createResources:false`에서는 **테두리 서명과 채우기가 정확히 같은 기존 `borderFill`이 있을 때만** 적용하며, 없으면 `UNSUPPORTED`/`background_resource_unavailable`로 거절하고 아무 자원도 만들지 않습니다. `createResources:true`를 명시하면 일치하는 자원이 없을 때 현재 셀(또는 지정 `borderFillId`)의 검증된 `borderFill`을 복제해 `id`와 단순 `hc:winBrush` 채우기만 바꾼 새 정의를 **한 번만** 추가합니다. 기존 테두리 선·대각선·알 수 없는 속성과 기존 사용자는 그대로 보존되며, 그림/그라데이션/해치/알파가 있는 복잡한 채우기는 `UNSUPPORTED`/`complex_fill_unsafe`로 거절하고 평탄화하지 않습니다. `cellMargin`은 `{left,right,top,bottom}` 중 지정한 것만 바뀝니다. 이때는 해당 셀의 크기와 유효 여백을 검증하며 표 전체의 트랙 합 일치를 요구하지 않습니다.
 - **`cell.setSize`**: **병합되지 않은** 셀 하나의 너비·높이를 바꿉니다. 너비를 지정하면 그 셀이 속한 **열 트랙**, 높이를 지정하면 **행 트랙** 전체가 바뀌고 교차하는 셀과 해당 축의 표 크기가 함께 조정됩니다. 지정하지 않은 축은 복원하거나 수정하지 않습니다. 병합 셀을 직접 지정하면 `UNSUPPORTED`/`merged_cell_size_unsupported`이고, 대신 표 트랙 명령을 쓰세요.
 - **공통**: 네 명령 모두 `expectedVersion`이 필요하고 `dryRun`·`command.batch`·되돌리기를 지원합니다. 치수 명령의 `intents`에는 `tableSize`와 `changedCells`가 담깁니다. `widths`/`heights` 중 요청하지 않은 축은 빈 배열이며, 이 축의 저장값은 보존됩니다. **공유 자원(`header.xml`)을 새로 만들거나 고치지 않습니다.**
 
@@ -1173,7 +1173,21 @@ external은 null로 남기되 ZIP payload가 있으면 해시는 제공합니다
 {"target":"기준 문단 nodeId","position":"after","rows":2,"columns":2,"width":28000,"rowHeight":2400,"cells":[["방법","결과"],["정확값","1/3"]]}
 ```
 
-`table.insert`는 병합 없는 직사각형 표를 만듭니다. `cells`는 생략하거나 빈 배열로 주면 빈 셀이고, 내용을 지정하면 정확히 `rows`행, 각 행은 `columns`개의 문자열이어야 합니다. 최대 1024셀입니다. 열 너비는 전체 `width`를 나눠 합이 정확히 일치하게 배정하고, 각 행의 최소 높이는 `rowHeight`로 기록합니다. 기존 헤더의 문단·글자 모양·스타일·테두리를 참조합니다. 보이는 테두리 정의가 없으면 기본 테두리를 사용하므로 선이 보이지 않을 수 있습니다. 없는 스타일·테두리 정의를 임의 생성하지 않습니다.
+`table.insert`는 병합 없는 직사각형 표를 만듭니다. `cells`는 생략하거나 빈 배열로 주면 빈 셀이고, 내용을 지정하면 정확히 `rows`행, 각 행은 `columns`개의 문자열이어야 합니다. 최대 1024셀입니다. 열 너비는 전체 `width`를 나눠 합이 정확히 일치하게 배정하고, 각 행의 최소 높이는 `rowHeight`로 기록합니다. 기존 헤더의 문단·글자 모양·스타일·테두리를 참조합니다.
+
+선택적 스타일 필드는 다음과 같습니다. 모두 생략하면 기존과 **바이트 단위로 같은** 표를 만듭니다.
+
+| 필드 | 뜻 |
+|---|---|
+| `headerRows` | 앞에서부터 스타일을 적용할 행 수. **스타일 전용**이며 `repeatHeader`나 `hp:tc/@header`를 바꾸지 않으므로 페이지 반복 머리행을 켜지 않습니다. |
+| `headerBold` | 머리행 굵게. `headerRows > 0` 필요. |
+| `headerBackground` | 머리행 단색 음영 `"#RRGGBB"` 또는 `"none"`. |
+| `textHeightHwpunit` | 모든 새 셀 문단의 공통 글자 높이. 네이티브 `hh:charPr/@height` 단위(1/100 pt)이며 100..=100000입니다. pt 변환을 추론하지 않습니다. |
+| `columnAlign` | 정확히 `columns`개 길이의 열별 문단 정렬. `LEFT`·`RIGHT`·`CENTER`·`JUSTIFY`·`DISTRIBUTE`·`DISTRIBUTE_SPACE` 중 네이티브 값입니다. |
+| `borderFillId` | 표/셀 테두리 기준으로 쓸 기존 숫자 `borderFill` ID. |
+| `createResources` | `false`(기본)이면 기존의 정확히 일치하는 자원만 재사용합니다. `true`면 검증된 `borderFill`/`charPr`/`paraPr` 복제를 명시적으로 허용합니다. |
+
+`createResources:false`에서 필요한 글자 모양·문단 모양·음영 자원이 정확히 일치하지 않으면 `UNSUPPORTED`/`table_style_resource_unavailable`로 거절하며, 자원을 몰래 만들지 않습니다. `true`에서는 한 표 작업 안에서 동일 요청을 중복 제거해 자원을 최소한으로만 추가합니다. 기존 정의는 수정하지 않고, `itemCnt`와 정의 목록은 헤더 스플라이스 전에, 새 ID와 직렬화 바이트 상한은 새 정의를 만들기 전에 검사합니다. `command.batch`의 자원 상한은 요청 수가 아니라 배치 전체에서 새로 만들어질 고유 정의 수를 기준으로 계산합니다. 세션 예산은 `apply` 전에 초안·내보내기·검증 패키지를 포함한 단계별 상한의 보수적 추정치로 예약하며, 이는 측정된 최대 사용량이나 형식적 증명이 아닙니다. `createResources:true`로 복제할 `borderFill`에 그림/그라데이션/비-`NONE` 해치/비영 알파 또는 알 수 없는 채우기 속성·자식이 있으면 `complex_fill_unsafe`로 거절하며, 복제하지 않는 기본 경로는 같은 자원이 없을 때 `*_resource_unavailable`을 씁니다. 2011/2016 문단 네임스페이스가 섞인 구역에서는 대상 문단의 실제 확장 네임스페이스와 일치하는 접두사만 재사용합니다. `headerRows`는 스타일 전용이므로 반복 머리행이 필요하면 별도 검증된 계약이 먼저 필요합니다.
 
 ```json
 {"target":"[그림1] 캡션 문단 nodeId","position":"before","path":"/허용된/입력폴더/figure1.png","width":28000,"height":14000}

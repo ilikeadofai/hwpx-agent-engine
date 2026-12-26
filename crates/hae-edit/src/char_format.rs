@@ -60,7 +60,7 @@ fn patch(d: &XmlDoc, root: usize, cuts: Vec<(Range<usize>, Vec<u8>)>) -> Result<
     out.extend_from_slice(&d.bytes()[at..base.end]);
     Ok(out)
 }
-fn definition(d: &XmlDoc, cp: usize, id: &str, p: &CharProps) -> Result<Vec<u8>> {
+pub(crate) fn definition(d: &XmlDoc, cp: usize, id: &str, p: &CharProps) -> Result<Vec<u8>> {
     let e = d.el(cp);
     let end = e
         .end

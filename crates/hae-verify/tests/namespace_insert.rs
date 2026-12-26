@@ -147,6 +147,7 @@ fn table_op(path: Vec<usize>) -> VerifyOperation {
         width: 3000,
         row_height: 900,
         cells: Vec::new(),
+        style: hae_verify::TableStyle::default(),
     }
 }
 

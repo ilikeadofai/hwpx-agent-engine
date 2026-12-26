@@ -139,7 +139,7 @@ hp:tr (rows)
 - id는 비어 있지 않은 ASCII 숫자여야 하고 `u32`여야 한다. 중복 id는 모호하므로 거절.
 - `hh:style`은 `type="PARA"`인 것만 쓴다. `type="CHAR"`인 스타일은 문단
   `styleIDRef` 대상이 아니므로 건너뛰고, PARA 스타일이 없으면 추측하지 않고
-  `table_insert_style_resource_unavailable`로 거절한다.
+  `table_style_resource_unavailable`로 거절한다.
 - 네 종류(borderFill/charPr/paraPr/PARA style) 모두 최소 하나가 있어야 한다.
   없으면 새 정의를 만들지 않고 같은 reason으로 거절한다.
 - 테두리는 왼/오/위/아래 `type`이 모두 `NONE`이 아닌 첫 borderFill을 선호하고,
