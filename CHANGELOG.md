@@ -20,6 +20,11 @@
 - `form.fill` 사유 `target_holds_field`: 값 칸이 누름틀이면 `field.setText`로 채울 문단을 알린다.
 - `FORMAT_COLLAPSED`의 `detail.visibleStart`: 바꾼 범위가 모양이 다른 공백으로 시작할 때.
 - 시험 `form_scenarios.rs`: 양식별로 편집, 내보내기, 다시 열기, 원본까지 Undo.
+- 설치용 묶음: CI 작업 `release-build`가 Linux x86_64(`.tar.gz`)와 Windows x86_64(`.zip`) 묶음을 만들고,
+  Rust와 저장소가 없는 환경에서 풀어 문서 생성·표 삽입·저장·재열기를 `hae`와 `hae-mcp`로 확인한다.
+  작업 결과물로만 올리며 GitHub Release는 만들지 않는다.
+- 묶음에 짧은 설치 안내, 외부 코드와 OWPML 이름 사전의 라이선스 고지, 빌드 정보가 들어간다.
+  HAE 자체의 LICENSE는 아직 없어서 묶을 때 경고한다.
 
 ### 변경
 
@@ -31,6 +36,9 @@
 - `text.format`의 `font`: 한 언어에 같은 이름이 여럿이면 글자 모양이 가장 많이 쓰는 정의를 고른다.
   1등이 동점일 때만 `font_ambiguous`로 거절하고 `detail.useCounts`를 준다.
 - `columnAlign`이 `paragraph.format`과 같은 소문자 이름도 받는다.
+- README 빠른 시작을 내려받기, 점검, 연결, 첫 요청 순서로 다시 썼다. 소스 빌드는 뒤로 옮겼다.
+  묶음을 푸는 명령, 전체 경로를 쓴 요청 예시, Ubuntu에서 미리보기 격리가 막힐 때의 확인 방법을 넣었다.
+- `release-build`가 쓰는 액션은 커밋으로, 컨테이너 이미지는 digest로 고정했다.
 
 ### 수정
 
@@ -45,6 +53,8 @@
 - `merged_cell_blocks_delete` 메시지와 설명이, 병합을 나누고 첫 행을 지우면 라벨을 다시 써야 한다고
   알려 준다.
 - 필드, 잘린 그림, 없는 음영 자원을 거절할 때 메시지가 쓸 수 있는 방법을 알려 준다.
+- Windows에서 `--input-root`·`--output-root`를 생략하면 `command.list`까지 실패하던 것을 고쳤다. 기본값이
+  시스템 임시 폴더로 바뀌었다. Linux의 기본값은 그대로 `/tmp`다.
 
 ## [0.6.0] - 2026-12-26
 

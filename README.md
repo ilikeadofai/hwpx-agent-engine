@@ -73,50 +73,169 @@ AI 에이전트와 사람이 같은 명령으로 기존 `.hwpx` 문서를 안전
 
 ## 4. 빠른 시작
 
-앞으로의 계획과 현재 상태는 [로드맵](docs/ROADMAP.md)에 있습니다.
+> **아직 정식 배포판은 없습니다.** GitHub Releases에 올린 파일이 없고, 아래 묶음은 CI가 만든 시험용 결과물입니다.
+> 앞으로의 계획은 [로드맵](docs/ROADMAP.md)에 있습니다.
 
-이 호스트에서 다른 세션으로 실제 보고서 편집을 넘길 때는 [로컬 실행 경로와 인계문](docs/report-edit-handoff.md)을 따른다.
+### ① 내려받아 풀기
 
-저장소 루트(`rust-toolchain.toml`, Rust 1.93.1)에서 전체 실행 파일(`hae`, `hae-jsonl`, `hae-mcp`, `hae-raster`)을 빌드하거나 사용자 폴더에 설치한 뒤 `hae-mcp doctor`로 점검합니다([사용 안내서 §2·§3](docs/user-guide.md)).
+저장소가 비공개이면 접근 권한이 있는 계정만 받을 수 있습니다. 아래 링크가 404로 나오면 저장소 주인에게 권한을 요청하세요.
 
-```bash
-cargo build --release
-```
+1. GitHub에 로그인하고 [release-build 실행 목록](https://github.com/ilikeadofai/hwpx-agent-engine/actions/workflows/release-build.yml)을 엽니다.
+2. 초록색 체크가 붙은 최근 실행을 누르고, 맨 아래 **Artifacts**에서 내 컴퓨터에 맞는 것을 받습니다. 오래된 결과물은 GitHub이 지웁니다.
+3. 받은 zip을 풀면 실제 묶음과 확인용 `SHA256SUMS`가 나옵니다. 묶음은 아래 명령으로 한 번 더 풉니다.
 
-별도 폴더 설치 및 `doctor` 점검 예시:
+| 컴퓨터 | Artifact | 안에 든 묶음 | 필요한 것 |
+|---|---|---|---|
+| Linux x86_64 | `hae-linux-x86_64` | `hae-<버전>-linux-x86_64.tar.gz` | glibc 2.31 이상(Debian 11, Ubuntu 20.04 이후). Alpine은 안 됩니다 |
+| Windows x86_64 | `hae-windows-x86_64` | `hae-<버전>-windows-x86_64.zip` | Windows 10 이상. 따로 설치할 것은 없습니다 |
 
-```bash
-cargo build --release --locked -p hae-mcp -p hae-render-rhwp
-install -Dm755 target/release/hae-mcp "$HOME/.local/bin/hae-mcp"
-install -Dm755 target/release/hae-raster "$HOME/.local/bin/hae-raster"
-hae-mcp --version
-HAE_RHWP=/opt/rhwp/bin/rhwp hae-mcp doctor \
-  --input-root /home/user/Documents/hwpx-inputs \
-  --output-root /home/user/Documents/hwpx-outputs
-```
+Rust도 한컴오피스도 필요 없습니다. 실행 파일 네 개(`hae`, `hae-jsonl`, `hae-mcp`, `hae-raster`)는 같은 폴더에 두세요.
+묶음 안의 [`설치_안내.md`](packaging/설치_안내.md)에 같은 내용이 짧게 들어 있습니다.
 
-미리보기 없이 조회·편집·내보내기만 쓸 때는 `HAE_RHWP`·`HAE_FONT_DIR` 없이도 동작합니다.
-입출력 폴더는 미리 만들어 둔 실제 경로로 바꾸어 지정합니다.
+묶음을 그냥 풀면 `hae-<버전>-<플랫폼>` 폴더가 생기고 실행 파일은 그 안에 있습니다.
+아래 명령은 실행 파일을 `hae` 폴더에 바로 두고, 문서를 넣을 폴더(`in`)와 결과를 받을 폴더(`out`)도 만듭니다.
+HAE는 이 두 폴더 안의 파일만 읽고 씁니다. 묶음이 있는 폴더에서 실행하세요.
 
-**Claude Code 연결 예시**:
+Linux(`/home/user`는 본인 홈 폴더로 바꿉니다. 뒤의 예시도 같습니다):
 
 ```bash
-claude mcp add --scope project --transport stdio hwpx-engine \
-  -e HAE_RHWP=/opt/rhwp/bin/rhwp -e HAE_FONT_DIR=/home/user/hwpx-fonts \
-  -- /home/user/.local/bin/hae-mcp \
-  --input-root /home/user/Documents/hwpx-inputs \
-  --output-root /home/user/Documents/hwpx-outputs
+mkdir -p /home/user/hae /home/user/hwpx/in /home/user/hwpx/out
+tar -xzf hae-*-linux-x86_64.tar.gz -C /home/user/hae --strip-components=1
 ```
 
-**Codex CLI 연결 예시**:
+Windows PowerShell(버전 숫자는 받은 파일에 맞춥니다. `C:\hae`가 이미 있으면 먼저 다른 이름으로 바꿉니다):
+
+```powershell
+Expand-Archive hae-0.6.0-windows-x86_64.zip C:\
+Rename-Item C:\hae-0.6.0-windows-x86_64 hae
+New-Item -ItemType Directory -Force C:\hwpx\in, C:\hwpx\out
+```
+
+### ② `doctor`로 점검하기
 
 ```bash
-codex mcp add hwpx-engine \
-  --env HAE_RHWP=/opt/rhwp/bin/rhwp --env HAE_FONT_DIR=/home/user/hwpx-fonts \
-  -- /home/user/.local/bin/hae-mcp \
-  --input-root /home/user/Documents/hwpx-inputs \
-  --output-root /home/user/Documents/hwpx-outputs
+/home/user/hae/hae-mcp doctor --input-root /home/user/hwpx/in --output-root /home/user/hwpx/out
 ```
+
+```powershell
+C:\hae\hae-mcp.exe doctor --input-root C:\hwpx\in --output-root C:\hwpx\out
+```
+
+결과의 `checks.inputRoot.ok`와 `checks.outputRoot.ok`가 둘 다 `true`이면 편집할 준비가 된 것입니다.
+**미리보기 렌더러가 없으면 맨 위 `ok`는 `false`이고 종료 코드는 1입니다.** 이때도 조회·편집·저장은 됩니다.
+
+### ③ AI 앱에 연결하기
+
+Claude Code:
+
+```bash
+claude mcp add --scope user --transport stdio hwpx-engine -- \
+  /home/user/hae/hae-mcp --input-root /home/user/hwpx/in --output-root /home/user/hwpx/out
+```
+
+Codex:
+
+```bash
+codex mcp add hwpx-engine -- \
+  /home/user/hae/hae-mcp --input-root /home/user/hwpx/in --output-root /home/user/hwpx/out
+```
+
+Claude Desktop은 설정의 개발자 메뉴에서 `claude_desktop_config.json`을 열어 아래처럼 넣고 다시 켭니다. Windows 예시이며, JSON 안에서는 `\`를 두 번 씁니다.
+
+```json
+{
+  "mcpServers": {
+    "hwpx-engine": {
+      "command": "C:\\hae\\hae-mcp.exe",
+      "args": ["--input-root", "C:\\hwpx\\in", "--output-root", "C:\\hwpx\\out"]
+    }
+  }
+}
+```
+
+Windows에서 명령을 쓸 때는 한 줄로 이어 쓰고 경로만 바꿉니다. 경로는 `C:\hwpx\in`처럼 `\`를 쓴 드라이브 경로만 받습니다.
+다른 앱의 설정은 [사용 안내서 §3](docs/user-guide.md)에 있습니다.
+
+### ④ 첫 요청
+
+문서가 없어도 해 볼 수 있습니다. AI에게 이렇게 말해 보세요.
+
+> hwpx-engine으로 `/home/user/hwpx/out/연습.hwpx`를 새로 만들어 줘. 제목은 "연습"이고, 문단 하나와 2행 2열 표를 넣어서 `/home/user/hwpx/out/연습-표.hwpx`로 저장해 줘.
+
+가진 문서는 입력 폴더에 넣고 이렇게 말합니다. 원본은 그대로 두고 새 파일로 저장합니다.
+
+> hwpx-engine으로 `/home/user/hwpx/in/신청서.hwpx`를 열어서 "성명" 칸에 홍길동을 넣고, `/home/user/hwpx/out/신청서-작성.hwpx`로 저장해 줘.
+
+열 파일과 저장할 파일은 **전체 경로로** 적으세요. AI는 입력·출력 폴더가 어디인지 모르고, 파일 이름만 주면 HAE가 거절합니다.
+
+### ⑤ 미리보기 준비 (선택)
+
+렌더러 없이도 조회, 편집, 검증, Undo, HWPX 저장, Markdown·HTML 변환이 모두 됩니다.
+렌더러가 필요한 명령은 `document.preview`, `document.layoutMap`, `equation.measure` 세 개뿐입니다.
+
+렌더러 `rhwp`는 [edwardkim/rhwp](https://github.com/edwardkim/rhwp)(MIT)라는 다른 프로젝트입니다. 묶음에 들어 있지 않으므로 직접 빌드합니다.
+시험에 쓴 판은 v0.8.7, 커밋 `1a76570e833917d15817415a53c09ad61ab3203f`이고([빌드 기록](docs/decisions/stage3-rhwp-rebuild.md)), 빌드에 25분쯤 걸렸습니다.
+저장소 전체는 약 4.2 GB라서 `git clone` 대신 이 커밋만 받습니다.
+
+```bash
+git init rhwp
+cd rhwp
+git remote add origin https://github.com/edwardkim/rhwp.git
+git fetch --depth 1 origin 1a76570e833917d15817415a53c09ad61ab3203f
+git checkout FETCH_HEAD
+rustup toolchain install 1.93.1 --profile minimal
+rustup run 1.93.1 cargo build --release
+cp target/release/rhwp /home/user/hae/
+```
+
+> 이 받기 순서를 처음부터 빌드까지 해 본 기록은 아직 없습니다. 빌드 기록은 필요한 파일만 따로 받은 소스로 만든 것입니다.
+> 받는 크기도 재지 않았으니 디스크 여유를 넉넉히 두세요.
+
+1. 한글 글꼴 몇 개를 `/home/user/hae/fonts/`에 넣습니다. 합계 64 MiB, 파일당 32 MiB까지입니다.
+2. `bubblewrap`(`bwrap`)을 설치합니다. 예: `sudo apt install bubblewrap`. 렌더러는 이 격리 안에서만 실행됩니다.
+3. 격리가 되는지 봅니다. `격리 가능`이 나와야 합니다. 오류가 나오면 아래 "격리가 막혀 있을 때"를 보세요.
+
+   ```bash
+   bwrap --ro-bind / / --unshare-all true && echo 격리 가능
+   ```
+
+4. 다시 `doctor`를 실행해 맨 위 `ok`가 `true`인지 봅니다. `doctor`는 파일과 폴더만 확인합니다. `true`여도 미리보기가 된다는 뜻은 아닙니다.
+5. AI 앱을 다시 켜고 실제로 그려 봅니다. 그림이 나오면 끝입니다.
+
+   > hwpx-engine으로 `/home/user/hwpx/out/연습-표.hwpx`를 열어서 첫 쪽을 `document_preview`로 보여 줘.
+
+**격리가 막혀 있을 때**: Ubuntu 23.10부터는 일반 프로그램이 격리 공간(user namespace)을 만드는 것을 AppArmor가 기본으로 막습니다.
+이때 미리보기는 `RENDERER_UNAVAILABLE`(`sandbox_unverified`)로 거절됩니다. `bwrap`에만 허용하는 프로필을 추가합니다.
+`/etc/apparmor.d/bwrap` 파일이 이미 있으면 덮어쓰지 말고 그 내용을 먼저 확인하세요.
+
+```bash
+sudo tee /etc/apparmor.d/bwrap >/dev/null <<'EOF'
+abi <abi/4.0>,
+include <tunables/global>
+
+profile bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+}
+EOF
+sudo apparmor_parser -r /etc/apparmor.d/bwrap
+```
+
+이 프로필을 넣으면 이 컴퓨터의 모든 프로그램이 `bwrap`을 거쳐 격리 공간을 만들 수 있어, Ubuntu의 보호가 그만큼 약해집니다.
+`sysctl kernel.apparmor_restrict_unprivileged_userns=0`으로도 풀리지만 모든 프로그램에 대한 보호가 꺼지므로 권하지 않습니다.
+이 절차는 Ubuntu에서 직접 시험하지 않았습니다. 넣은 뒤 3번부터 다시 확인하세요.
+
+- **기본으로 Linux에서만 됩니다.** Windows에는 같은 격리가 없어 거절합니다([플랫폼별 격리 보장](docs/decisions/renderer-isolation-platforms.md)).
+
+### 소스에서 빌드하기
+
+`rust-toolchain.toml`이 정한 Rust 1.93.1을 씁니다. 저장소 루트에서 실행합니다.
+
+```bash
+cargo build --release --locked
+```
+
+`target/release/`에 실행 파일 네 개가 생깁니다. 위 예시의 경로를 이 폴더로 바꾸면 됩니다.
+Windows에서 빌드할 때와 배포 묶음을 만들 때는 [사용 안내서 §2](docs/user-guide.md)를 보세요.
 
 ## 5. 인터페이스
 

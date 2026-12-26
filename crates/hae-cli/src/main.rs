@@ -57,10 +57,10 @@ enum Mode {
 #[command(after_help = RENDERER_HELP)]
 struct ScriptArgs {
     /// Root directory for HWPX/image inputs (must already exist)
-    #[arg(long, default_value = "/tmp")]
+    #[arg(long, default_value_os_t = hae_exec::default_root())]
     input_root: PathBuf,
     /// Root directory for exports and project saves (must already exist)
-    #[arg(long, default_value = "/tmp")]
+    #[arg(long, default_value_os_t = hae_exec::default_root())]
     output_root: PathBuf,
     /// Step file, or '-' / omitted to read the script from stdin
     #[arg(value_name = "SCRIPT_FILE_OR_STDIN")]
@@ -71,10 +71,10 @@ struct ScriptArgs {
 #[command(after_help = RENDERER_HELP)]
 struct RunArgs {
     /// Root directory for HWPX/image inputs (must already exist)
-    #[arg(long, default_value = "/tmp")]
+    #[arg(long, default_value_os_t = hae_exec::default_root())]
     input_root: PathBuf,
     /// Root directory for exports and project saves (must already exist)
-    #[arg(long, default_value = "/tmp")]
+    #[arg(long, default_value_os_t = hae_exec::default_root())]
     output_root: PathBuf,
     /// Registered command name, e.g. document.open
     #[arg(long)]

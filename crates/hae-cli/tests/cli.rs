@@ -51,8 +51,8 @@ fn hae() -> Command {
 
 /// `hae <mode>` with explicit, existing input/output roots. Introspection and
 /// rejection paths touch no document, but the process still builds its session
-/// from the roots, and the product default (`/tmp`) is not a valid root on
-/// every platform. Pass roots instead of relying on that default.
+/// from the roots. Pass roots instead of relying on the platform default, which
+/// `omitted_roots_use_the_platform_default` covers.
 fn hae_mode(mode: &str, roots: &Path) -> Command {
     let mut command = hae();
     command
@@ -100,6 +100,29 @@ fn one_shot_history_commands_are_rejected_with_session_required() {
         );
         assert_eq!(response["diagnostics"][0]["stage"], json!("request"));
         assert_eq!(response["diagnostics"][0]["severity"], json!("error"));
+    }
+}
+
+/// Omitting both roots must work on every platform (Windows has no `/tmp`).
+#[test]
+fn omitted_roots_use_the_platform_default() {
+    let output = hae()
+        .args(["run", "--command", "command.list"])
+        .output()
+        .expect("run hae");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let response: Value = serde_json::from_slice(&output.stdout).expect("one JSON envelope");
+    assert_eq!(response["ok"], json!(true));
+
+    #[cfg(not(windows))]
+    {
+        let help = hae().args(["run", "--help"]).output().expect("run hae");
+        let help = String::from_utf8(help.stdout).unwrap();
+        assert_eq!(help.matches("[default: /tmp]").count(), 2, "{help}");
     }
 }
 

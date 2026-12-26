@@ -105,6 +105,25 @@ fn nested_fixture_path_uses_native_separators_and_opens_in_the_engine() {
     std::fs::remove_dir_all(output).unwrap();
 }
 
+/// The root used when `--input-root`/`--output-root` are omitted must be one the
+/// product accepts on every platform, and must stay `/tmp` outside Windows.
+#[test]
+fn default_root_is_accepted_by_io_roots_and_session_executor() {
+    let root = hae_exec::default_root();
+    #[cfg(not(windows))]
+    assert_eq!(root, std::path::Path::new("/tmp"));
+    #[cfg(windows)]
+    assert_eq!(
+        root,
+        common::plain_root(&std::env::temp_dir()),
+        "the Windows default must be the system temp directory"
+    );
+    IoRoots::new(&root, &root, Limits::default())
+        .unwrap_or_else(|e| panic!("IoRoots::new rejected {}: {e:?}", root.display()));
+    SessionExecutor::new(&root, &root, Limits::default())
+        .unwrap_or_else(|e| panic!("SessionExecutor::new rejected {}: {e:?}", root.display()));
+}
+
 /// The helper is a test-portability fix, not a product-policy change. On
 /// Windows the same test-created root in raw canonical (verbatim) form must
 /// still be rejected by both product entry points.
