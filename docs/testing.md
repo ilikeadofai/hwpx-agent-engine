@@ -40,6 +40,36 @@ fixture 목록이 바뀌면 시험의 명시적 목록도 검토해야 한다. �
 cargo test -p hae-exec --test editable_public -- --nocapture
 ```
 
+## 무작위 편집과 망가진 입력
+
+`random_sequences`는 공개 자료와 시험이 지어낸 문서를 무작위로 편집한다. 시드가 같으면 같은 순서로 편집한다.
+요청마다 다음을 확인한다: 알린 명령이 거절되지 않음, `dryRun`과 실제 결과가 같음, 거절이 문서를 바꾸지 않음,
+내보낸 파일을 다시 열면 같은 노드가 나옴, `document.validate`의 새 오류가 없음. 끝에는 Undo·Redo의 바이트와
+프로젝트를 다시 연 뒤의 `nodeId`를 확인한다.
+
+`hostile_inputs`는 망가진 ZIP·XML, 아무 JSON 인자, 작은 파일로 큰 비용을 노리는 문서를 넣는다.
+진단이 돌아와야 하고, 패닉이나 끝나지 않는 요청이 없어야 한다.
+
+기본 실행은 적은 수의 고정 시드만 쓴다. 오래 찾을 때는 환경변수를 준다.
+
+```sh
+HAE_RANDOM_SEEDS=1000 HAE_RANDOM_SECONDS=500 HAE_RANDOM_STATS=1 \
+  cargo test -p hae-exec --test random_sequences -- --nocapture
+HAE_RANDOM_SEEDS=5000 HAE_RANDOM_SECONDS=300 \
+  cargo test -p hae-exec --test hostile_inputs -- --nocapture
+```
+
+| 환경변수 | 뜻 |
+|---|---|
+| `HAE_RANDOM_SEEDS` | 시드 개수. 주면 `hostile_inputs`의 큰 문서도 다섯 배로 커진다 |
+| `HAE_RANDOM_FIRST` | 첫 시드 |
+| `HAE_RANDOM_SECONDS` | 이 시간이 지나면 새 시드를 시작하지 않는다 |
+| `HAE_RANDOM_DOC` | 이름에 이 글자가 든 문서만 쓴다(`random_sequences`) |
+| `HAE_RANDOM_DUMP` | 실패한 요청 직전의 문서를 이 폴더에 남긴다 |
+| `HAE_RANDOM_STATS` | 명령별 적용·거절 횟수를 출력한다(`random_sequences`) |
+
+실패하면 문서 이름, 시드, 요청이 나온다. 원인을 고친 뒤 한 요청으로 줄여 `review_regressions`에 남긴다.
+
 ## 비공개 로컬 자료의 선택 실행
 
 로컬 자료에 의존하는 시험 19개는 기본 실행에서 `ignored`로 표시된다.
