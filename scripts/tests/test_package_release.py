@@ -3,8 +3,11 @@
 Run:
     python3 -m unittest discover -s scripts/tests
 """
+import os
 from pathlib import Path
+import re
 import struct
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -86,6 +89,55 @@ class Licenses(unittest.TestCase):
             self.assertEqual(rows[1][1], "")
             with self.assertRaisesRegex(SystemExit, "b 1.0.0"):
                 tpl.collect([old, new, self.crate(root, "b", "1.0.0", None)])
+
+
+class InstallSteps(unittest.TestCase):
+    """A reader who follows the documents literally must end up with the paths used in the later steps."""
+
+    DOCUMENTS = ("README.md", "docs/user-guide.md", "packaging/설치_안내.md")
+
+    def text(self, name):
+        return (pr.ROOT / name).read_text(encoding="utf-8")
+
+    @unittest.skipIf(os.name == "nt", "the Linux commands need bash")
+    def test_linux_commands_create_every_example_path(self):
+        top = "hae-%s-linux-x86_64" % pr.workspace_version()
+        for name in self.DOCUMENTS:
+            with self.subTest(name), tempfile.TemporaryDirectory() as folder:
+                text = self.text(name)
+                blocks = [b for b in re.findall(r"```bash\n(.*?)```", text, re.S) if "hae-*-linux-x86_64" in b
+                          and "package_release.py" not in b]
+                self.assertEqual(len(blocks), 1, "one block that unpacks or moves the package")
+                archive = Path(folder, top + ".tar.gz")
+                pr.write_archive(archive, top, {"hae-mcp": (b"x", True)})
+                if name.startswith("packaging/"):  # read after unpacking
+                    subprocess.run(["tar", "-xzf", str(archive)], cwd=folder, check=True)
+                subprocess.run(["bash", "-euc", blocks[0].replace("/home/user", folder + "/home")],
+                               cwd=folder, check=True)
+                self.assertTrue(os.access(folder + "/home/hae/hae-mcp", os.X_OK))
+                roots = set(re.findall(r'--(?:in|out)put-root[\s",]+/home/user(/[\w/-]+)', text))
+                self.assertGreaterEqual(len(roots), 2)
+                for root in roots:
+                    self.assertTrue(os.path.isdir(folder + "/home" + root), root)
+
+    def test_windows_commands_name_the_folder_inside_the_zip(self):
+        for name in self.DOCUMENTS:
+            with self.subTest(name):
+                text = self.text(name)
+                self.assertTrue(re.search(r"Rename-Item C:\\hae-[\d.]+-windows-x86_64 hae\n"
+                                          r"|Move-Item hae-[\d.]+-windows-x86_64 C:\\hae\n", text))
+                self.assertIn("New-Item -ItemType Directory -Force C:\\hwpx\\in, C:\\hwpx\\out\n", text)
+
+    def test_example_requests_give_full_paths(self):
+        # The server does not tell the assistant its folders, and refuses bare file names.
+        for name in ("README.md", "packaging/설치_안내.md"):
+            requests = [line for line in self.text(name).splitlines()
+                        if line.startswith("> ") and ".hwpx`" in line]
+            self.assertGreaterEqual(len(requests), 2)
+            for request in requests:
+                for path in re.findall(r"`([^`]+\.hwpx)`", request):
+                    self.assertRegex(path, r"^(/home/user/|C:\\)", request)
+                self.assertGreaterEqual(request.count(".hwpx`"), 2, request)
 
 
 if __name__ == "__main__":

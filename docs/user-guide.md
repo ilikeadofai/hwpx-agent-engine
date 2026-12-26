@@ -48,7 +48,28 @@
 
 ### 내려받아 쓰기
 
-정식 배포판은 아직 없습니다. CI가 만든 Linux x86_64·Windows x86_64 묶음을 받는 방법은 [README §4](../README.md)에 있습니다. 압축을 풀면 바로 쓸 수 있고 Rust는 필요 없습니다. 묶음에는 다음이 들어 있습니다.
+정식 배포판은 아직 없습니다. CI가 만든 Linux x86_64·Windows x86_64 묶음을 받는 방법은 [README §4](../README.md)에 있습니다. Rust는 필요 없습니다.
+
+묶음을 풀면 `hae-<버전>-<플랫폼>` 폴더가 생기고 실행 파일은 그 안에 있습니다. 아래 명령은 이 안내서의 예시와 같은 폴더에 실행 파일을 바로 두고, 입력·출력 폴더도 만듭니다. 묶음이 있는 폴더에서 실행하세요.
+
+Linux(`/home/user`는 본인 홈 폴더로 바꿉니다):
+
+```bash
+mkdir -p /home/user/hae /home/user/Documents/hwpx-inputs /home/user/Documents/hwpx-outputs
+tar -xzf hae-*-linux-x86_64.tar.gz -C /home/user/hae --strip-components=1
+```
+
+Windows PowerShell(버전 숫자는 받은 파일에 맞춥니다. `C:\hae`가 이미 있으면 먼저 다른 이름으로 바꿉니다):
+
+```powershell
+Expand-Archive hae-0.6.0-windows-x86_64.zip C:\
+Rename-Item C:\hae-0.6.0-windows-x86_64 hae
+New-Item -ItemType Directory -Force C:\hwpx\in, C:\hwpx\out
+```
+
+Windows에서는 뒤의 예시에서 실행 파일을 `C:\hae\hae-mcp.exe`로, 두 폴더를 `C:\hwpx\in`과 `C:\hwpx\out`으로 바꿉니다.
+
+묶음에는 다음이 들어 있습니다.
 
 - `hae-mcp`: Claude, Codex 같은 MCP 클라이언트와 연결하는 **stdio MCP 서버**
 - `hae-jsonl`: 한 줄 JSON 요청·응답으로 통신하는 **JSON-lines 서버**
@@ -140,7 +161,7 @@ Preview environment (used by document.preview):
 `HAE_BWRAP`은 `HAE_BWRAP` → `/usr/bin/bwrap` → `/bin/bwrap` → `/usr/local/bin/bwrap` → `PATH` 순서이고, 글꼴 폴더(`HAE_FONT_DIR`)는 지정하면 그대로 쓰며(상한을 넘거나 잘못된 폴더는 대체하지 않고 폴더 경로와 해결 방법을 담아 `font_dir_unusable`로 거절), 지정하지 않으면 `<실행 파일 폴더>/fonts` → 홈 디렉터리의 사용자 글꼴 폴더 → `/usr/share/fonts` → `/usr/local/share/fonts` → `/usr/share/fonts/truetype` 순서로 **글꼴 한도 안에 드는 첫 폴더**를 씁니다. 상한을 넘거나 글꼴이 없는 폴더는 이유를 기록하고 건너뜁니다. 쓸 만한 폴더가 하나도 없을 때만 상한을 넘은 시스템 글꼴 폴더의 하위 폴더 하나(이름순, 한글 이름 글꼴이 있는 폴더 우선)를 **일부만 고른 것**으로 선택하며, 고른 폴더와 제외한 폴더를 `hae-mcp doctor`의 `fonts.selection`과 미리보기 메타데이터 `fonts.selection`·`fonts.searched`에 기록합니다. 한도를 늘리거나 전체 글꼴을 쓰는 것처럼 표시하지 않습니다.
 
 1. **`HAE_RHWP`** *(선택)*: 별도로 준비한 `rhwp` 렌더러 실행 파일의 **절대 경로**입니다. 지정하지 않으면 위 탐색 순서를 따릅니다.
-2. **`HAE_BWRAP`** *(기본값: `/usr/bin/bwrap`)*: 렌더러를 네트워크·파일시스템으로부터 격리해 실행하는 `bubblewrap`(`bwrap`) 실행 파일의 **절대 경로**입니다. 엔진은 첫 미리보기 실행 전에 격리 자가 점검(self-test)을 수행하며, `bwrap`이 없거나 격리가 확인되지 않으면 렌더러를 실행하지 않고 거절합니다. **Linux에서는 이 계약이 그대로이며, 어떤 설정으로도 우회할 수 없습니다.**
+2. **`HAE_BWRAP`** *(기본값: `/usr/bin/bwrap`)*: 렌더러를 네트워크·파일시스템으로부터 격리해 실행하는 `bubblewrap`(`bwrap`) 실행 파일의 **절대 경로**입니다. 엔진은 첫 미리보기 실행 전에 격리 자가 점검(self-test)을 수행하며, `bwrap`이 없거나 격리가 확인되지 않으면 렌더러를 실행하지 않고 거절합니다. Ubuntu 23.10 이후는 기본 설정이 `bwrap`의 격리를 막을 수 있습니다. 확인 명령과 해결 방법은 [README §4의 "미리보기 준비"](../README.md)에 있습니다. **Linux에서는 이 계약이 그대로이며, 어떤 설정으로도 우회할 수 없습니다.**
 3. **`HAE_FONT_DIR`** *(기본값: `/usr/share/fonts`)*: 렌더링과 PNG 변환에 사용할 글꼴(`.ttf`, `.otf`, `.ttc`, `.otc`, 대소문자 구분 없음)이 들어 있는 **읽기 가능한 폴더의 절대 경로**입니다. **한국어 글꼴 몇 개만 모은 작은 폴더**(예: `/home/user/hwpx-fonts`)를 권장합니다. 지정하지 않으면 한도 안에 드는 폴더를 자동으로 고르지만, 쓸 만한 폴더가 없으면 실패할 수 있습니다. 제한은 **글꼴 파일 4,096개, 총 64 MiB, 파일당 32 MiB**이며 메타데이터 작업 공간에도 상한을 적용합니다. 재귀 깊이는 8, 방문 항목은 8,192개로 제한하고 심볼릭 링크는 건너뜁니다. 세션의 남은 메모리에 따라 더 일찍 거절할 수 있습니다. 문서에 필요한 한국어 글꼴을 포함하고 `hae-mcp doctor`로 먼저 점검하세요.
 4. **`HAE_RASTER`** *(선택)*: PNG를 만드는 `hae-raster` 작업 파일의 경로입니다. 지정하지 않으면 실행 파일 옆에서 찾습니다. PATH는 검색하지 않습니다.
 
@@ -177,7 +198,7 @@ Claude Desktop처럼 `mcpServers` 형식을 쓰는 MCP 클라이언트에 아래
 
 ### 설치·환경 점검
 
-실행 파일 네 개를 한 폴더에 두면 설치가 끝납니다. 이 안내서의 예시는 `/home/user/hae`에 둔 경우입니다. `doctor`로 확인합니다.
+실행 파일 네 개를 한 폴더에 두면 설치가 끝납니다. 이 안내서의 예시는 §2의 명령대로 `/home/user/hae`에 둔 경우입니다. `doctor`로 확인합니다.
 
 ```bash
 /home/user/hae/hae-mcp --version

@@ -78,9 +78,11 @@ AI 에이전트와 사람이 같은 명령으로 기존 `.hwpx` 문서를 안전
 
 ### ① 내려받아 풀기
 
+저장소가 비공개이면 접근 권한이 있는 계정만 받을 수 있습니다. 아래 링크가 404로 나오면 저장소 주인에게 권한을 요청하세요.
+
 1. GitHub에 로그인하고 [release-build 실행 목록](https://github.com/ilikeadofai/hwpx-agent-engine/actions/workflows/release-build.yml)을 엽니다.
 2. 초록색 체크가 붙은 최근 실행을 누르고, 맨 아래 **Artifacts**에서 내 컴퓨터에 맞는 것을 받습니다. 오래된 결과물은 GitHub이 지웁니다.
-3. 받은 zip을 풀면 실제 묶음과 확인용 `SHA256SUMS`가 나옵니다. 묶음을 한 번 더 풉니다.
+3. 받은 zip을 풀면 실제 묶음과 확인용 `SHA256SUMS`가 나옵니다. 묶음은 아래 명령으로 한 번 더 풉니다.
 
 | 컴퓨터 | Artifact | 안에 든 묶음 | 필요한 것 |
 |---|---|---|---|
@@ -90,8 +92,24 @@ AI 에이전트와 사람이 같은 명령으로 기존 `.hwpx` 문서를 안전
 Rust도 한컴오피스도 필요 없습니다. 실행 파일 네 개(`hae`, `hae-jsonl`, `hae-mcp`, `hae-raster`)는 같은 폴더에 두세요.
 묶음 안의 [`설치_안내.md`](packaging/설치_안내.md)에 같은 내용이 짧게 들어 있습니다.
 
-그다음 문서를 넣을 폴더와 결과를 받을 폴더를 하나씩 만듭니다. HAE는 이 두 폴더 안의 파일만 읽고 씁니다.
-아래 예시는 `/home/user/hae`에 풀고 `/home/user/hwpx/in`, `/home/user/hwpx/out`을 만든 경우입니다. 본인 경로로 바꾸세요.
+묶음을 그냥 풀면 `hae-<버전>-<플랫폼>` 폴더가 생기고 실행 파일은 그 안에 있습니다.
+아래 명령은 실행 파일을 `hae` 폴더에 바로 두고, 문서를 넣을 폴더(`in`)와 결과를 받을 폴더(`out`)도 만듭니다.
+HAE는 이 두 폴더 안의 파일만 읽고 씁니다. 묶음이 있는 폴더에서 실행하세요.
+
+Linux(`/home/user`는 본인 홈 폴더로 바꿉니다. 뒤의 예시도 같습니다):
+
+```bash
+mkdir -p /home/user/hae /home/user/hwpx/in /home/user/hwpx/out
+tar -xzf hae-*-linux-x86_64.tar.gz -C /home/user/hae --strip-components=1
+```
+
+Windows PowerShell(버전 숫자는 받은 파일에 맞춥니다. `C:\hae`가 이미 있으면 먼저 다른 이름으로 바꿉니다):
+
+```powershell
+Expand-Archive hae-0.6.0-windows-x86_64.zip C:\
+Rename-Item C:\hae-0.6.0-windows-x86_64 hae
+New-Item -ItemType Directory -Force C:\hwpx\in, C:\hwpx\out
+```
 
 ### ② `doctor`로 점검하기
 
@@ -146,7 +164,9 @@ Windows에서 명령을 쓸 때는 한 줄로 이어 쓰고 경로만 바꿉니�
 
 가진 문서는 입력 폴더에 넣고 이렇게 말합니다. 원본은 그대로 두고 새 파일로 저장합니다.
 
-> 입력 폴더의 `신청서.hwpx`를 열어서 "성명" 칸에 홍길동을 넣고, 출력 폴더에 새 파일로 저장해 줘.
+> hwpx-engine으로 `/home/user/hwpx/in/신청서.hwpx`를 열어서 "성명" 칸에 홍길동을 넣고, `/home/user/hwpx/out/신청서-작성.hwpx`로 저장해 줘.
+
+열 파일과 저장할 파일은 **전체 경로로** 적으세요. AI는 입력·출력 폴더가 어디인지 모르고, 파일 이름만 주면 HAE가 거절합니다.
 
 ### ⑤ 미리보기 준비 (선택)
 
@@ -155,19 +175,55 @@ Windows에서 명령을 쓸 때는 한 줄로 이어 쓰고 경로만 바꿉니�
 
 렌더러 `rhwp`는 [edwardkim/rhwp](https://github.com/edwardkim/rhwp)(MIT)라는 다른 프로젝트입니다. 묶음에 들어 있지 않으므로 직접 빌드합니다.
 시험에 쓴 판은 v0.8.7, 커밋 `1a76570e833917d15817415a53c09ad61ab3203f`이고([빌드 기록](docs/decisions/stage3-rhwp-rebuild.md)), 빌드에 25분쯤 걸렸습니다.
+저장소 전체는 약 4.2 GB라서 `git clone` 대신 이 커밋만 받습니다.
 
 ```bash
-git clone https://github.com/edwardkim/rhwp.git
+git init rhwp
 cd rhwp
-git checkout 1a76570e833917d15817415a53c09ad61ab3203f
+git remote add origin https://github.com/edwardkim/rhwp.git
+git fetch --depth 1 origin 1a76570e833917d15817415a53c09ad61ab3203f
+git checkout FETCH_HEAD
 rustup toolchain install 1.93.1 --profile minimal
 rustup run 1.93.1 cargo build --release
 cp target/release/rhwp /home/user/hae/
 ```
 
-- `bubblewrap`(`bwrap`)도 설치합니다. 예: `sudo apt install bubblewrap`. 렌더러는 이 격리 안에서만 실행됩니다.
-- 한글 글꼴 몇 개를 `/home/user/hae/fonts/`에 넣습니다. 합계 64 MiB, 파일당 32 MiB까지입니다.
-- 다시 `doctor`를 실행해 맨 위 `ok`가 `true`인지 봅니다.
+> 이 받기 순서를 처음부터 빌드까지 해 본 기록은 아직 없습니다. 빌드 기록은 필요한 파일만 따로 받은 소스로 만든 것입니다.
+> 받는 크기도 재지 않았으니 디스크 여유를 넉넉히 두세요.
+
+1. 한글 글꼴 몇 개를 `/home/user/hae/fonts/`에 넣습니다. 합계 64 MiB, 파일당 32 MiB까지입니다.
+2. `bubblewrap`(`bwrap`)을 설치합니다. 예: `sudo apt install bubblewrap`. 렌더러는 이 격리 안에서만 실행됩니다.
+3. 격리가 되는지 봅니다. `격리 가능`이 나와야 합니다. 오류가 나오면 아래 "격리가 막혀 있을 때"를 보세요.
+
+   ```bash
+   bwrap --ro-bind / / --unshare-all true && echo 격리 가능
+   ```
+
+4. 다시 `doctor`를 실행해 맨 위 `ok`가 `true`인지 봅니다. `doctor`는 파일과 폴더만 확인합니다. `true`여도 미리보기가 된다는 뜻은 아닙니다.
+5. AI 앱을 다시 켜고 실제로 그려 봅니다. 그림이 나오면 끝입니다.
+
+   > hwpx-engine으로 `/home/user/hwpx/out/연습-표.hwpx`를 열어서 첫 쪽을 `document_preview`로 보여 줘.
+
+**격리가 막혀 있을 때**: Ubuntu 23.10부터는 일반 프로그램이 격리 공간(user namespace)을 만드는 것을 AppArmor가 기본으로 막습니다.
+이때 미리보기는 `RENDERER_UNAVAILABLE`(`sandbox_unverified`)로 거절됩니다. `bwrap`에만 허용하는 프로필을 추가합니다.
+`/etc/apparmor.d/bwrap` 파일이 이미 있으면 덮어쓰지 말고 그 내용을 먼저 확인하세요.
+
+```bash
+sudo tee /etc/apparmor.d/bwrap >/dev/null <<'EOF'
+abi <abi/4.0>,
+include <tunables/global>
+
+profile bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+}
+EOF
+sudo apparmor_parser -r /etc/apparmor.d/bwrap
+```
+
+이 프로필을 넣으면 이 컴퓨터의 모든 프로그램이 `bwrap`을 거쳐 격리 공간을 만들 수 있어, Ubuntu의 보호가 그만큼 약해집니다.
+`sysctl kernel.apparmor_restrict_unprivileged_userns=0`으로도 풀리지만 모든 프로그램에 대한 보호가 꺼지므로 권하지 않습니다.
+이 절차는 Ubuntu에서 직접 시험하지 않았습니다. 넣은 뒤 3번부터 다시 확인하세요.
+
 - **기본으로 Linux에서만 됩니다.** Windows에는 같은 격리가 없어 거절합니다([플랫폼별 격리 보장](docs/decisions/renderer-isolation-platforms.md)).
 
 ### 소스에서 빌드하기
