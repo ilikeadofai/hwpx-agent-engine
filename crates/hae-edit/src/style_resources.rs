@@ -264,7 +264,8 @@ fn requested_char_pr(
 ) -> Result<Vec<u8>> {
     let e = doc.el(base);
     if e.end.is_some() {
-        return crate::char_format::definition(doc, base, new_id, props);
+        // Table styling never requests a font, so there is nothing to resolve.
+        return crate::char_format::definition(doc, base, new_id, props, &[]);
     }
     let id = e
         .attr("id")

@@ -1,5 +1,5 @@
 //! Independent expected-byte derivation for text.format. No model/edit dependency.
-use crate::{attr, change, fail, parse, patched, unsupported, CharProps, Splice};
+use crate::{attr, change, fail, parse, patched, unsupported, CharProps, CharScript, Splice};
 use hae_diag::{Limits, Result};
 use hae_package::{PackageInfo, PackageState, NS_HH};
 use hae_xml::{Item, XmlDoc};
@@ -14,12 +14,17 @@ fn validate(p: &CharProps) -> Result<()> {
         || p.underline.is_some()
         || p.strikeout.is_some()
         || p.height_hwpunit.is_some()
-        || p.text_color.is_some();
+        || p.text_color.is_some()
+        || p.font.is_some()
+        || p.script.is_some();
     if !has
         || p.height_hwpunit
             .is_some_and(|v| !(100..=100000).contains(&v))
     {
         return Err(fail("invalid character props"));
+    }
+    if p.font.as_deref() == Some("") {
+        return Err(fail("empty font face"));
     }
     if let Some(c) = &p.text_color {
         if c.len() != 7
@@ -47,7 +52,71 @@ fn blank_id(doc: &XmlDoc, i: usize) -> Result<Vec<u8>> {
         vec![(attr(doc, i, "id")?.value_span.clone(), vec![])],
     )
 }
-fn requested_shape(doc: &XmlDoc, i: usize, id: &str, p: &CharProps) -> Result<Vec<u8>> {
+/// Map each `fontRef` attribute to the original header's id for `face`. The
+/// attribute names are the lower-case spellings of the `fontface` languages.
+fn face_ids(header: &XmlDoc, face: &str) -> Result<BTreeMap<String, String>> {
+    let mut lists = BTreeMap::<&str, usize>::new();
+    let mut parents = BTreeSet::new();
+    let mut containers = 0usize;
+    for (i, e) in header.iter() {
+        if e.is(NS_HH, "fontfaces") {
+            containers += 1;
+            parents.insert(i);
+        }
+    }
+    if containers != 1 {
+        return Err(unsupported("ambiguous fontfaces"));
+    }
+    for (i, e) in header.iter() {
+        if !e.is(NS_HH, "fontface") || !e.parent.is_some_and(|p| parents.contains(&p)) {
+            continue;
+        }
+        let lang = match e.attr_value("lang") {
+            Some(l @ ("HANGUL" | "LATIN" | "HANJA" | "JAPANESE" | "OTHER" | "SYMBOL" | "USER")) => {
+                l
+            }
+            _ => continue,
+        };
+        if lists.insert(lang, i).is_some() {
+            return Err(unsupported("repeated fontface language"));
+        }
+    }
+    let mut out = BTreeMap::new();
+    for (lang, list) in lists {
+        let mut seen = BTreeMap::<&str, bool>::new();
+        for &f in &header.el(list).children {
+            if !header.el(f).is(NS_HH, "font") {
+                continue;
+            }
+            let id = attr(header, f, "id")?.value.as_str();
+            if id.is_empty() || id.chars().any(|c| !c.is_ascii_digit()) {
+                return Err(unsupported("non-numeric font id"));
+            }
+            let hit = header.el(f).attr_value("face") == Some(face);
+            if seen.insert(id, hit).is_some() {
+                return Err(unsupported("repeated font id"));
+            }
+        }
+        let mut hits = seen.into_iter().filter(|(_, hit)| *hit);
+        if let Some((id, _)) = hits.next() {
+            if hits.next().is_some() {
+                return Err(unsupported("ambiguous font face"));
+            }
+            out.insert(lang.to_lowercase(), id.to_owned());
+        }
+    }
+    if out.is_empty() {
+        return Err(fail("requested font face is not defined in the original"));
+    }
+    Ok(out)
+}
+fn requested_shape(
+    doc: &XmlDoc,
+    i: usize,
+    id: &str,
+    p: &CharProps,
+    faces: &BTreeMap<String, String>,
+) -> Result<Vec<u8>> {
     let root = doc.el(i);
     let end = root
         .end
@@ -72,6 +141,24 @@ fn requested_shape(doc: &XmlDoc, i: usize, id: &str, p: &CharProps) -> Result<Ve
     if !attrs.is_empty() {
         cuts.push((root.start.end - 1..root.start.end - 1, attrs));
     }
+    if !faces.is_empty() {
+        let mut references = root
+            .children
+            .iter()
+            .filter(|&&c| doc.el(c).is(NS_HH, "fontRef"));
+        let reference = *references
+            .next()
+            .ok_or_else(|| unsupported("charPr lacks fontRef"))?;
+        if references.next().is_some() {
+            return Err(unsupported("ambiguous fontRef"));
+        }
+        for (language, font) in faces {
+            cuts.push((
+                attr(doc, reference, language)?.value_span.clone(),
+                font.as_bytes().to_vec(),
+            ));
+        }
+    }
     let prefix = root
         .qname
         .split_once(':')
@@ -94,12 +181,20 @@ fn requested_shape(doc: &XmlDoc, i: usize, id: &str, p: &CharProps) -> Result<Ve
         "subscript" => 14,
         _ => usize::MAX,
     };
+    let (superscript, subscript) = match p.script {
+        None => (None, None),
+        Some(CharScript::Superscript) => (Some(true), Some(false)),
+        Some(CharScript::Subscript) => (Some(false), Some(true)),
+        Some(CharScript::Normal) => (Some(false), Some(false)),
+    };
     let mut insert = BTreeMap::<usize, Vec<u8>>::new();
     for (name, enabled) in [
         ("italic", p.italic),
         ("bold", p.bold),
         ("underline", p.underline),
         ("strikeout", p.strikeout),
+        ("supscript", superscript),
+        ("subscript", subscript),
     ] {
         let Some(on) = enabled else { continue };
         let nodes: Vec<_> = root
@@ -114,7 +209,7 @@ fn requested_shape(doc: &XmlDoc, i: usize, id: &str, p: &CharProps) -> Result<Ve
         if let Some(&c) = nodes.first() {
             let node = doc.el(c);
             match name {
-                "italic" | "bold" => {
+                "italic" | "bold" | "supscript" | "subscript" => {
                     if !node.items.is_empty() || !node.attrs.is_empty() {
                         return Err(unsupported("opaque boolean property"));
                     }
@@ -322,6 +417,10 @@ pub(crate) fn check(
                 .map_err(|_| unsupported("non-numeric charPr ID"))?,
         );
     }
+    let faces = match props.font.as_deref() {
+        Some(face) => face_ids(&header, face)?,
+        None => BTreeMap::new(),
+    };
     let mut created: Option<(String, Vec<u8>, Vec<u8>)> = None;
     let mut body = vec![];
     for (run, coverage) in by_run {
@@ -330,7 +429,7 @@ pub(crate) fn check(
             .iter()
             .find(|&&i| header.el(i).attr_value("id") == Some(source))
             .ok_or_else(|| fail("unresolved source charPr"))?;
-        let want = requested_shape(&header, original, "", props)?;
+        let want = requested_shape(&header, original, "", props, &faces)?;
         let mut use_id = None;
         for &i in &defs {
             if blank_id(&header, i)? == want {
@@ -353,7 +452,7 @@ pub(crate) fn check(
             created = Some((
                 id.clone(),
                 want,
-                requested_shape(&header, original, &id, props)?,
+                requested_shape(&header, original, &id, props, &faces)?,
             ));
             id
         };

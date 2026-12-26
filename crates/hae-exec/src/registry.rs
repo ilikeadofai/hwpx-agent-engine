@@ -386,7 +386,14 @@ pub struct FieldListResultShape {
     pub next_cursor: Option<String>,
 }
 
-/// Character properties are deliberately bounded; fontRef is not supported.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum CharScriptParam {
+    Superscript,
+    Subscript,
+    Normal,
+}
+/// Character properties are deliberately bounded; raw fontRef ids are not accepted.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CharPropsParam {
@@ -404,6 +411,13 @@ pub struct CharPropsParam {
     #[schemars(regex(pattern = r"^#[0-9A-Fa-f]{6}$"))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text_color: Option<String>,
+    /// Exact face name of a font the document already defines (style.list kind=fontFace).
+    #[schemars(length(min = 1))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font: Option<String>,
+    /// superscript and subscript replace each other; normal removes both.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub script: Option<CharScriptParam>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -2168,7 +2182,7 @@ define_commands! {
     },
     StyleList {
         name: "style.list", cli: "style-list", mcp: "style_list",
-        summary: "List header styles, character/paragraph properties and border fills with literal XML usage counts and unresolved-reference totals/examples; optional kind, limit and cursor",
+        summary: "List header styles, character/paragraph properties and border fills (or, with kind=fontFace, the font faces text.format accepts) with literal XML usage counts and unresolved-reference totals/examples; optional kind, limit and cursor",
         category: Query,
         mutates: false, doc: true, ver: false, seq: false, dry: false, hist: false,
         stage1: true, reason: None,
@@ -2192,7 +2206,7 @@ define_commands! {
     },
     TextFormat {
         name: "text.format", cli: "text-format", mcp: "text_format",
-        summary: "Format a non-empty grapheme range: bold/italic/underline/strikeout, heightHwpunit 100..100000, textColor #RRGGBB; reuse or add at most one charPr; preserve skips controls and rejects field boundaries",
+        summary: "Format a non-empty grapheme range: bold/italic/underline/strikeout, heightHwpunit 100..100000, textColor #RRGGBB, font (a face already in the document), script superscript/subscript/normal; reuse or add at most one charPr; preserve skips controls and rejects field boundaries",
         category: Mutation,
         mutates: true, doc: true, ver: true, seq: true, dry: true, hist: true,
         stage1: true, reason: None,

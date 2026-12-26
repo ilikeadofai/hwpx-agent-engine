@@ -36,7 +36,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 pub use budget::{preflight_edit_budget, preflight_edit_budget_plan, EditBudgetPlan};
-pub use char_format::CharProps;
+pub use char_format::{CharProps, CharScript};
 pub use equation::EquationProps;
 pub use equation_insert::validate_script;
 pub use equation_script::diagnostics as equation_script_diagnostics;
@@ -499,6 +499,15 @@ pub enum Intent {
         path: Vec<usize>,
         range: Range<usize>,
         props: CharProps,
+        /// `fontRef` attributes given the requested face.
+        #[serde(rename = "fontLanguages", skip_serializing_if = "Vec::is_empty")]
+        font_languages: Vec<&'static str>,
+        /// Languages whose font list lacks the face, left as they were.
+        #[serde(
+            rename = "fontLanguagesUnchanged",
+            skip_serializing_if = "Vec::is_empty"
+        )]
+        font_languages_unchanged: Vec<&'static str>,
     },
     #[serde(rename = "text.replace")]
     TextReplace {

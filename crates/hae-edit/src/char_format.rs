@@ -10,6 +10,15 @@ use std::{
     ops::Range,
 };
 
+/// Vertical script position. `Normal` removes both OWPML marks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CharScript {
+    Superscript,
+    Subscript,
+    Normal,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CharProps {
@@ -19,6 +28,11 @@ pub struct CharProps {
     pub strikeout: Option<bool>,
     pub height_hwpunit: Option<u32>,
     pub text_color: Option<String>,
+    /// Face name of a font the document already defines.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script: Option<CharScript>,
 }
 impl CharProps {
     pub fn validate(&self) -> Result<()> {
@@ -31,8 +45,9 @@ impl CharProps {
                     || !c.starts_with('#')
                     || !c.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit)
             })
+            || self.font.as_ref().is_some_and(String::is_empty)
         {
-            return Err(EngineError::new(Code::InvalidRequest, Stage::Validate, "props requires at least one property, heightHwpunit 100..100000, textColor #RRGGBB"));
+            return Err(EngineError::new(Code::InvalidRequest, Stage::Validate, "props requires at least one property, heightHwpunit 100..100000, textColor #RRGGBB, font a non-empty face name"));
         }
         Ok(())
     }
@@ -60,7 +75,108 @@ fn patch(d: &XmlDoc, root: usize, cuts: Vec<(Range<usize>, Vec<u8>)>) -> Result<
     out.extend_from_slice(&d.bytes()[at..base.end]);
     Ok(out)
 }
-pub(crate) fn definition(d: &XmlDoc, cp: usize, id: &str, p: &CharProps) -> Result<Vec<u8>> {
+/// `fontface/@lang` and the `fontRef` attribute that indexes that list.
+const FONT_LANGUAGES: [(&str, &str); 7] = [
+    ("HANGUL", "hangul"),
+    ("LATIN", "latin"),
+    ("HANJA", "hanja"),
+    ("JAPANESE", "japanese"),
+    ("OTHER", "other"),
+    ("SYMBOL", "symbol"),
+    ("USER", "user"),
+];
+const MAX_LISTED_FACES: usize = 50;
+const MAX_LISTED_FACE_BYTES: usize = 4096;
+
+/// A `fontRef` attribute and the font id it must hold for the requested face.
+pub(crate) type FontChoice = (&'static str, String);
+
+fn font_error(reason: &str, message: &str) -> EngineError {
+    EngineError::new(Code::Unsupported, Stage::Validate, message).with_reason(reason)
+}
+
+/// Resolve a face separately in each language's own font list. A language that
+/// does not define the face is left out; nothing is ever added to the lists.
+fn resolve_font(header: &XmlDoc, face: &str) -> Result<Vec<FontChoice>> {
+    let shape = |message| font_error("font_shape", message);
+    let mut containers = header.iter().filter(|(_, e)| e.is(NS_HH, "fontfaces"));
+    let (Some((_, container)), None) = (containers.next(), containers.next()) else {
+        return Err(shape("header needs exactly one fontfaces list"));
+    };
+    let mut chosen = Vec::new();
+    for (lang, attr) in FONT_LANGUAGES {
+        let lists: Vec<_> = container
+            .children
+            .iter()
+            .map(|&i| header.el(i))
+            .filter(|e| e.is(NS_HH, "fontface") && e.attr_value("lang") == Some(lang))
+            .collect();
+        if lists.len() > 1 {
+            return Err(shape("duplicate font list for one language"));
+        }
+        let Some(list) = lists.first() else { continue };
+        let mut ids = BTreeSet::new();
+        let mut matches = Vec::new();
+        for font in list.children.iter().map(|&i| header.el(i)) {
+            if !font.is(NS_HH, "font") {
+                continue;
+            }
+            let id = font
+                .attr_value("id")
+                .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+                .ok_or_else(|| shape("font without a numeric id"))?;
+            if !ids.insert(id) {
+                return Err(shape("duplicate font id in one language"));
+            }
+            if font.attr_value("face") == Some(face) {
+                matches.push(id);
+            }
+        }
+        match matches[..] {
+            [] => {}
+            [id] => chosen.push((attr, id.to_string())),
+            _ => {
+                return Err(font_error(
+                    "font_ambiguous",
+                    "one language defines several fonts with this face",
+                )
+                .with_detail(serde_json::json!({"language": attr, "fontIds": matches})))
+            }
+        }
+    }
+    if chosen.is_empty() {
+        let faces = hae_model::resource_query::font_faces(header);
+        let mut bytes = 0;
+        let listed: Vec<_> = faces
+            .iter()
+            .map(|f| f.face.as_str())
+            .take(MAX_LISTED_FACES)
+            .take_while(|f| {
+                bytes += f.len();
+                bytes <= MAX_LISTED_FACE_BYTES
+            })
+            .collect();
+        return Err(font_error(
+            "font_not_in_document",
+            "no language's font list defines the requested face; see style.list kind=fontFace",
+        )
+        .with_detail(serde_json::json!({
+            "availableFonts": listed,
+            "availableFontCount": faces.len(),
+            "availableFontsTruncated": listed.len() < faces.len(),
+        })));
+    }
+    Ok(chosen)
+}
+
+/// `fonts` is `p.font` already resolved against this header.
+pub(crate) fn definition(
+    d: &XmlDoc,
+    cp: usize,
+    id: &str,
+    p: &CharProps,
+    fonts: &[FontChoice],
+) -> Result<Vec<u8>> {
     let e = d.el(cp);
     let end = e
         .end
@@ -86,6 +202,24 @@ pub(crate) fn definition(d: &XmlDoc, cp: usize, id: &str, p: &CharProps) -> Resu
     }
     if !added_attrs.is_empty() {
         cuts.push((e.start.end - 1..e.start.end - 1, added_attrs.into_bytes()));
+    }
+    if !fonts.is_empty() {
+        let refs: Vec<_> = e
+            .children
+            .iter()
+            .copied()
+            .filter(|&i| hh(d, i, "fontRef"))
+            .collect();
+        let [font_ref] = refs[..] else {
+            return Err(unsupported("charPr needs exactly one fontRef"));
+        };
+        for (attr, font_id) in fonts {
+            let a = d
+                .el(font_ref)
+                .attr(attr)
+                .ok_or_else(|| unsupported("fontRef lacks a language attribute"))?;
+            cuts.push((a.value_span.clone(), escape_attr(font_id).into_bytes()));
+        }
     }
     let prefix = e
         .qname
@@ -115,6 +249,8 @@ pub(crate) fn definition(d: &XmlDoc, cp: usize, id: &str, p: &CharProps) -> Resu
         ("bold", p.bold),
         ("underline", p.underline),
         ("strikeout", p.strikeout),
+        ("supscript", p.script.map(|s| s == CharScript::Superscript)),
+        ("subscript", p.script.map(|s| s == CharScript::Subscript)),
     ] {
         let Some(value) = value else { continue };
         let found: Vec<_> = e
@@ -128,7 +264,7 @@ pub(crate) fn definition(d: &XmlDoc, cp: usize, id: &str, p: &CharProps) -> Resu
         }
         if let Some(&i) = found.first() {
             let c = d.el(i);
-            if name == "bold" || name == "italic" {
+            if matches!(name, "bold" | "italic" | "supscript" | "subscript") {
                 if !c.attrs.is_empty() || !c.items.is_empty() {
                     return Err(unsupported("non-empty boolean character property"));
                 }
@@ -413,6 +549,10 @@ pub(crate) fn text_format(
                 .map_err(|_| unsupported("non-numeric charPr id"))?,
         );
     }
+    let fonts = match &props.font {
+        Some(face) => resolve_font(&header, face)?,
+        None => Vec::new(),
+    };
     let mut added: Option<(String, Vec<u8>, Vec<u8>)> = None;
     let mut cuts = Vec::new();
     let mut resources = BTreeMap::new();
@@ -425,7 +565,7 @@ pub(crate) fn text_format(
             .iter()
             .find(|&&i| header.el(i).attr_value("id") == Some(old))
             .ok_or_else(|| unsupported("unresolved charPrIDRef"))?;
-        let canonical = definition(&header, cp, "", props)?;
+        let canonical = definition(&header, cp, "", props, &fonts)?;
         let reuse = definitions
             .iter()
             .copied()
@@ -443,7 +583,7 @@ pub(crate) fn text_format(
                 .checked_add(1)
                 .ok_or_else(|| unsupported("charPr ID exhausted"))?
                 .to_string();
-            let bytes = definition(&header, cp, &id, props)?;
+            let bytes = definition(&header, cp, &id, props, &fonts)?;
             added = Some((id.clone(), canonical, bytes));
             (id, true)
         };
@@ -493,6 +633,12 @@ pub(crate) fn text_format(
         path: section.path(para.el),
         range,
         props: props.clone(),
+        font_languages: fonts.iter().map(|(attr, _)| *attr).collect(),
+        font_languages_unchanged: FONT_LANGUAGES
+            .iter()
+            .map(|(_, attr)| *attr)
+            .filter(|attr| !fonts.is_empty() && fonts.iter().all(|(set, _)| set != attr))
+            .collect(),
     });
     if preserve {
         let offsets: Vec<_> = pt

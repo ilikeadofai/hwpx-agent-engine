@@ -111,6 +111,14 @@ pub enum FitMode {
     Stretch,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CharScript {
+    Superscript,
+    Subscript,
+    Normal,
+}
+
 /// Request properties, deliberately independent from hae-edit's type.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -121,6 +129,11 @@ pub struct CharProps {
     pub strikeout: Option<bool>,
     pub height_hwpunit: Option<u32>,
     pub text_color: Option<String>,
+    /// Exact face name, resolved per language from the original header.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script: Option<CharScript>,
 }
 
 /// Equation request properties are independent of the editor's type.
