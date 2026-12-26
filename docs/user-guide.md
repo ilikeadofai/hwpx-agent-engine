@@ -9,7 +9,7 @@
 **HWPX 문서 엔진**은 기존 `.hwpx` 문서에서 **지정한 부분만 정확하게 고치고, 수정하지 않은 나머지 내용·서식·표·그림·수식을 원본 그대로 보존**하는 독립 도구입니다.
 
 ### 할 수 있는 것 (0.3 지원 범위)
-- **한컴오피스 불필요**: Linux 환경에서 한컴오피스 설치나 라이선스 없이 바로 작동합니다.
+- **한컴오피스 불필요**: Linux와 Windows에서 한컴오피스 설치나 라이선스 없이 작동합니다.
 - **문서 구조 및 요소 조회**: 구역, 문단, 표, 표 셀, 그림, 수식의 구조와 텍스트를 읽고 검색합니다.
 - **문단 텍스트 범위 교체 (`text_replace`)**: 한 문단의 `[start, end)` grapheme 범위를 바꾸거나 지우며, 길이 0 범위에 새 글을 삽입합니다. `controls: "preserve"`로 개체를 보존하면서 범위 안 텍스트만 바꿀 수 있습니다.
 - **문서 전체 바꾸기 (`text_replace_all`)**: 문서 전체(또는 `scope`로 고른 표·셀·문단 아래)에서 같은 글자를 정확히 찾아 한 번에 바꿉니다. 개체·탭·줄바꿈을 가로지르거나 자소 경계가 맞지 않는 일치는 바꾸지 않고 건너뛴 위치를 알려 줍니다. 전체가 한 번의 되돌리기 단위입니다.
@@ -44,26 +44,46 @@
 
 ---
 
-## 2. 빌드 방법
+## 2. 설치와 빌드
 
-저장소 루트 폴더에서 Rust 툴체인(`cargo`)으로 릴리스 바이너리를 빌드합니다.
+### 내려받아 쓰기
+
+정식 배포판은 아직 없습니다. CI가 만든 Linux x86_64·Windows x86_64 묶음을 받는 방법은 [README §4](../README.md)에 있습니다. 압축을 풀면 바로 쓸 수 있고 Rust는 필요 없습니다. 묶음에는 다음이 들어 있습니다.
+
+- `hae-mcp`: Claude, Codex 같은 MCP 클라이언트와 연결하는 **stdio MCP 서버**
+- `hae-jsonl`: 한 줄 JSON 요청·응답으로 통신하는 **JSON-lines 서버**
+- `hae`: 명령 스크립트 파일을 한 번에 실행하는 **CLI 도구**
+- `hae-raster`: PNG 변환을 격리된 별도 프로세스에서 실행하는 작업 파일. 다른 실행 파일과 같은 폴더에 두거나 `HAE_RASTER`로 지정합니다.
+- `설치_안내.md`, `CHANGELOG.md`, `BUILD_INFO.txt`(버전·소스 커밋·필요한 시스템), 외부 코드의 라이선스 고지
+
+Linux 묶음은 glibc 2.31 이상(Debian 11, Ubuntu 20.04 이후)에서 실행됩니다. Windows 묶음은 C 런타임을 안에 담아 Visual C++ 재배포 패키지가 필요 없습니다.
+
+### 소스에서 빌드하기
+
+저장소 루트에서 Rust 1.93.1(`rust-toolchain.toml`)로 빌드합니다. 실행 파일 네 개가 `target/release/`에 생깁니다.
 
 ```bash
-cargo build --release
+cargo build --release --locked
 ```
 
-빌드가 끝나면 `target/release/` 폴더 안에 세 사용자용 실행 파일과 PNG 변환 작업 파일이 만들어집니다.
+### 배포 묶음 만들기
 
-- `target/release/hae-mcp`: Claude Desktop, Codex 등 MCP 클라이언트와 연결하는 **stdio MCP 서버**
-- `target/release/hae-jsonl`: 한 줄 JSON 요청·응답으로 통신하는 **JSON-lines 서버**
-- `target/release/hae`: 명령 스크립트 파일을 한 번에 실행하는 **CLI 도구**
-- `target/release/hae-raster`: PNG 변환을 격리된 별도 프로세스에서 실행하는 작업 파일. 사용자용 실행 파일과 같은 폴더에 두거나 `HAE_RASTER`로 지정합니다.
+CI의 `release-build` 작업이 하는 일을 직접 할 수도 있습니다. 묶음을 만들고, 풀어서 실제로 문서를 만들고 고쳐 봅니다.
+
+```bash
+cargo build --release --locked --target x86_64-unknown-linux-gnu
+python3 scripts/package_release.py --target x86_64-unknown-linux-gnu \
+  --bin-dir target/x86_64-unknown-linux-gnu/release --out-dir dist
+python3 scripts/smoke_package.py dist/hae-*-linux-x86_64.tar.gz --sums dist/SHA256SUMS
+```
+
+직접 만든 Linux 묶음은 빌드한 컴퓨터의 glibc 버전까지 요구할 수 있습니다. 필요한 버전은 `BUILD_INFO.txt`에 적힙니다. CI는 Debian 11에서 빌드합니다.
 
 ### Windows에서 빌드할 때
 
 - `x86_64-pc-windows-gnu` 툴체인은 rustup 설치만으로는 빌드되지 않습니다. 의존성 `windows-sys`·`getrandom`이 import library를 만들 때 MinGW-w64 binutils의 `dlltool.exe`와 이것이 부르는 어셈블러 `as.exe`가 필요합니다. rustup 툴체인에 들어 있는 `self-contained\dlltool.exe`만 PATH에 넣으면 `as`가 없어 `dlltool.exe: CreateProcess`로 실패합니다. MinGW-w64 binutils의 `bin` 폴더를 빌드하는 셸의 PATH에 넣으면 빌드됩니다. 만든 실행 파일은 실행할 때 MinGW가 필요 없습니다.
 - `x86_64-pc-windows-msvc` 툴체인은 Visual Studio Build Tools(MSVC 링커와 Windows SDK)가 필요하며, GitHub CI의 Windows 작업이 이 조합으로 빌드와 핵심 시험을 실행합니다.
-- 경로 인자와 `--input-root`·`--output-root`는 역슬래시를 쓰는 드라이브 경로(예: `C:\data`)만 받습니다. `C:/data`나 `\\?\C:\data`는 거절합니다. 두 루트를 생략하면 기본값 `/tmp`가 쓰이는데 Windows에서는 올바른 경로가 아니므로, 파일이 필요 없는 명령도 두 루트를 지정해야 합니다.
+- 경로 인자와 `--input-root`·`--output-root`는 역슬래시를 쓰는 드라이브 경로(예: `C:\data`)만 받습니다. `C:/data`나 `\\?\C:\data`는 거절합니다. 두 루트를 생략하면 시스템 임시 폴더(예: `C:\Users\me\AppData\Local\Temp`)를 씁니다.
 
 ---
 
@@ -102,13 +122,13 @@ Preview environment (used by document.preview):
 ```
 
 ### 명령줄 옵션
-- `--input-root <INPUT_ROOT>`: 원본 `.hwpx` 문서와 교체할 이미지 파일(PNG/JPEG)이 들어 있는 **입력 허용 폴더**입니다. (이미 존재하는 폴더여야 하며 기본값은 `/tmp`입니다.)
-- `--output-root <OUTPUT_ROOT>`: 수정된 `.hwpx` 내보내기 파일과 `.hwpwork` 프로젝트 파일을 저장할 **출력 허용 폴더**입니다. (이미 존재하는 폴더여야 하며 기본값은 `/tmp`입니다.)
+- `--input-root <INPUT_ROOT>`: 원본 `.hwpx` 문서와 교체할 이미지 파일(PNG/JPEG)이 들어 있는 **입력 허용 폴더**입니다. (이미 존재하는 폴더여야 하며 기본값은 Linux에서 `/tmp`, Windows에서 시스템 임시 폴더입니다. 실제로 쓸 때는 직접 지정하세요.)
+- `--output-root <OUTPUT_ROOT>`: 수정된 `.hwpx` 내보내기 파일과 `.hwpwork` 프로젝트 파일을 저장할 **출력 허용 폴더**입니다. (이미 존재하는 폴더여야 하며 기본값은 Linux에서 `/tmp`, Windows에서 시스템 임시 폴더입니다. 실제로 쓸 때는 직접 지정하세요.)
 - `-h, --help`: 도움말을 출력합니다.
 - `-V, --version`: 버전을 출력합니다.
 
 ### 미리보기(`document_preview`)용 환경 변수 준비
-엔진 바이너리 안에는 렌더러가 묶여(번들) 있지 않습니다. 문서 조회·편집·내보내기는 아래 환경 변수 없이도 모두 작동합니다. **`document_preview`는 ① `HAE_RHWP`가 있으면 그 값을 그대로 쓰고, ② 없으면 아래 순서로 스스로 찾습니다. 찾지 못하면 실행하지 않고 `RENDERER_UNAVAILABLE`(`renderer_not_configured`)로 거절하며, 진단 메시지에 "무엇을 어디에 두면 되는지"와 실제로 살펴본 경로 목록이 함께 나옵니다.** 탐색을 끄려면 `HAE_RENDERER_DISCOVERY=0`을 설정하세요(이때는 환경 변수만 사용합니다).
+엔진 바이너리 안에는 렌더러가 묶여(번들) 있지 않습니다. 문서 조회·편집·내보내기는 아래 환경 변수 없이도 모두 작동합니다. `rhwp`를 구해 빌드하는 방법은 [README §4의 "미리보기 준비"](../README.md)에 있습니다. 렌더러를 쓰지 않는다면 이 아래 예시에서 `HAE_*` 설정을 모두 빼세요. **`document_preview`는 ① `HAE_RHWP`가 있으면 그 값을 그대로 쓰고, ② 없으면 아래 순서로 스스로 찾습니다. 찾지 못하면 실행하지 않고 `RENDERER_UNAVAILABLE`(`renderer_not_configured`)로 거절하며, 진단 메시지에 "무엇을 어디에 두면 되는지"와 실제로 살펴본 경로 목록이 함께 나옵니다.** 탐색을 끄려면 `HAE_RENDERER_DISCOVERY=0`을 설정하세요(이때는 환경 변수만 사용합니다).
 
 **탐색 순서 (`rhwp`, `hae-raster`)**
 1. 환경 변수 `HAE_RHWP` / `HAE_RASTER` — **항상 최우선**이며 값은 그대로 씁니다(존재 여부를 검사해 다른 파일로 바꾸지 않습니다).
@@ -135,7 +155,7 @@ Claude Desktop처럼 `mcpServers` 형식을 쓰는 MCP 클라이언트에 아래
 {
   "mcpServers": {
     "hwpx-engine": {
-      "command": "/opt/hwpx-agent-engine/target/release/hae-mcp",
+      "command": "/home/user/hae/hae-mcp",
       "args": [
         "--input-root",
         "/home/user/Documents/hwpx-inputs",
@@ -144,7 +164,7 @@ Claude Desktop처럼 `mcpServers` 형식을 쓰는 MCP 클라이언트에 아래
       ],
       "env": {
         "HAE_RHWP": "/opt/rhwp/bin/rhwp",
-        "HAE_RASTER": "/opt/hwpx-agent-engine/target/release/hae-raster",
+        "HAE_RASTER": "/home/user/hae/hae-raster",
         "HAE_BWRAP": "/usr/bin/bwrap",
         "HAE_FONT_DIR": "/home/user/hwpx-fonts"
       }
@@ -157,17 +177,16 @@ Claude Desktop처럼 `mcpServers` 형식을 쓰는 MCP 클라이언트에 아래
 
 ### 설치·환경 점검
 
-별도 설치 폴더를 쓰려면 release 빌드 뒤 `hae-mcp`와 `hae-raster`를 같은 폴더에 복사합니다. 다음은 사용자 폴더에 설치하는 명령 예시입니다.
+실행 파일 네 개를 한 폴더에 두면 설치가 끝납니다. 이 안내서의 예시는 `/home/user/hae`에 둔 경우입니다. `doctor`로 확인합니다.
 
 ```bash
-cargo build --release --locked -p hae-mcp -p hae-render-rhwp
-install -Dm755 target/release/hae-mcp "$HOME/.local/bin/hae-mcp"
-install -Dm755 target/release/hae-raster "$HOME/.local/bin/hae-raster"
-hae-mcp --version
-HAE_RHWP=/opt/rhwp/bin/rhwp hae-mcp doctor \
+/home/user/hae/hae-mcp --version
+/home/user/hae/hae-mcp doctor \
   --input-root /home/user/Documents/hwpx-inputs \
   --output-root /home/user/Documents/hwpx-outputs
 ```
+
+`checks.inputRoot.ok`와 `checks.outputRoot.ok`가 `true`이면 조회·편집·저장을 할 수 있습니다. 미리보기 렌더러가 없으면 맨 위 `ok`는 `false`이고 종료 코드는 1이지만 편집에는 영향이 없습니다.
 
 `doctor`는 실행 파일·폴더·입출력 권한과 미리보기와 동일한 제한 스캔의 글꼴 파일 수·용량을 JSON으로 보고합니다. 상한 초과는 fonts의 `ok:false`와 해결 안내로 표시하며, `measurementsComplete:false`이면 표시된 수치가 전체 하한입니다. 한국어 글꼴이 없을 가능성은 `warning`으로 알립니다. 비용이 작은 파일명 휴리스틱(Noto Sans/Serif KR·CJK KR, Nanum, Malgun, Batang, Gulim, Dotum 및 한글 이름)을 사용하며 cmap이나 글꼴 유효성은 검사하지 않습니다. 따라서 경고 유무는 실제 한글 지원을 보장하지 않고, 빈 폴더도 상한 점검은 통과하되 경고가 나옵니다. 모두 정상이면 종료 0, 빠진 항목이 있으면 1입니다. 렌더러가 없어도 조회·편집·내보내기는 쓸 수 있습니다. doctor는 렌더러나 한컴을 실행하지 않으므로 sandbox·한글 글꼴·실제 조판은 미리보기와 화면 확인으로 검증합니다.
 
@@ -182,14 +201,14 @@ Windows·기타 플랫폼에서 무엇이 보장되고 무엇이 보장되지 �
 
 ### Claude Code·Codex·opencode·Inspector 연결
 
-아래는 사용자가 선택해 적용하는 예시입니다. 이 작업에서는 전역 설정을 변경하지 않았습니다. 실행 파일과 입출력 폴더의 절대 경로를 본인 환경에 맞게 바꾸세요.
+아래는 미리보기 설정까지 넣은 예시입니다. 렌더러가 없으면 `HAE_RHWP`와 `HAE_FONT_DIR`를 빼세요. 실행 파일과 입출력 폴더의 절대 경로를 본인 환경에 맞게 바꾸세요.
 
 Claude Code의 프로젝트 범위 등록([공식 안내](https://code.claude.com/docs/en/mcp)):
 
 ```bash
 claude mcp add --scope project --transport stdio hwpx-engine \
   -e HAE_RHWP=/opt/rhwp/bin/rhwp -e HAE_FONT_DIR=/home/user/hwpx-fonts \
-  -- /home/user/.local/bin/hae-mcp \
+  -- /home/user/hae/hae-mcp \
   --input-root /home/user/Documents/hwpx-inputs \
   --output-root /home/user/Documents/hwpx-outputs
 ```
@@ -199,7 +218,7 @@ Codex CLI 등록 명령([공식 OpenAI 안내](https://learn.chatgpt.com/docs/ex
 ```bash
 codex mcp add hwpx-engine \
   --env HAE_RHWP=/opt/rhwp/bin/rhwp --env HAE_FONT_DIR=/home/user/hwpx-fonts \
-  -- /home/user/.local/bin/hae-mcp \
+  -- /home/user/hae/hae-mcp \
   --input-root /home/user/Documents/hwpx-inputs \
   --output-root /home/user/Documents/hwpx-outputs
 ```
@@ -208,7 +227,7 @@ Codex에서 프로젝트 설정 파일을 직접 관리할 경우 `.codex/config
 
 ```toml
 [mcp_servers.hwpx-engine]
-command = "/home/user/.local/bin/hae-mcp"
+command = "/home/user/hae/hae-mcp"
 args = ["--input-root", "/home/user/Documents/hwpx-inputs", "--output-root", "/home/user/Documents/hwpx-outputs"]
 startup_timeout_sec = 10
 tool_timeout_sec = 120
@@ -226,7 +245,7 @@ opencode는 프로젝트의 `opencode.json`에 local 서버를 지정합니다([
   "mcp": {
     "hwpx-engine": {
       "type": "local",
-      "command": ["/home/user/.local/bin/hae-mcp", "--input-root", "/home/user/Documents/hwpx-inputs", "--output-root", "/home/user/Documents/hwpx-outputs"],
+      "command": ["/home/user/hae/hae-mcp", "--input-root", "/home/user/Documents/hwpx-inputs", "--output-root", "/home/user/Documents/hwpx-outputs"],
       "environment": {"HAE_RHWP": "/opt/rhwp/bin/rhwp", "HAE_FONT_DIR": "/home/user/hwpx-fonts"},
       "enabled": true
     }
@@ -237,11 +256,11 @@ opencode는 프로젝트의 `opencode.json`에 local 서버를 지정합니다([
 Inspector CLI는 전역 설치 없이 실제 서버의 도구 목록과 strict 스키마를 확인할 수 있습니다.
 
 ```bash
-npx -y @modelcontextprotocol/inspector --cli /home/user/.local/bin/hae-mcp \
+npx -y @modelcontextprotocol/inspector --cli /home/user/hae/hae-mcp \
   --input-root /home/user/Documents/hwpx-inputs \
   --output-root /home/user/Documents/hwpx-outputs \
   --method tools/list --strict
-npx -y @modelcontextprotocol/inspector --cli /home/user/.local/bin/hae-mcp \
+npx -y @modelcontextprotocol/inspector --cli /home/user/hae/hae-mcp \
   --input-root /home/user/Documents/hwpx-inputs \
   --output-root /home/user/Documents/hwpx-outputs \
   --method tools/call --tool-name command_describe --tool-arg command=text.replace
@@ -263,7 +282,7 @@ npx -y @modelcontextprotocol/inspector --cli /home/user/.local/bin/hae-mcp \
 
 - **일회성 명령 실행 (`hae run`)**:
   ```bash
-  /opt/hwpx-agent-engine/target/release/hae run \
+  /home/user/hae/hae run \
     --input-root /home/user/Documents/hwpx-inputs \
     --output-root /home/user/Documents/hwpx-outputs \
     --command command.list
@@ -274,7 +293,7 @@ npx -y @modelcontextprotocol/inspector --cli /home/user/.local/bin/hae-mcp \
   HAE_RHWP=/opt/rhwp/bin/rhwp \
   HAE_BWRAP=/usr/bin/bwrap \
   HAE_FONT_DIR=/home/user/hwpx-fonts \
-  /opt/hwpx-agent-engine/target/release/hae script \
+  /home/user/hae/hae script \
     --input-root /home/user/Documents/hwpx-inputs \
     --output-root /home/user/Documents/hwpx-outputs \
     /home/user/Documents/hwpx-inputs/steps.json
@@ -284,7 +303,7 @@ npx -y @modelcontextprotocol/inspector --cli /home/user/.local/bin/hae-mcp \
   HAE_RHWP=/opt/rhwp/bin/rhwp \
   HAE_BWRAP=/usr/bin/bwrap \
   HAE_FONT_DIR=/home/user/hwpx-fonts \
-  /opt/hwpx-agent-engine/target/release/hae-jsonl \
+  /home/user/hae/hae-jsonl \
     --input-root /home/user/Documents/hwpx-inputs \
     --output-root /home/user/Documents/hwpx-outputs
   ```
