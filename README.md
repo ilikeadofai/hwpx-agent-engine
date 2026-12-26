@@ -1,4 +1,4 @@
-# hwpx-agent-engine (0.3.0)
+# hwpx-agent-engine (0.4.0)
 
 AI 에이전트와 사람이 같은 명령으로 기존 `.hwpx` 문서를 안전하게 조회·편집·검증하는 독립 문서 엔진입니다.
 

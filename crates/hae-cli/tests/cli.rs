@@ -733,5 +733,5 @@ fn version_flag_reports_the_workspace_package_version() {
         String::from_utf8_lossy(&out.stdout).trim(),
         format!("hae {}", env!("CARGO_PKG_VERSION"))
     );
-    assert_eq!(env!("CARGO_PKG_VERSION"), "0.3.0");
+    assert_eq!(env!("CARGO_PKG_VERSION"), "0.4.0");
 }

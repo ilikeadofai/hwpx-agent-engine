@@ -774,7 +774,7 @@ PNG 변환에는 같은 빌드의 `hae-raster`가 필요합니다. 저장소 루
 
 ## 0.2 텍스트 삽입과 개체 보존
 
-엔진 버전과 command.list/describe의 레지스트리 schemaVersion은 모두 0.3.0이지만 서로 독립된 값이다(0.2.0에서는 둘 다 0.2.0이었다). JSON-lines/MCP 요청 봉투와 .hwpwork 파일 형식의 정수 schemaVersion=1은 유지한다. 자세한 규칙은 docs/decisions/versioning.md를 본다.
+엔진 버전은 0.4.0이고 command.list/describe의 레지스트리 schemaVersion은 0.3.0이다. 둘은 서로 독립된 값이다(0.2.0에서는 둘 다 0.2.0이었다). JSON-lines/MCP 요청 봉투와 .hwpwork 파일 형식의 정수 schemaVersion=1은 유지한다. 자세한 규칙은 docs/decisions/versioning.md를 본다.
 
 text.replace는 [start,end) grapheme 범위를 받는다. start=end이면 비어 있지 않은 text를 삽입한다. 위치는 textSpans 내부·경계여야 하며, 빈 문단은 [{start:0,end:0}]과 modes:["insert"]를 제공한다. 일반 텍스트 문단은 modes:["replace","insert"]를 제공한다. 바로 뒤 글자의 run, 없으면 바로 앞 글자의 run을 쓴다. 빈 문단은 첫 run을 쓰고 필요한 hp:t 하나만 마지막 자식 뒤에 만든다. run이 없으면 UNSUPPORTED(reason:no_run)다. 빈 문자열 삽입은 INVALID_RANGE다.
 
