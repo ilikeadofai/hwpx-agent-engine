@@ -244,9 +244,10 @@ fn cell_base(doc: &Document, target: &str, format: &CellFormat, index: usize) ->
 }
 
 /// Planned `borderFill` of cells that only exist once the batch runs. A cell
-/// starts from its table's fill (`@step{N}`, or `@step{N}.header` for a shaded
-/// header row) and moves on with every format the batch gives it, so equal
-/// requests on equal cells share one planned definition.
+/// starts from its table's fill (the requested `borderFillId`, else the default
+/// every new table of this document picks, `@table`), shaded in a header row,
+/// and moves on with every format the batch gives it. Equal requests on equal
+/// cells therefore share one planned definition, also across tables.
 #[derive(Default)]
 struct CreatedCells {
     current: BTreeMap<(usize, usize, usize), String>,
@@ -270,27 +271,37 @@ impl CreatedCells {
             (Some(id), _) => id.clone(),
             (None, Some(now)) => now.clone(),
             (None, None) => match ops.get(reference.step) {
-                Some(EditOp::TableInsert { style, .. })
-                    if style.header_background.is_some()
-                        && (row as u64) < style.header_rows.map_or(0, |n| n as u64) =>
-                {
-                    format!("@step{}.header", reference.step)
+                Some(EditOp::TableInsert { style, .. }) => {
+                    let table = style
+                        .border_fill_id
+                        .clone()
+                        .unwrap_or_else(|| String::from("@table"));
+                    match &style.header_background {
+                        Some(color) if (row as u64) < u64::from(style.header_rows.unwrap_or(0)) => {
+                            self.shaded(&table, color)?
+                        }
+                        _ => table,
+                    }
                 }
                 _ => format!("@step{}", reference.step),
             },
         };
         let next = match &format.background {
             None => base.clone(),
-            Some(color) => {
-                let n = self.derived.len();
-                self.derived
-                    .entry((base.clone(), normalized_color(color)?))
-                    .or_insert_with(|| format!("@derived{n}"))
-                    .clone()
-            }
+            Some(color) => self.shaded(&base, color)?,
         };
         self.current.insert(cell, next);
         Ok(Some(base))
+    }
+
+    /// The one planned fill that `color` on `base` leads to.
+    fn shaded(&mut self, base: &str, color: &str) -> Result<String> {
+        let n = self.derived.len();
+        Ok(self
+            .derived
+            .entry((base.to_string(), normalized_color(color)?))
+            .or_insert_with(|| format!("@derived{n}"))
+            .clone())
     }
 }
 
@@ -594,7 +605,7 @@ pub fn preflight_edit_budget(doc: &Document, ops: &[EditOp], remaining: u64) -> 
 }
 
 /// As [`preflight_edit_budget`] for a batch with step references. A referenced
-/// cell has no fill to read yet, so its base is planned per creating table.
+/// cell has no fill to read yet, so its base is planned from its table request.
 pub fn preflight_batch_budget(
     doc: &Document,
     ops: &[EditOp],

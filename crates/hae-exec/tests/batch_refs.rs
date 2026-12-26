@@ -566,6 +566,46 @@ fn many_equal_cell_formats_need_only_one_definition() {
     );
 }
 
+/// Equal tables start from equal fills, so the cap counts colours, not
+/// tables times colours.
+#[test]
+fn equal_formats_on_many_new_tables_share_definitions() {
+    let plain = json!({});
+    let shaded = json!({"headerRows":1,"headerBackground":"#D9D9D9","createResources":true});
+    for style in [plain, shaded] {
+        let mut c = Case::new();
+        let anchor = c.para("anchor");
+        let mut steps = Vec::new();
+        for _ in 0..12 {
+            let n = steps.len();
+            let mut insert = json!({"target":anchor,"position":"after","rows":4,"columns":3,
+                "width":30000,"rowHeight":2400});
+            for (key, value) in style.as_object().unwrap() {
+                insert[key] = value.clone();
+            }
+            steps.push(step("table.insert", insert));
+            for (row, color) in ["#D9D9D9", "#EEEEEE", "#FFFF00"].iter().enumerate() {
+                steps.push(step(
+                    "cell.setFormat",
+                    json!({"target":format!("$steps[{n}].cell[{row}][0]"),
+                    "background":color,"createResources":true}),
+                ));
+            }
+        }
+        let fills = |c: &mut Case| {
+            let doc = c.doc();
+            let header = doc.state.get(doc.info.header.as_ref().unwrap()).unwrap();
+            String::from_utf8(header.to_vec())
+                .unwrap()
+                .matches("<hh:borderFill ")
+                .count()
+        };
+        let before = fills(&mut c);
+        c.round_trip(&steps);
+        assert_eq!(fills(&mut c), before + 3);
+    }
+}
+
 #[test]
 fn dry_run_and_no_op_reports_hold_no_new_ids() {
     let mut c = Case::new();
