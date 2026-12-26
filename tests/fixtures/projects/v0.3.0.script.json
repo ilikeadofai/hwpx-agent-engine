@@ -1,0 +1,8 @@
+[{"command":"document.open","params":{"path":"<input-root>/structure.hwpx"}},
+{"command":"element.query","params":{"kind":"paragraph","textContains":"BEFORE-TABLES"},"saveAs":"p"},
+{"command":"text.replace","expectedVersion":"$revision","params":{"target":"$p.matches.0.nodeId","range":{"start":0,"end":6},"text":"저장"}},
+{"command":"element.query","params":{"kind":"table"},"saveAs":"t"},
+{"command":"table.insertRow","expectedVersion":"$revision","params":{"target":"$t.matches.0.nodeId","index":2}},
+{"command":"project.save","params":{"path":"<output-root>/v0.3.0.hwpwork"}},
+{"command":"document.export","params":{"path":"<output-root>/x.hwpx"}},
+{"command":"document.inspect","params":{"limit":500}}]

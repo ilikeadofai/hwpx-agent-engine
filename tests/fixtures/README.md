@@ -15,6 +15,7 @@ HWPX 엔진 0.1 시험 자료 1차(계획 1-2a). 열기 단계(hae-zip·hae-xml)
 | `paragraph/gen_paragraph_structure.py` | 0.4 문단 삽입·삭제용 합성 문서 `paragraph/paragraphs.hwpx`와 `paragraph/expected.json` 생성기(표준 라이브러리만, 결정적, `--check-determinism`). 구역 속성 문단·`paraPr` 2종·표 문단·그림 문단·1×2 셀 표를 담는다. |
 | `paragraph/paragraphs.hwpx` | 위 생성기 출력. `hae-edit`·`hae-verify`·`hae-exec`의 문단 구조 시험이 쓴다. |
 | `paragraph/expected.json` | 문단 순서·텍스트·역할·캐시 위치·`PrvText` 기대값. |
+| `projects/v0.3.0.hwpwork` | 설치된 0.3.0 `hae`가 합성 문서 `tables/structure.hwpx`를 고쳐 저장한 프로젝트. 다시 만들지 않는다. 출처와 기대값은 `v0.3.0.provenance.json`, 만든 요청은 `v0.3.0.script.json`. |
 | `created/check_created.py` | `document.create`가 만든 `.hwpx`를 빌더/검증기와 별개로 검사하는 표준 라이브러리 검사기(항목 순서·`mimetype` STORED·`version.xml` 규칙·`rootfile` media-type·참조 해석·첫 문단 `secPr`·문단 텍스트). 사용: `python3 -I tests/fixtures/created/check_created.py FILE.hwpx --title T --expect-texts "a,b,c"`. |
 
 ## 출처 (모두 MIT)
