@@ -76,9 +76,10 @@ cargo test -p hae-exec --test editable_documents \
 
 ## Windows와 Python 실행 파일
 
-Windows CI는 `cargo test --workspace --no-run`으로 모든 시험 타깃을 컴파일한 뒤
-이식 가능한 핵심 크레이트와 `hae-exec`의 `path_policy`를 실행한다. 저장·잠금 경로의
-전체 Windows 실행 및 한컴오피스 검증은 별도이며 이 범위의 성공으로 간주하지 않는다.
+Windows CI는 `cargo test --workspace`로 전체 시험을 실제 Windows(MSVC)에서 실행한다.
+bubblewrap, POSIX 권한, 심볼릭 링크가 필요한 시험은 시험 코드에서 Unix로 한정했으므로
+Windows에서는 컴파일되지 않는다. 미리보기 격리와 PNG 변환이 여기에 해당한다.
+한컴오피스 검증은 별도이며 이 범위의 성공으로 간주하지 않는다.
 Linux에서 Windows GNU 타깃으로 확인한 결과 역시 MSVC나 네이티브 실행 결과가 아니다.
 
 테스트용 경로 변환은 시험이 만든 임시 디렉터리와 공개 fixture 루트에만 적용한다.

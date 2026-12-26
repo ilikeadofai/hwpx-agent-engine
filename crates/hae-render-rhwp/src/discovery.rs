@@ -956,7 +956,10 @@ mod tests {
             ["exeDir", "exeParentBin", "devTreeRelease", "devTreeDebug"]
         );
         assert_eq!(*origins(&cands).last().unwrap(), "path");
-        assert_eq!(paths(&cands).last().unwrap(), "/usr/bin/rhwp");
+        assert_eq!(
+            paths(&cands).last().unwrap(),
+            &Path::new("/usr/bin").join(&name).display().to_string()
+        );
     }
 
     #[test]
@@ -978,8 +981,17 @@ mod tests {
             Candidate::new(&good, Origin::Path),
         ];
         let out = probe(&cands, Expect::Executable);
-        assert_eq!(out.path.as_deref(), Some(good.as_path()));
-        assert_eq!(out.source_str(), "path");
+        // Windows has no execute permission: the first existing file is viable.
+        #[cfg(not(unix))]
+        {
+            assert_eq!(out.path.as_deref(), Some(not_exec.as_path()));
+            assert_eq!(out.source_str(), "exeParentBin");
+        }
+        #[cfg(unix)]
+        {
+            assert_eq!(out.path.as_deref(), Some(good.as_path()));
+            assert_eq!(out.source_str(), "path");
+        }
         #[cfg(unix)]
         assert_eq!(
             out.searched.iter().map(|e| e.verdict).collect::<Vec<_>>(),
@@ -1133,7 +1145,7 @@ mod tests {
                 "/usr/bin/bwrap",
                 "/bin/bwrap",
                 "/usr/local/bin/bwrap",
-                "/opt/bin/bwrap"
+                &Path::new("/opt/bin").join("bwrap").display().to_string()
             ]
         );
     }
@@ -1172,7 +1184,13 @@ mod tests {
         };
         let cands = font_dir_candidates(&sp);
         let got = paths(&cands);
-        assert_eq!(got[0], "/opt/hae/bin/fonts");
+        assert_eq!(
+            got[0],
+            Path::new("/opt/hae/bin")
+                .join("fonts")
+                .display()
+                .to_string()
+        );
         assert_eq!(
             got[1],
             home.join(".local/share/fonts").display().to_string()
