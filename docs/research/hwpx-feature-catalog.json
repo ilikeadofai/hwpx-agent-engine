@@ -30,7 +30,7 @@
       "category": "텍스트·글자·문단",
       "name": "글자 모양 편집 (굵게·기울임·밑줄·취소선·크기·글자색)",
       "owpml": "hh:charPr@height,@textColor; hh:bold·hh:italic·hh:underline·hh:strikeout (자식)",
-      "what": "선택한 글자 범위에 서식 적용. 기존 charPr 재사용 또는 새 charPr 최대 1개 추가",
+      "what": "선택한 글자 범위에 서식 적용. 기존 charPr 재사용 또는 새 charPr 추가(범위 지정 시 최대 1개, 문단 전체는 원래 모양마다 1개)",
       "hae_level": "구현",
       "hae_evidence": "registry.rs:685 (text.format); hae-edit/src/char_format.rs:15 (CharProps: bold, italic, underline, strikeout, height_hwpunit, text_color)",
       "competitors": "S-PYAUTO format_text; S-HWPMCP apply_hwp_text_style; S-HWPXMCP set_text_style; S-HWPXLIB charpr/CharPr.java",

@@ -22,9 +22,14 @@
   이전과 같다.
 - `element.query`의 `includeText`·`limit`·`cursor`: 문단과 셀의 전체 글자를 한 번에 읽는다. 응답 한도에
   맞춰 쪽을 나누고(`total`, `nextCursor`), 하나가 한도보다 크면 `textTruncated`와 나머지를 읽을 요청
-  `textContinuation`을 준다. 세 값을 모두 생략한 응답은 이전과 같다.
-- `text.format`의 `range` 생략: 문단 전체에 적용한다. 빈 문단은 `INVALID_RANGE`(`empty_paragraph`)로
-  거절한다.
+  `textContinuation`을 준다. MCP에서는 도구 이름과 `documentId`까지 채워 그대로 호출할 수 있다. 세 값을 모두 생략한 응답은 이전과 같다.
+- `text.format`의 `range` 생략: 문단 전체에 적용한다. 글자 모양이 여럿인 문단은 모양마다 새 `charPr`를
+  하나씩 만들거나 재사용한다. 빈 문단은 `INVALID_RANGE`(`empty_paragraph`)로 거절한다.
+
+### 수정
+
+- `text.format`: 글자로 저장된 탭·줄바꿈이 범위에 있으면 저장 단계의 `VERIFY_FAILED` 대신
+  `UNSUPPORTED_CONTENT_IN_RANGE`(`raw_control_character`)로 미리 거절한다.
 
 ## [0.4.0] - 2026-12-26
 

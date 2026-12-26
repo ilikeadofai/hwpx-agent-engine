@@ -14,7 +14,7 @@
 - **문단 텍스트 범위 교체 (`text_replace`)**: 한 문단의 `[start, end)` grapheme 범위를 바꾸거나 지우며, 길이 0 범위에 새 글을 삽입합니다. `controls: "preserve"`로 개체를 보존하면서 범위 안 텍스트만 바꿀 수 있습니다.
 - **문서 전체 바꾸기 (`text_replace_all`)**: 문서 전체(또는 `scope`로 고른 표·셀·문단 아래)에서 같은 글자를 정확히 찾아 한 번에 바꿉니다. 개체·탭·줄바꿈을 가로지르거나 자소 경계가 맞지 않는 일치는 바꾸지 않고 건너뛴 위치를 알려 줍니다. 전체가 한 번의 되돌리기 단위입니다.
 - **문단 서식 변경 (`paragraph_format`)**: 문단의 정렬 방식(왼쪽·가운데·오른쪽·양쪽·배분·나눔 정렬)과 백분율 줄간격(`1%~1000%`, 정수 `1`~`1000`)을 바꿉니다. 문서 전체 스타일은 건드리지 않고 대상 문단에만 적용합니다.
-- **글자 서식 변경 (`text_format`)**: 문단 안의 자소 범위만 굵게·기울임·밑줄·취소선·글자 크기(`100`~`100000` HWPUNIT)·글자색(`#RRGGBB`)으로 바꿉니다. 값이 같은 기존 글자 모양을 재사용하거나 하나를 새로 만들어 붙이고, 범위 밖 글자의 모양은 그대로 둡니다.
+- **글자 서식 변경 (`text_format`)**: 문단 안의 자소 범위만 굵게·기울임·밑줄·취소선·글자 크기(`100`~`100000` HWPUNIT)·글자색(`#RRGGBB`)으로 바꿉니다. 값이 같은 기존 글자 모양을 재사용하거나 새로 만들어 붙이고, 범위 밖 글자의 모양은 그대로 둡니다.
 - **표 셀 텍스트 교체 (`cell_set_text`)**: 병합 기준 셀을 포함해 기존 셀의 텍스트를 바꿉니다. 기본 경로는 문단 하나면 `text`, 여러 문단이면 정확한 기존 문단 수의 `paragraphs` 배열을 줍니다. `allowParagraphCountChange`와 `paragraphSources`를 함께 쓰면 문단 수를 늘리거나 줄이면서 결과 문단별 원본 서식 donor를 지정할 수 있습니다(뒤 `cell.setText` 절).
 - **라벨로 양식 채우기 (`form_fill`)**: 표에서 라벨 글자("성명" 등)와 정확히 같은 셀을 찾아, 같은 행 오른쪽(없으면 바로 아래)의 **비어 있는** 셀에 값을 채웁니다. 실패한 라벨은 사유와 함께 보고하고, 기본 `strict`에서는 하나라도 실패하면 아무것도 바꾸지 않습니다.
 - **그림 교체 (`image_replace`)**: 기존 그림의 위치·크기·캡션을 그대로 유지한 채, 정적 PNG 또는 JPEG 이미지 파일로 교체합니다.
@@ -329,7 +329,7 @@ AI 에이전트에게 *"보고서 제목을 바꾸고 가운데 정렬한 다음
   ```
   - 문단에는 전체 `text`와 글자 수 `graphemeCount`가 붙습니다. `element_get`과 같은 글자이므로 편집 `range`의 위치도 그대로 맞습니다. 셀에는 `paragraphs`(문단별 `nodeId`·`text`·`graphemeCount`)가 붙고, 셀 안 표의 문단도 들어 있습니다. 표·그림 등에는 글자가 붙지 않습니다.
   - 결과는 쪽으로 나뉩니다. `limit`는 1~500(기본 100)이고, 응답 크기 한도 때문에 더 적게 올 수 있습니다. `nextCursor`가 `null`이 될 때까지 같은 인자에 `cursor`만 바꿔 다시 부릅니다. `total`은 전체 일치 수입니다. 문서가 바뀌면 이전 `cursor`는 `VERSION_CONFLICT`로 거절합니다. `includeText` 없이 `limit`나 `cursor`만 줘도 쪽으로 나뉩니다.
-  - 문단이나 셀 하나가 응답 한도보다 크면 `textTruncated: true`로 알리고, 나머지를 읽을 요청을 `textContinuation`(`command`와 `params`)에 담습니다. 그대로 보내면 이어지는 글자가 오고, `textStart`가 이어지기 시작한 글자 위치입니다. `textTruncated: false`이면 전부 읽은 것입니다.
+  - 문단이나 셀 하나가 응답 한도보다 크면 `textTruncated: true`로 알리고, 나머지를 읽을 요청을 `textContinuation`(`command`와 `params`)에 담습니다. MCP에서는 `command`가 도구 이름(`element_query` 등)이고 `params`에 `documentId`까지 들어 있어 그대로 호출하면 됩니다. CLI·JSONL에서는 명령 이름과 매개변수만 담기므로 `documentId`는 평소처럼 봉투에 넣습니다. 보내면 이어지는 글자가 오고, `textStart`가 이어지기 시작한 글자 위치입니다. `textTruncated: false`이면 전부 읽은 것입니다.
   - `includeText`·`limit`·`cursor`를 모두 생략하면 이전과 같은 응답입니다.
 
 ### ②-2 문서 요약 통계 조회 (`document_stats`, `document.stats`)
@@ -466,16 +466,18 @@ AI 에이전트에게 *"보고서 제목을 바꾸고 가운데 정렬한 다음
 }
 ```
 
-- **문단 전체**: `range`를 생략하면 문단의 모든 글자에 적용합니다. 배치에서는 앞 단계까지 반영된 글자가 기준이고, 실제 적용 범위는 `intents[].range`에 나옵니다. 탭·개체가 든 문단은 이때도 `controls: "preserve"`가 필요하고, 빈 문단은 `INVALID_RANGE`(`empty_paragraph`)로 거절합니다.
+- **문단 전체**: `range`를 생략하면 문단의 모든 글자에 적용합니다. 배치에서는 앞 단계까지 반영된 글자가 기준이고, 실제 적용 범위는 `intents[].range`에 나옵니다. 탭·개체가 든 문단은 이때도 `controls: "preserve"`가 필요하고, 빈 문단은 `INVALID_RANGE`(`empty_paragraph`)로 거절합니다. 한 문단 안에 글자 모양이 여럿이면(한컴 문서는 글머리표나 앞뒤 공백의 모양이 따로인 경우가 많습니다) 각 부분이 원래 모양에서 `props`만 바뀝니다.
 - **`props` 항목**: `bold`, `italic`, `underline`, `strikeout`(참·거짓), `heightHwpunit`(글자 크기, `100`~`100000`), `textColor`(`"#RRGGBB"`), `font`(문서에 이미 있는 글꼴 이름), `script`(`"superscript"` 위첨자, `"subscript"` 아래첨자, `"normal"` 해제). 한 번에 여러 개를 줄 수 있고, 최소 하나는 있어야 합니다.
 - **글꼴(`font`)**: `{ "font": "함초롬돋움" }`처럼 이름을 정확히 적습니다. 문서의 글꼴 이름은 `style.list`에 `{"kind":"fontFace"}`를 주면 나오고, 그중 `ambiguous`가 `false`인 것을 쓸 수 있습니다. HWPX는 한글·영문·한자·일본어·기타·기호·사용자 언어마다 글꼴 목록이 따로 있으므로, **그 이름이 목록에 있는 언어만** 바꾸고 나머지는 그대로 둡니다. 바꾼 언어는 응답의 `intents[].fontLanguages`, 그대로 둔 언어는 `fontLanguagesUnchanged`에 담깁니다. 이미 그 글꼴이라 바뀐 것이 없으면 `intents`에 항목이 없고, 대신 `FONT_ALREADY_SET` 안내(`severity: info`)의 `detail`에 같은 두 목록이 담깁니다. 새 글꼴을 문서에 등록하지는 않습니다.
 - **글꼴이 거절되는 경우**(`UNSUPPORTED`): 어느 언어에도 없는 이름은 `font_not_in_document`이고 `detail.availableFonts`에 쓸 수 있는 이름을 최대 50개 알려 줍니다. 문서에 있지만 아래 `font_ambiguous`로 거절될 이름은 `detail.ambiguousFonts`에 따로 담깁니다. 한 언어에 같은 이름이 둘 이상이면 어느 것인지 정할 수 없어 `font_ambiguous`, 글꼴 목록 구조가 잘못됐으면 `font_shape`, 글자 모양의 `fontRef`가 없거나 바꿀 언어 속성이 빠졌으면 `charPr_shape`입니다.
 - **위첨자·아래첨자(`script`)**: 둘은 동시에 쓸 수 없어서 하나를 지정하면 다른 하나는 지워집니다. `normal`은 둘 다 지웁니다.
 - **다른 명령**: `font`와 `script`는 `text.format`(배치 안의 `text.format` 포함)에서만 받습니다. `table.insert`의 표 서식에는 없으므로 표를 만든 뒤 셀 문단에 `text.format`을 쓰세요.
-- **동작**: 값이 완전히 같은 기존 글자 모양이 있으면 **재사용**하고, 없으면 `header.xml`에 `charPr`를 **하나 새로 만들어** 붙입니다. 한 번 호출에 새로 생기는 모양은 최대 하나입니다. 범위가 걸친 run은 쪼개져서 **범위 안 글자만** 새 모양을 갖고, 범위 밖 글자는 원래 모양을 유지합니다.
+- **동작**: 값이 완전히 같은 기존 글자 모양이 있으면 **재사용**하고, 없으면 `header.xml`에 `charPr`를 **새로 만들어** 붙입니다. `range`를 주면 새로 생기는 모양은 최대 하나이고, `range`를 생략하면 문단에 있던 서로 다른 모양마다 최대 하나입니다. 범위가 걸친 run은 쪼개져서 **범위 안 글자만** 새 모양을 갖고, 범위 밖 글자는 원래 모양을 유지합니다.
 - **거절되는 경우**: 길이가 0인 범위(`INVALID_RANGE`), 문단 밖을 벗어난 범위, 범위가 CDATA·주석·처리 명령을 가로지르는 경우(`UNSUPPORTED_CONTENT_IN_RANGE`), 범위 안에 필드 시작·끝 표식이 있는 경우(`field_boundary_in_range`), 해석할 수 없는 외부 namespace 요소를 품은 문단(`contains_opaque`).
+  - `range`로 준 범위에 모양이 여럿이라 새 모양이 둘 이상 필요하면 `UNSUPPORTED`(`multiple_charPr_required`)입니다. `range`를 생략해 문단 전체에 적용하거나, 범위를 모양별로 나눠 `command.batch`에 담으세요. 배치는 되돌리기 한 번으로 취소됩니다.
+  - 탭이나 줄바꿈이 전용 요소가 아니라 **글자 그대로** 저장된 범위는 `UNSUPPORTED_CONTENT_IN_RANGE`(`raw_control_character`)입니다. `controls: "preserve"`로도 풀리지 않으니 그 문자를 뺀 앞뒤 범위에 적용하세요.
 - **`controls: "preserve"`**: `text_replace`와 같은 규칙으로 개체·탭을 그대로 두고 글자만 바꿉니다. 다만 `preserve`가 문단 잠금을 풀어 주지는 않습니다.
-- **응답**: 성공하면 버전이 `afterVersion`으로 올라갑니다. `resourceChanges`에 이번 호출이 글자 모양을 `{"action":"added","kind":"charPr","resourceId":"4"}`로 **새로 만들었는지** `{"action":"reused",...}`로 **재사용했는지**가 담깁니다. 한 호출에 새로 생기는 모양은 최대 하나이고, 같은 `props`를 다른 범위에 다시 주면 같은 `resourceId`를 재사용합니다.
+- **응답**: 성공하면 버전이 `afterVersion`으로 올라갑니다. `resourceChanges`에 이번 호출이 글자 모양을 `{"action":"added","kind":"charPr","resourceId":"4"}`로 **새로 만들었는지** `{"action":"reused",...}`로 **재사용했는지**가 담깁니다. 모양이 여럿이면 항목도 여럿입니다. 같은 `props`를 다른 범위에 다시 주면 같은 `resourceId`를 재사용합니다.
 
 ### ④-3 표 치수와 셀 서식 (`table_set_column_widths`, `table_set_row_heights`, `cell_set_format`, `cell_set_size`)
 표의 **칸 크기와 테두리·배경**을 맞춥니다. 이 명령들은 노드를 만들거나 지우지 않습니다. 행·열을 넣고 빼는 것은 바로 아래 ④-4입니다.
