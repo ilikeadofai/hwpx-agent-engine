@@ -218,6 +218,16 @@ impl IoRoots {
         })
     }
 
+    /// The configured folder inputs are read from, as given.
+    pub fn input_root(&self) -> &Path {
+        &self.input_root
+    }
+
+    /// The configured folder new files are written to, as given.
+    pub fn output_root(&self) -> &Path {
+        &self.output_root
+    }
+
     pub fn limits(&self) -> &Limits {
         &self.limits
     }

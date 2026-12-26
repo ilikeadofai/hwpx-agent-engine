@@ -247,6 +247,18 @@ fn with_node_reports<T: serde::Serialize>(
     result
 }
 
+/// Add members to an error's `detail` without dropping the ones it has.
+fn with_details(err: EngineError, more: Value) -> EngineError {
+    let mut detail = match err.diagnostic().detail.clone() {
+        Some(Value::Object(o)) => o,
+        _ => serde_json::Map::new(),
+    };
+    if let Value::Object(more) = more {
+        detail.extend(more);
+    }
+    err.with_detail(Value::Object(detail))
+}
+
 fn canonical_json(v: &Value) -> Value {
     match v {
         Value::Object(map) => {
@@ -879,7 +891,30 @@ impl SessionExecutor {
         self.execute(req)
     }
 
+    /// A refused path says which folders are allowed, so the caller can form a
+    /// valid one. Both are paths the user configured; nothing else is revealed.
+    fn name_allowed_folders(&self, err: EngineError) -> EngineError {
+        if err.code() != Code::PathNotAllowed {
+            return err;
+        }
+        let (input, output) = (self.roots.input_root(), self.roots.output_root());
+        let mut err = with_details(
+            err,
+            json!({
+                "inputRoot": input.to_string_lossy(),
+                "outputRoot": output.to_string_lossy(),
+            }),
+        );
+        err.0.message.push_str(&format!(
+            "; use an absolute path without symbolic links: files are read under the input root {} and written under the output root {}",
+            input.display(),
+            output.display()
+        ));
+        err
+    }
+
     fn err_response(&self, req: &RequestEnvelope, err: EngineError) -> ResponseEnvelope {
+        let err = self.name_allowed_folders(err);
         ResponseEnvelope {
             schema_version: 1,
             session_id: self.session_id.clone(),
@@ -2403,7 +2438,7 @@ impl SessionExecutor {
     ) -> Result<(EditOp, VerifyOperation)> {
         let wrap_err = |e: EngineError| {
             if total_steps > 1 {
-                e.with_detail(json!({ "failedStep": step_index }))
+                with_details(e, json!({ "failedStep": step_index }))
             } else {
                 e
             }

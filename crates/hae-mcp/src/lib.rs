@@ -34,7 +34,7 @@ const MODERN_VERSION: &str = "2026-07-28";
 const VERSION_META: &str = "io.modelcontextprotocol/protocolVersion";
 const CAPS_META: &str = "io.modelcontextprotocol/clientCapabilities";
 const INFO_META: &str = "io.modelcontextprotocol/serverInfo";
-// Discovery and the tool registry contain no document or caller-specific data.
+// Discovery and the tool registry contain no document data.
 // Cache for five minutes; restart/upgrade changes need no permanent cache.
 const STATIC_METADATA_TTL_MS: u64 = 300_000;
 
@@ -81,6 +81,14 @@ impl McpServer {
             initialized: false,
             faulted: false,
         })
+    }
+
+    fn instructions(&self) -> String {
+        let roots = self.executor.roots();
+        descriptions::server_instructions(
+            &roots.input_root().display().to_string(),
+            &roots.output_root().display().to_string(),
+        )
     }
 
     /// The `tools/list` result: one tool per registry command.
@@ -339,13 +347,13 @@ impl McpServer {
                     SUPPORTED_PROTOCOL_VERSIONS[1]
                 };
                 self.legacy_version = Some(version.to_owned());
-                initialize_result(version)
+                initialize_result(version, &self.instructions())
             }
             "ping" => json!({}),
             "server/discover" if modern => json!({
                 "supportedVersions": SUPPORTED_PROTOCOL_VERSIONS,
                 "capabilities": capabilities(),
-                "instructions": descriptions::server_instructions(),
+                "instructions": self.instructions(),
             }),
             "tools/list" | "tools/call" => {
                 if !modern && !self.initialized {
@@ -374,7 +382,14 @@ impl McpServer {
             // 2026-07-28. Legacy responses and tools/call/ping have no hints.
             if matches!(method, "server/discover" | "tools/list") {
                 result["ttlMs"] = json!(STATIC_METADATA_TTL_MS);
-                result["cacheScope"] = json!("public");
+                // The instructions name this server's own folders; the tool list
+                // holds nothing about the user.
+                let scope = if method == "tools/list" {
+                    "public"
+                } else {
+                    "private"
+                };
+                result["cacheScope"] = json!(scope);
             }
         }
         Ok(result)
@@ -549,12 +564,12 @@ fn server_info() -> Value {
 fn capabilities() -> Value {
     json!({"tools":{"listChanged":false}})
 }
-fn initialize_result(version: &str) -> Value {
+fn initialize_result(version: &str, instructions: &str) -> Value {
     json!({
         "protocolVersion": version,
         "capabilities": capabilities(),
         "serverInfo": server_info(),
-        "instructions": descriptions::server_instructions(),
+        "instructions": instructions,
     })
 }
 
