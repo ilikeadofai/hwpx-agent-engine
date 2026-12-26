@@ -18,3 +18,7 @@ modified.
 The recorded tree files keep `TextRun.text` and the `TextLine -> Image` children
 needed by the r3 inline-picture tests. No private document, poster directory, or
 shared source was read or written to create them.
+
+2026-12-26: `document.create` gained a second, solid `borderFill`, so the synthetic
+input bytes changed. Both inputs were rendered with the pinned rhwp; `dump-pages` and
+all render trees were byte-identical, so only `synthHwpxSha256` was updated.

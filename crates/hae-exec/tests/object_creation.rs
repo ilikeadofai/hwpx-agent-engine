@@ -718,3 +718,25 @@ fn new_tables_get_native_cell_margins_only_when_they_fit() {
         assert_eq!(seen, 5);
     }
 }
+
+#[test]
+fn a_table_in_a_new_document_has_visible_borders() {
+    let mut c = Case::new();
+    let anchor = c.paragraph("table-anchor");
+    c.ok("table.insert", Case::table_params(&anchor));
+    let doc = c.doc();
+    let cell = doc.nodes.iter().find(|n| n.kind == Kind::Cell).unwrap();
+    let id = doc.doc_of(cell).el(cell.el).attr_value("borderFillIDRef");
+    let header = doc.header().unwrap();
+    let (fill, _) = header
+        .iter()
+        .find(|(_, e)| e.local == "borderFill" && e.attr_value("id") == id)
+        .unwrap();
+    for side in ["leftBorder", "rightBorder", "topBorder", "bottomBorder"] {
+        let border = header
+            .descendants(fill)
+            .find(|&i| header.el(i).local == side)
+            .unwrap();
+        assert_eq!(header.el(border).attr_value("type"), Some("SOLID"));
+    }
+}

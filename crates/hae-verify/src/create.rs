@@ -101,10 +101,19 @@ fn header_xml() -> String {
          xmlns:hc=\"http://www.hancom.co.kr/hwpml/2011/core\" version=\"1.2\" secCnt=\"1\">\
          <hh:beginNum page=\"1\" footnote=\"1\" endnote=\"1\" pic=\"1\" tbl=\"1\" equation=\"1\"/>\
          <hh:refList><hh:fontfaces itemCnt=\"7\">{faces}</hh:fontfaces>\
-         <hh:borderFills itemCnt=\"1\"><hh:borderFill id=\"1\" threeD=\"0\" shadow=\"0\" \
+         <hh:borderFills itemCnt=\"2\"><hh:borderFill id=\"1\" threeD=\"0\" shadow=\"0\" \
          centerLine=\"NONE\" breakCellSeparateLine=\"0\">\
          <hh:slash type=\"NONE\" Crooked=\"0\" isCounter=\"0\"/>\
          <hh:backSlash type=\"NONE\" Crooked=\"0\" isCounter=\"0\"/>{edges}</hh:borderFill>\
+         <hh:borderFill id=\"2\" threeD=\"0\" shadow=\"0\" \
+         centerLine=\"NONE\" breakCellSeparateLine=\"0\">\
+         <hh:slash type=\"NONE\" Crooked=\"0\" isCounter=\"0\"/>\
+         <hh:backSlash type=\"NONE\" Crooked=\"0\" isCounter=\"0\"/>\
+         <hh:leftBorder type=\"SOLID\" width=\"0.12 mm\" color=\"#000000\"/>\
+         <hh:rightBorder type=\"SOLID\" width=\"0.12 mm\" color=\"#000000\"/>\
+         <hh:topBorder type=\"SOLID\" width=\"0.12 mm\" color=\"#000000\"/>\
+         <hh:bottomBorder type=\"SOLID\" width=\"0.12 mm\" color=\"#000000\"/>\
+         <hh:diagonal type=\"SOLID\" width=\"0.1 mm\" color=\"#000000\"/></hh:borderFill>\
          </hh:borderFills><hh:charProperties itemCnt=\"1\"><hh:charPr id=\"0\" height=\"1000\" \
          textColor=\"#000000\" shadeColor=\"none\" useFontSpace=\"0\" useKerning=\"0\" \
          symMark=\"NONE\" borderFillIDRef=\"1\"><hh:fontRef {zero}/><hh:ratio {hundred}/>\

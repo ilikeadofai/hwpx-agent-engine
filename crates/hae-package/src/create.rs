@@ -114,11 +114,20 @@ fn border_fills_xml() -> String {
     .map(|edge| format!("<hh:{edge} type=\"NONE\" width=\"0.1 mm\" color=\"#000000\"/>"))
     .collect();
     format!(
-        "<hh:borderFills itemCnt=\"1\"><hh:borderFill id=\"1\" threeD=\"0\" shadow=\"0\" \
+        "<hh:borderFills itemCnt=\"2\"><hh:borderFill id=\"1\" threeD=\"0\" shadow=\"0\" \
          centerLine=\"NONE\" breakCellSeparateLine=\"0\">\
          <hh:slash type=\"NONE\" Crooked=\"0\" isCounter=\"0\"/>\
          <hh:backSlash type=\"NONE\" Crooked=\"0\" isCounter=\"0\"/>{edges}\
-         </hh:borderFill></hh:borderFills>"
+         </hh:borderFill>\
+         <hh:borderFill id=\"2\" threeD=\"0\" shadow=\"0\" \
+         centerLine=\"NONE\" breakCellSeparateLine=\"0\">\
+         <hh:slash type=\"NONE\" Crooked=\"0\" isCounter=\"0\"/>\
+         <hh:backSlash type=\"NONE\" Crooked=\"0\" isCounter=\"0\"/>\
+         <hh:leftBorder type=\"SOLID\" width=\"0.12 mm\" color=\"#000000\"/>\
+         <hh:rightBorder type=\"SOLID\" width=\"0.12 mm\" color=\"#000000\"/>\
+         <hh:topBorder type=\"SOLID\" width=\"0.12 mm\" color=\"#000000\"/>\
+         <hh:bottomBorder type=\"SOLID\" width=\"0.12 mm\" color=\"#000000\"/>\
+         <hh:diagonal type=\"SOLID\" width=\"0.1 mm\" color=\"#000000\"/></hh:borderFill></hh:borderFills>"
     )
 }
 
