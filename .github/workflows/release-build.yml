@@ -15,6 +15,8 @@ on:
       - scripts/third_party_licenses.py
       - "packaging/**"
 
+# Actions are pinned by commit and images by digest, because people run what this builds:
+# a moved tag must not change the executables. Update the version comment with the pin.
 permissions:
   contents: read
 
@@ -35,12 +37,12 @@ jobs:
     timeout-minutes: 60
     # Debian 11 has glibc 2.31, so the result runs on distributions from about 2020 on.
     # The tag carries the compiler version pinned in rust-toolchain.toml.
-    container: rust:1.93.1-bullseye
+    container: rust:1.93.1-bullseye@sha256:fae8ebcb8eda28d37df2b965c87c15a572dac2b6d3893a72d6dea99d700d1786
     env:
       # Use the image's compiler as it is; do not download rustfmt and clippy.
       RUSTUP_TOOLCHAIN: "1.93.1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Build
         run: >
@@ -52,14 +54,14 @@ jobs:
           python3 scripts/package_release.py --target x86_64-unknown-linux-gnu
           --bin-dir target/x86_64-unknown-linux-gnu/release --out-dir dist --max-glibc 2.31
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: hae-linux-x86_64
           path: dist/
           if-no-files-found: error
 
       # The verify jobs take this file instead of checking out the repository.
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: smoke-script
           path: scripts/smoke_package.py
@@ -69,13 +71,18 @@ jobs:
     name: build windows-x86_64
     runs-on: windows-latest
     timeout-minutes: 60
+    env:
+      # Use this compiler without the rustfmt and clippy that rust-toolchain.toml adds.
+      RUSTUP_TOOLCHAIN: "1.93.1"
     steps:
       # Keep LF, so both packages carry the same text files and built-in data.
       - run: git config --global core.autocrlf false
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
-      - uses: dtolnay/rust-toolchain@1.93.1
+      # The runner image ships rustup, so no third-party action is needed.
+      - name: Install the pinned Rust
+        run: rustup toolchain install 1.93.1-x86_64-pc-windows-msvc --profile minimal --no-self-update
 
       # Link the C runtime statically, so no Visual C++ redistributable is needed.
       # package_release.py refuses executables that still import it.
@@ -91,7 +98,7 @@ jobs:
           python scripts/package_release.py --target x86_64-pc-windows-msvc
           --bin-dir target/x86_64-pc-windows-msvc/release --out-dir dist
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: hae-windows-x86_64
           path: dist/
@@ -109,17 +116,17 @@ jobs:
       matrix:
         include:
           - system: Debian 11 without Rust
-            image: python:3.12-slim-bullseye
+            image: python:3.12-slim-bullseye@sha256:411fa4dcfdce7e7a3057c45662beba9dcd4fa36b2e50a2bfcd6c9333e59bf0db
           - system: Debian 13 without Rust
-            image: python:3.13-slim-trixie
+            image: python:3.13-slim-trixie@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f
     container: ${{ matrix.image }}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: hae-linux-x86_64
           path: package
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: smoke-script
           path: smoke
@@ -134,12 +141,12 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: hae-windows-x86_64
           path: package
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: smoke-script
           path: smoke

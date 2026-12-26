@@ -140,5 +140,17 @@ class InstallSteps(unittest.TestCase):
                 self.assertGreaterEqual(request.count(".hwpx`"), 2, request)
 
 
+class Workflow(unittest.TestCase):
+    def test_build_inputs_are_pinned(self):
+        text = (pr.ROOT / ".github/workflows/release-build.yml").read_text(encoding="utf-8")
+        actions = re.findall(r"uses: (\S+)", text)
+        images = [i for i in re.findall(r"(?:container|image): (\S+)", text) if i != "${{"]
+        self.assertTrue(actions and images)
+        for action in actions:
+            self.assertRegex(action, r"^[\w./-]+@[0-9a-f]{40}$")
+        for image in images:
+            self.assertRegex(image, r"@sha256:[0-9a-f]{64}$")
+
+
 if __name__ == "__main__":
     unittest.main()
