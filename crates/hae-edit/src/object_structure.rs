@@ -8,41 +8,49 @@
 //! object XML itself comes from the dedicated builders, which never see a
 //! carrier, a splice plan or a node map.
 //!
-//! Insertion is restricted to top-level section paragraphs; a nested anchor
-//! (table cell, note, text box) is refused with an explicit reason instead of
-//! being silently advertised. `table.delete` removes only the requested
+//! A table goes on a new top-level carrier paragraph only. A picture or an
+//! equation may also go on a new carrier paragraph of a table cell, or `into`
+//! the empty paragraph of a cell, which keeps its nodeId. Headers, footers,
+//! notes and text boxes are refused with an explicit reason. `table.delete` removes only the requested
 //! `hp:tbl` outer bytes, preserving the carrier paragraph, the section
 //! properties, sibling content and every existing media entry.
-use crate::paragraph_structure::page_break_free_shape;
+use crate::paragraph_structure::{anchor_enclosing_table, page_break_free_shape, table_of};
 use crate::table::{gate, hp, unsupported};
 use crate::{
     equation_insert, image_insert, table_insert, CreatedNode, Draft, Intent, ObjectReport,
     ResourceChange,
 };
-use hae_diag::{Code, EngineError, Result, Stage};
+use hae_diag::{Code, Diagnostic, EngineError, Result, Stage};
 use hae_model::{
-    identity_paths, structural_children, Document, Kind, Node, NodeRemap, ObjectRemap,
-    StructureDelta,
+    identity_paths, structural_children, Kind, Node, NodeRemap, ObjectRemap, StructureDelta,
 };
 use hae_package::PackageState;
 use hae_xml::XmlDoc;
-use std::collections::BTreeSet;
+use serde_json::json;
+use std::{collections::BTreeSet, ops::Range};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Position {
     Before,
     After,
+    /// Inside the empty paragraph of a cell.
+    Into,
 }
 
 impl Position {
-    fn parse(s: &str) -> Result<Self> {
+    fn parse(s: &str, into: bool) -> Result<Self> {
         match s {
             "before" => Ok(Self::Before),
             "after" => Ok(Self::After),
+            "into" if into => Ok(Self::Into),
             _ => Err(EngineError::new(
                 Code::InvalidRequest,
                 Stage::Request,
-                "position must be \"before\" or \"after\"",
+                if into {
+                    "position must be \"before\", \"after\" or \"into\""
+                } else {
+                    "position must be \"before\" or \"after\""
+                },
             )),
         }
     }
@@ -50,6 +58,7 @@ impl Position {
         match self {
             Self::Before => "before",
             Self::After => "after",
+            Self::Into => "into",
         }
     }
 }
@@ -119,17 +128,72 @@ fn carrier(d: &XmlDoc, para: usize, object: &[u8], para_pr: Option<&str>) -> Res
     Ok(out)
 }
 
-/// Shared capability gate plus the position-dependent refusals that are not
-/// advertised (a `before` insert cannot cross the section-properties owner).
-fn check_carrier(doc: &Document, node: &Node, position: Position) -> Result<()> {
-    let xml = doc.doc_of(node);
-    if xml.el(node.el).parent != Some(xml.root()) {
-        return Err(unsupported(
-            "object_scope_unsupported",
-            "object insertion is supported only on top-level section paragraphs; \
-             nested (table cell, note, text box) anchors are unsupported",
-        ));
+/// Where one insert request goes, after every target-dependent refusal.
+struct Spot {
+    position: Position,
+    /// The addressed node: the anchor paragraph, or the cell for `into`.
+    target: Node,
+    /// The anchor paragraph, or the existing empty paragraph for `into`.
+    para: Node,
+}
+
+/// Resolve the target and run the shared capability gate plus the
+/// position-dependent refusals that are not advertised (a `before` insert
+/// cannot cross the section-properties owner).
+fn spot(d: &Draft, command: &str, target: &str, position: &str) -> Result<Spot> {
+    let position = Position::parse(position, command != "table.insert")?;
+    let kind = match position {
+        Position::Into => Kind::Cell,
+        _ => Kind::Paragraph,
+    };
+    let node = d.node(target, Some(kind))?;
+    if let Some(reason) = d.doc.object_insert_block_reason(command, &node) {
+        let message = match reason.as_str() {
+            "object_scope_unsupported" if command == "table.insert" => {
+                "a table can be inserted only next to a top-level section paragraph; \
+                 nested (table cell, note, text box) anchors are unsupported"
+            }
+            "object_scope_unsupported" => {
+                "a picture or an equation can be inserted only next to a section paragraph or \
+                 inside a cell of a body table; header, footer, note, text box and caption \
+                 anchors are unsupported"
+            }
+            "nested_cell" => "inserting into a cell of a nested table is unsupported",
+            "nested_table" => "inserting into a cell that holds a nested table is unsupported",
+            "cell_single_empty_paragraph_required" => {
+                "position \"into\" needs a cell whose only paragraph is empty; target one of \
+                 the cell's paragraphs with \"before\" or \"after\" instead"
+            }
+            "cell_layout_cache_before_run" => {
+                "the cell's empty paragraph has its layout cache before its run; target that \
+                 paragraph with \"before\" or \"after\" instead"
+            }
+            "paragraph_template_unsupported" => {
+                "the first run of the paragraph is missing or has no charPrIDRef"
+            }
+            r if r.starts_with("opaque_reference") => {
+                "the cell's paragraph is locked: content the engine does not know refers to it"
+            }
+            _ => "target does not satisfy the advertised source preconditions",
+        };
+        let e = unsupported(&reason, message).with_target(target);
+        return Err(if reason == "cell_single_empty_paragraph_required" {
+            let count = d.doc.children(&node.id);
+            let count = count.filter(|n| n.kind == Kind::Paragraph).count();
+            e.with_detail(json!({"paragraphCount": count}))
+        } else {
+            e
+        });
     }
+    let para = match position {
+        Position::Into => d
+            .doc
+            .empty_cell_paragraph(&node)
+            .cloned()
+            .ok_or_else(|| invariant("the empty cell paragraph has no node"))?,
+        _ => node.clone(),
+    };
+    let xml = d.doc.doc_of(&node);
     if position == Position::Before
         && std::iter::once(node.el)
             .chain(xml.descendants(node.el))
@@ -140,7 +204,86 @@ fn check_carrier(doc: &Document, node: &Node, position: Position) -> Result<()> 
             "inserting before the paragraph that owns the section properties is unsupported",
         ));
     }
-    Ok(())
+    Ok(Spot {
+        position,
+        target: node,
+        para,
+    })
+}
+
+fn invariant(message: &str) -> EngineError {
+    EngineError::new(Code::StateInvariantError, Stage::Apply, message)
+}
+
+/// Warn when an object is wider than the inside of its cell. The request is
+/// kept as it is: neither the object nor the cell is resized.
+fn warn_if_wider_than_cell(d: &mut Draft, spot: &Spot, width: u32) {
+    let xml = d.doc.doc_of(&spot.para);
+    let up = |name: &str| xml.ancestors(spot.para.el).find(|&i| hp(xml, i, name));
+    let (Some(cell), Some(table)) = (up("tc"), up("tbl")) else {
+        return;
+    };
+    let value = |parent: usize, name: &str, attr: &str| {
+        let el = xml.el(parent).children.iter().find(|&&c| hp(xml, c, name));
+        el.and_then(|&c| xml.el(c).attr_value(attr)?.parse::<u32>().ok())
+    };
+    let Some(cell_width) = value(cell, "cellSz", "width").filter(|&w| w > 0) else {
+        return;
+    };
+    let own = xml.el(cell).attr_value("hasMargin") == Some("1");
+    let (owner, name) = if own {
+        (cell, "cellMargin")
+    } else {
+        (table, "inMargin")
+    };
+    let left = value(owner, name, "left").unwrap_or(0);
+    let right = value(owner, name, "right").unwrap_or(0);
+    let available = cell_width.saturating_sub(left).saturating_sub(right);
+    if width <= available {
+        return;
+    }
+    let warning = Diagnostic::error(
+        Code::ObjectWiderThanCell,
+        Stage::Apply,
+        format!(
+            "the object is {width} HWPUNIT wide but the cell has room for {available}; \
+             neither was resized"
+        ),
+    )
+    .with_target(&spot.target.id)
+    .with_detail(json!({
+        "width": width,
+        "availableWidth": available,
+        "cellWidth": cell_width,
+        "marginLeft": left,
+        "marginRight": right,
+        "marginSource": if own { "cell" } else { "table" },
+    }));
+    d.diags.push(warning);
+}
+
+/// The splice that puts `object` first in the first run of an empty paragraph,
+/// and the structural position it gets there.
+fn into_run(d: &XmlDoc, para: usize, object: Vec<u8>) -> Result<(Range<usize>, Vec<u8>, usize)> {
+    let run = d.el(para).children.iter().copied();
+    let run = run
+        .clone()
+        .find(|&c| hp(d, c, "run"))
+        .ok_or_else(|| invariant("the empty cell paragraph has no run"))?;
+    let start = d.el(run).start.clone();
+    let index = structural_children(d, para)
+        .iter()
+        .filter(|&&c| d.el(c).start.start < start.start)
+        .count();
+    Ok(if d.el(run).end.is_some() {
+        (start.end..start.end, object, index)
+    } else {
+        // Self-closing run: `/>` becomes `>`, the object and an end tag.
+        let mut bytes = b">".to_vec();
+        bytes.extend_from_slice(&object);
+        bytes.extend_from_slice(format!("</{}>", d.el(run).qname).as_bytes());
+        (start.end - 2..start.end, bytes, index)
+    })
 }
 
 fn unauthorized_creation(path: &[usize], kind: Kind) -> EngineError {
@@ -161,27 +304,36 @@ fn unauthorized_creation(path: &[usize], kind: Kind) -> EngineError {
 fn insert_object(
     d: &mut Draft,
     command: &str,
-    node: &Node,
-    position: Position,
+    spot: &Spot,
     object_kind: Kind,
     object: Vec<u8>,
     state: PackageState,
     resources: Vec<ResourceChange>,
     para_pr: Option<String>,
 ) -> Result<()> {
+    let (node, position) = (&spot.para, spot.position);
     let xml = d.doc.doc_of(node).clone();
-    let place = place(&xml, node.el)?;
-    let blob = carrier(&xml, node.el, &object, para_pr.as_deref())?;
-    let at = match position {
-        Position::Before => xml.el(node.el).outer().start,
-        Position::After => xml.el(node.el).outer().end,
+    // The container whose children move, the new child's position in it, and
+    // the number of children it had.
+    let (cut, scope, first, count) = if position == Position::Into {
+        let (range, bytes, index) = into_run(&xml, node.el, object)?;
+        let count = structural_children(&xml, node.el).len();
+        let scope = hae_model::stable_path(&xml, node.el);
+        ((range, bytes), scope, index, count)
+    } else {
+        let place = place(&xml, node.el)?;
+        let blob = carrier(&xml, node.el, &object, para_pr.as_deref())?;
+        let at = match position {
+            Position::Before => xml.el(node.el).outer().start,
+            _ => xml.el(node.el).outer().end,
+        };
+        let first = place.index + usize::from(position == Position::After);
+        ((at..at, blob), place.scope, first, place.children.len())
     };
-    let first = place.index + usize::from(position == Position::After);
-    let scope = place.scope.clone();
-    let children: Vec<Option<usize>> = (0..place.children.len())
+    let children: Vec<Option<usize>> = (0..count)
         .map(|p| Some(if p >= first { p + 1 } else { p }))
         .collect();
-    let new = xml.splice(vec![(at..at, blob)], d.opts())?;
+    let new = xml.splice(vec![cut], d.opts())?;
     // Declare exactly the new identity elements: everything in the spliced
     // entry that an old node does not map onto.
     let mut change = ObjectRemap {
@@ -199,13 +351,16 @@ fn insert_object(
         .filter_map(|n| change.map(&d.doc.stable_path_of(n)))
         .collect();
     // The declaration must not widen the model gate. The only new identity
-    // elements allowed are the carrier paragraph, exactly one object of the
-    // declared kind directly below it, and — for a table only — the cells and
-    // their paragraphs below that root table. A nested picture/equation, a
+    // elements allowed are the carrier paragraph (none for `into`, which reuses
+    // one), exactly one object of the declared kind directly below it, and —
+    // for a table only — the cells and their paragraphs below that root table. A nested picture/equation, a
     // second object, a section or an opaque element is an internal invariant
     // failure, never an authorized creation.
+    let into = position == Position::Into;
     let mut carrier_path = scope.clone();
-    carrier_path.push(first);
+    if !into {
+        carrier_path.push(first);
+    }
     let depth = carrier_path.len();
     let table_nesting = object_kind == Kind::Table;
     let mut created: Vec<(Vec<usize>, Kind)> = Vec::new();
@@ -217,7 +372,7 @@ fn insert_object(
         if !path.starts_with(&carrier_path) {
             return Err(unauthorized_creation(&path, kind));
         }
-        let is_carrier = path.len() == depth && kind == Kind::Paragraph;
+        let is_carrier = !into && path.len() == depth && kind == Kind::Paragraph;
         let is_object = path.len() == depth + 1 && kind == object_kind;
         if is_carrier {
             // The carrier paragraph itself.
@@ -241,9 +396,20 @@ fn insert_object(
         ));
     }
     change.created = created;
-    d.anchor(node);
+    let in_table = table_of(d, node);
+    if in_table.is_none() {
+        d.anchor(node);
+    }
     let delta =
         d.commit_node_change_state(&node.entry, &new, state, &NodeRemap::Objects(change))?;
+    if let Some(table) = in_table {
+        // The cell can grow: same cache rule as a new cell paragraph.
+        anchor_enclosing_table(d, &table)?;
+    }
+    let mut changed = vec![spot.target.id.clone()];
+    if into {
+        changed.push(node.id.clone());
+    }
     // An inserted object changes the textual preview even when it holds no
     // `hp:t` (its presence moves text), so PrvText is reported stale.
     report(
@@ -252,7 +418,7 @@ fn insert_object(
         node,
         Some(position),
         delta,
-        vec![node.id.clone()],
+        changed,
         scope,
         resources,
         true,
@@ -299,6 +465,7 @@ fn report(
         command: command.into(),
         entry: node.entry.clone(),
         position: position.map(Position::as_str),
+        carrier: (position == Some(Position::Into)).then(|| node.id.clone()),
         created,
         removed: delta.removed,
     });
@@ -324,11 +491,9 @@ pub(crate) fn insert_table(
     cells: &[Vec<String>],
     style: &table_insert::TableStyle,
 ) -> Result<()> {
-    let position = Position::parse(position)?;
-    let node = d.node(target, Some(Kind::Paragraph))?;
-    gate(d.doc.object_insert_block_reason(&node))?;
-    check_carrier(&d.doc, &node, position)?;
-    let xml = d.doc.doc_of(&node).clone();
+    let spot = spot(d, command, target, position)?;
+    let node = &spot.para;
+    let xml = d.doc.doc_of(node).clone();
     // Before anything that reads or clones the package state.
     let para_pr = page_break_free_shape(d, &xml, node.el)?;
     let built = table_insert::build_styled(
@@ -351,8 +516,7 @@ pub(crate) fn insert_table(
     insert_object(
         d,
         command,
-        &node,
-        position,
+        &spot,
         Kind::Table,
         built.bytes,
         d.doc.state.clone(),
@@ -361,7 +525,8 @@ pub(crate) fn insert_table(
     )
 }
 
-/// `equation.insert`: one native equation on a new carrier paragraph.
+/// `equation.insert`: one native equation on a new carrier paragraph or `into`
+/// an empty cell.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn insert_equation(
     d: &mut Draft,
@@ -372,22 +537,24 @@ pub(crate) fn insert_equation(
     width: u32,
     height: u32,
 ) -> Result<()> {
-    let position = Position::parse(position)?;
-    let node = d.node(target, Some(Kind::Paragraph))?;
-    gate(d.doc.object_insert_block_reason(&node))?;
-    check_carrier(&d.doc, &node, position)?;
-    let xml = d.doc.doc_of(&node).clone();
-    let para_pr = page_break_free_shape(d, &xml, node.el)?;
+    let spot = spot(d, command, target, position)?;
+    let node = &spot.para;
+    let xml = d.doc.doc_of(node).clone();
+    let para_pr = match spot.position {
+        // The existing paragraph keeps its own shape.
+        Position::Into => None,
+        _ => page_break_free_shape(d, &xml, node.el)?,
+    };
     let object = equation_insert::build(&d.doc.state, &xml, node.el, script, width, height)?;
     // A font-command prefix is a warning about how the native script lexer
     // will read the token; it never rewrites or rejects the request. Pushing
     // it only after the object was built keeps a rejected insert error-only.
     d.diags.extend(crate::equation_script::diagnostics(script));
+    warn_if_wider_than_cell(d, &spot, width);
     insert_object(
         d,
         command,
-        &node,
-        position,
+        &spot,
         Kind::Equation,
         object,
         d.doc.state.clone(),
@@ -396,8 +563,8 @@ pub(crate) fn insert_equation(
     )
 }
 
-/// `image.insert`: one picture on a new carrier paragraph plus a new media
-/// entry and manifest item (existing media is never modified).
+/// `image.insert`: one picture on a new carrier paragraph or `into` an empty
+/// cell, plus a new media entry and manifest item (existing media is never modified).
 pub(crate) fn insert_image(
     d: &mut Draft,
     command: &str,
@@ -407,12 +574,14 @@ pub(crate) fn insert_image(
     width: u32,
     height: u32,
 ) -> Result<()> {
-    let position = Position::parse(position)?;
-    let node = d.node(target, Some(Kind::Paragraph))?;
-    gate(d.doc.object_insert_block_reason(&node))?;
-    check_carrier(&d.doc, &node, position)?;
-    let xml = d.doc.doc_of(&node).clone();
-    let para_pr = page_break_free_shape(d, &xml, node.el)?;
+    let spot = spot(d, command, target, position)?;
+    let node = &spot.para;
+    let xml = d.doc.doc_of(node).clone();
+    let para_pr = match spot.position {
+        // The existing paragraph keeps its own shape.
+        Position::Into => None,
+        _ => page_break_free_shape(d, &xml, node.el)?,
+    };
     let mut state = d.doc.state.clone();
     let object = image_insert::prepare(
         &mut state,
@@ -423,6 +592,7 @@ pub(crate) fn insert_image(
         height,
         &d.doc.limits,
     )?;
+    warn_if_wider_than_cell(d, &spot, width);
     let mut resources = Vec::new();
     if let Some(id) = binary_item_id(&object) {
         resources.push(ResourceChange {
@@ -439,8 +609,7 @@ pub(crate) fn insert_image(
     insert_object(
         d,
         command,
-        &node,
-        position,
+        &spot,
         Kind::Picture,
         object,
         state,

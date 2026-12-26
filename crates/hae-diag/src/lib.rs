@@ -13,7 +13,7 @@ macro_rules! codes {
 
         impl Code {
             /// All codes in table order.
-            pub const ALL: [Code; 38] = [ $( Code::$variant, )* ];
+            pub const ALL: [Code; 39] = [ $( Code::$variant, )* ];
 
             /// The wire string of the code.
             pub fn as_str(self) -> &'static str {
@@ -64,6 +64,7 @@ codes! {
     MatchesSkipped => "MATCHES_SKIPPED", Some("0.2 §7-2"), true;
     FormFillSkipped => "FORM_FILL_SKIPPED", None, true;
     EquationFontPrefixAmbiguous => "EQUATION_FONT_PREFIX_AMBIGUOUS", None, true;
+    ObjectWiderThanCell => "OBJECT_WIDER_THAN_CELL", None, true;
     RendererUnavailable => "RENDERER_UNAVAILABLE", Some("§9"), false;
     PreviewPageLimit => "PREVIEW_PAGE_LIMIT", Some("§10"), true;
     InvalidRequest => "INVALID_REQUEST", None, false;
@@ -322,7 +323,7 @@ mod tests {
     use super::*;
     use std::collections::BTreeSet;
 
-    const DOC_CODES: [&str; 38] = [
+    const DOC_CODES: [&str; 39] = [
         "PACKAGE_REJECTED",
         "RESOURCE_LIMIT",
         "STATE_INVARIANT_ERROR",
@@ -353,6 +354,7 @@ mod tests {
         "MATCHES_SKIPPED",
         "FORM_FILL_SKIPPED",
         "EQUATION_FONT_PREFIX_AMBIGUOUS",
+        "OBJECT_WIDER_THAN_CELL",
         "RENDERER_UNAVAILABLE",
         "PREVIEW_PAGE_LIMIT",
         "INVALID_REQUEST",
@@ -404,6 +406,7 @@ mod tests {
                 Code::MatchesSkipped,
                 Code::FormFillSkipped,
                 Code::EquationFontPrefixAmbiguous,
+                Code::ObjectWiderThanCell,
                 Code::PreviewPageLimit
             ]
         );

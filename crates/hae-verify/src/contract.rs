@@ -333,8 +333,9 @@ pub enum VerifyOperation {
     /// Remove only the table at `path`'s XML subtree (0.4 object creation).
     #[serde(rename = "table.delete")]
     TableDelete { entry: String, path: Vec<usize> },
-    /// Insert one picture on a new carrier paragraph plus its new media and
-    /// manifest item (0.4). `bytes` are the frozen request image bytes.
+    /// Insert one picture on a new carrier paragraph, or `into` the empty
+    /// paragraph of the cell at `path`, plus its new media and manifest item
+    /// (0.4). `bytes` are the frozen request image bytes.
     #[serde(rename = "image.insert")]
     ImageInsert {
         entry: String,
@@ -344,7 +345,8 @@ pub enum VerifyOperation {
         width: u32,
         height: u32,
     },
-    /// Insert one native equation on a new carrier paragraph (0.4).
+    /// Insert one native equation on a new carrier paragraph, or `into` the
+    /// empty paragraph of the cell at `path` (0.4).
     #[serde(rename = "equation.insert")]
     EquationInsert {
         entry: String,

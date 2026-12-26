@@ -13,7 +13,7 @@ use crate::{
 };
 use hae_diag::{Limits, Result};
 use hae_package::PackageState;
-use hae_xml::XmlDoc;
+use hae_xml::{Item, XmlDoc};
 
 /// Verifier-owned child-position remapping, used to follow requests that
 /// address paragraphs moved by an earlier object step of the same batch.
@@ -38,10 +38,13 @@ impl Remap {
 
 pub(crate) struct Outcome {
     pub remap: Remap,
-    /// Stable path of the first new paragraph after an insertion.
-    pub first_new: Option<Vec<usize>>,
+    /// Stable path of the paragraph that holds the new object: a new one, or
+    /// the existing cell paragraph for `into`.
+    pub holder: Option<Vec<usize>>,
     /// Element index of the paragraph whose cache must clear from its ordinal.
     pub anchor_el: usize,
+    /// Stable path of the body table whose cell received the object.
+    pub inside_table: Option<Vec<usize>>,
     /// Paragraph text appeared or vanished: `PrvText` is stale.
     pub text_changed: bool,
 }
@@ -63,13 +66,98 @@ fn place(d: &XmlDoc, p: usize) -> Result<(Vec<usize>, usize, Vec<usize>)> {
     Ok((crate::stable_path(d, parent), index, siblings))
 }
 
-fn top_level_paragraph(d: &XmlDoc, p: usize) -> Result<()> {
-    if !hp(d.el(p), "p") || d.el(p).parent != Some(d.root()) {
-        return Err(unsupported(
-            "object insertion is supported only on top-level section paragraphs",
-        ));
+/// The body table holding cell `tc`, when an object may go inside that cell:
+/// the table hangs on a section paragraph and the cell holds no table itself.
+fn cell_table(d: &XmlDoc, tc: usize) -> Result<usize> {
+    let mut table = None;
+    for i in d.ancestors(tc) {
+        let e = d.el(i);
+        if hp(e, "tc") {
+            return Err(unsupported("object target is a cell of a nested table"));
+        }
+        if hp(e, "tbl") && table.is_none() {
+            table = Some(i);
+        }
+        if hp(e, "p") {
+            if e.parent != Some(d.root()) {
+                return Err(unsupported("object target table is outside the body"));
+            }
+            break;
+        }
     }
-    Ok(())
+    if d.descendants(tc).any(|i| hp(d.el(i), "tbl")) {
+        return Err(unsupported("object target cell holds a nested table"));
+    }
+    table.ok_or_else(|| unsupported("object target cell has no table"))
+}
+
+/// Table of an anchor paragraph; `None` for a section paragraph. Every other
+/// container is refused, and a new table never goes inside a cell.
+fn anchor_table(d: &XmlDoc, p: usize, new_table: bool) -> Result<Option<usize>> {
+    if !hp(d.el(p), "p") {
+        return Err(unsupported("object anchor is not a paragraph"));
+    }
+    let parent = d.el(p).parent;
+    if parent == Some(d.root()) {
+        return Ok(None);
+    }
+    let cell = parent
+        .filter(|&l| hp(d.el(l), "subList"))
+        .and_then(|l| d.el(l).parent)
+        .filter(|&c| hp(d.el(c), "tc") && !new_table)
+        .ok_or_else(|| unsupported("object anchor is neither a section nor a cell paragraph"))?;
+    cell_table(d, cell).map(Some)
+}
+
+/// The first run of the single paragraph of cell `tc`, which must show nothing:
+/// the paragraph holds runs and layout caches only, the runs empty `t` only.
+fn vacant_run(d: &XmlDoc, tc: usize) -> Result<(usize, usize)> {
+    let taken = || fail("the cell does not consist of one empty paragraph");
+    if !hp(d.el(tc), "tc") {
+        return Err(fail("object target for \"into\" is not a cell"));
+    }
+    let lists = d.el(tc).children.iter().copied();
+    let lists: Vec<usize> = lists.filter(|&c| hp(d.el(c), "subList")).collect();
+    let [list] = lists[..] else {
+        return Err(taken());
+    };
+    let [p] = d.el(list).children[..] else {
+        return Err(taken());
+    };
+    if !hp(d.el(p), "p") {
+        return Err(taken());
+    }
+    for i in std::iter::once(p).chain(d.descendants(p)) {
+        let e = d.el(i);
+        let parent = e.parent.map(|q| d.el(q).local.as_str());
+        let expected = i == p
+            || matches!(
+                (parent, e.local.as_str()),
+                (Some("p"), "run" | "linesegarray") | (Some("run"), "t")
+            )
+            || parent == Some("linesegarray");
+        if !hp(e, e.local.as_str()) || !expected || (e.local == "t" && !e.items.is_empty()) {
+            return Err(taken());
+        }
+        for item in &e.items {
+            match item {
+                Item::Element(_) => {}
+                Item::Text { text, .. } if text.trim().is_empty() => {}
+                _ if e.local == "linesegarray" || e.local == "lineseg" => {}
+                _ => return Err(taken()),
+            }
+        }
+    }
+    let run = d.el(p).children.iter().copied();
+    let mut runs = run.filter(|&c| hp(d.el(c), "run"));
+    let run = runs
+        .next()
+        .ok_or_else(|| unsupported("the empty cell paragraph has no run"))?;
+    // Removing an earlier cache would move the object within the paragraph.
+    if d.el(p).children[0] != run {
+        return Err(unsupported("a layout cache precedes the empty run"));
+    }
+    Ok((p, run))
 }
 
 /// New carrier paragraph bytes: the target's start tag without its `id`, the
@@ -123,10 +211,19 @@ fn insert(
         | Op::ImageInsert { position, .. } => position.as_str(),
         _ => return Err(fail("not an object insert operation")),
     };
-    if position != "before" && position != "after" {
-        return Err(fail("position must be before or after"));
+    let new_table = matches!(op, Op::TableInsert { .. });
+    let into = position == "into" && !new_table;
+    if position != "before" && position != "after" && !into {
+        return Err(fail("position is not valid for this insert"));
     }
-    top_level_paragraph(d, target)?;
+    let (table, vacant) = if into {
+        let vacant = vacant_run(d, target)?;
+        (Some(cell_table(d, target)?), Some(vacant))
+    } else {
+        (anchor_table(d, target, new_table)?, None)
+    };
+    // From here on `target` is the paragraph beside or inside which to insert.
+    let target = vacant.map_or(target, |(p, _)| p);
     if position == "before"
         && std::iter::once(target)
             .chain(d.descendants(target))
@@ -137,7 +234,12 @@ fn insert(
         ));
     }
     // Derived first: a styled table allocates further shapes after this one.
-    let shape = crate::format::created_shape(state, info, d, target, false, limits)?;
+    // `into` creates no paragraph, so it needs no shape either.
+    let shape = if into {
+        None
+    } else {
+        crate::format::created_shape(state, info, d, target, false, limits)?
+    };
     let object = match op {
         Op::TableInsert {
             rows,
@@ -173,6 +275,10 @@ fn insert(
         } => image_insert::check(state, d, target, bytes, *width, *height, limits)?,
         _ => return Err(fail("not an object insert operation")),
     };
+    let inside_table = table.map(|t| crate::stable_path(d, t));
+    if let Some((p, run)) = vacant {
+        return fill(state, entry, d, p, run, &object, inside_table);
+    }
     let (scope, index, siblings) = place(d, target)?;
     let blob = carrier(d, target, &object, shape.as_deref())?;
     let at = if position == "before" {
@@ -193,9 +299,55 @@ fn insert(
             scope,
             children: children_map,
         },
-        first_new: Some(first_new),
+        holder: Some(first_new),
         anchor_el: target,
+        inside_table,
         // An inserted object changes the textual preview even without `hp:t`.
+        text_changed: true,
+    })
+}
+
+/// Expected change for `into`: the object becomes the first child of `run`, the
+/// first run of the empty paragraph `p`; everything else stays.
+fn fill(
+    state: &mut PackageState,
+    entry: &str,
+    d: &XmlDoc,
+    p: usize,
+    run: usize,
+    object: &[u8],
+    inside_table: Option<Vec<usize>>,
+) -> Result<Outcome> {
+    let element = d.raw(d.el(run).outer());
+    let open = d.el(run).start.len();
+    let filled = match d.el(run).end {
+        Some(_) => [&element[..open], object, &element[open..]].concat(),
+        None => {
+            let tag = element
+                .strip_suffix(b"/>")
+                .ok_or_else(|| fail("empty run is not self-closing"))?;
+            let end = format!("</{}>", d.el(run).qname);
+            [tag, b">", object, end.as_bytes()].concat()
+        }
+    };
+    // Layout caches are the only structural children an empty paragraph has.
+    let old = children(d, p);
+    let here = d.el(run).start.start;
+    let map = old
+        .iter()
+        .enumerate()
+        .map(|(i, &c)| Some(i + usize::from(d.el(c).start.start > here)))
+        .collect();
+    let scope = crate::stable_path(d, p);
+    change(state, entry, d, vec![(d.el(run).outer(), filled)])?;
+    Ok(Outcome {
+        remap: Remap {
+            scope: scope.clone(),
+            children: map,
+        },
+        holder: Some(scope),
+        anchor_el: p,
+        inside_table,
         text_changed: true,
     })
 }
@@ -234,8 +386,9 @@ fn delete(state: &mut PackageState, entry: &str, d: &XmlDoc, target: usize) -> R
             scope,
             children: children_map,
         },
-        first_new: None,
+        holder: None,
         anchor_el: carrier,
+        inside_table: None,
         // A removed table changes the textual preview even with no cell text.
         text_changed: true,
     })

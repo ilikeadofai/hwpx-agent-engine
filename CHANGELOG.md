@@ -9,6 +9,10 @@
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-26
+
+한컴오피스에서 열어 보는 확인은 1.0 전으로 미뤘다.
+
 명령 수는 69개다(0.5.0은 67개).
 
 ### 추가
@@ -20,6 +24,14 @@
   거절한다. 한 번에 새 칸 1,024개까지다(`split_too_many_cells`).
 - 결과의 `cellSpans`: 병합·분할 단계마다 남은 칸, 생긴 노드, 사라진 노드, 옮긴 문단.
 - `element.query`의 `edits`에 표의 `cell.merge`, 셀의 `cell.split`.
+- `image.insert`·`equation.insert`를 표 셀 안에서 쓸 수 있다. 셀 문단을 대상으로 `before`·`after`를 주면
+  그 셀에 새 문단을 만들고, 셀을 대상으로 `position:"into"`를 주면 셀의 빈 문단 안에 넣는다. `into`는
+  문단을 늘리지 않고 원래 `nodeId`를 유지하며, 담은 문단을 `objects[].carrier`로 알린다. 병합된 셀도 된다.
+  셀에 빈 문단 하나만 있지 않으면 `cell_single_empty_paragraph_required`로 거절한다. `table.insert`는
+  전처럼 구역 문단 옆에만 넣는다.
+- 진단 `OBJECT_WIDER_THAN_CELL`(경고): 셀에 넣은 개체가 셀 안쪽 너비보다 넓을 때 들어갈 수 있는 너비를
+  알린다. 크기는 바꾸지 않는다.
+- `element.query`의 `edits`: 셀에도 `image.insert`·`equation.insert`가 나온다.
 
 ### 변경
 
@@ -29,6 +41,12 @@
   그대로 오류다.
 - 큰 표의 셀 조회가 셀 수의 제곱으로 느려지지 않는다. 셀 3,005개 조회가 개발 빌드에서 50초에서
   0.11초로 줄었다.
+
+### 수정
+
+- `table.insert`·`image.insert`·`equation.insert`: 첫 run에 `charPrIDRef`가 없는 문단을 `element.query`가
+  가능하다고 알리던 것을 고쳤다. 실행은 전에도 거절했으며, 사유가 `object_template_unsupported`에서
+  `paragraph_template_unsupported`로 바뀌었다.
 
 ### 알려진 한계
 

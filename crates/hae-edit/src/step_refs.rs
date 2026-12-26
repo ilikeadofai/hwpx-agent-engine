@@ -19,7 +19,8 @@ pub enum StepSelector {
     Table,
     Equation,
     Picture,
-    /// The new paragraph that holds an inserted object.
+    /// The paragraph that holds an inserted object: the new one, or the reused
+    /// cell paragraph of `position: "into"`.
     Carrier,
     Cell {
         row: usize,
@@ -219,17 +220,17 @@ impl StepLog {
         let bad = |reason: &str, message: String| {
             step_reference_error(Code::InvalidArgument, reason, r.op, &r.text, message)
         };
-        let (command, created): (&str, &[CreatedNode]) = if let Some(p) = d.paragraph
-            [self.range(step, 0)]
+        let (command, created, reused): (&str, &[CreatedNode], Option<&String>) = if let Some(p) = d
+            .paragraph[self.range(step, 0)]
         .iter()
         .find(|p| p.command == "paragraph.insert")
         {
-            (&p.command, &p.created)
+            (&p.command, &p.created, None)
         } else if let Some(o) = d.objects[self.range(step, 1)]
             .iter()
             .find(|o| o.command != "table.delete")
         {
-            (&o.command, &o.created)
+            (&o.command, &o.created, o.carrier.as_ref())
         } else {
             return Err(bad(
                 "step_reference_kind",
@@ -262,7 +263,7 @@ impl StepLog {
         };
         let node = match r.selector {
             StepSelector::Paragraph(i) => created.get(i),
-            // Document order: the carrier precedes the object and its cells.
+            // Document order: a new carrier precedes the object and its cells.
             StepSelector::Carrier => created.first(),
             StepSelector::Table => of_kind(Kind::Table).next(),
             StepSelector::Equation => of_kind(Kind::Equation).next(),
@@ -277,7 +278,12 @@ impl StepLog {
                 })
             }
         };
-        let Some(node) = node else {
+        let id = node.map(|c| &c.node_id);
+        let id = match r.selector {
+            StepSelector::Carrier => reused.or(id),
+            _ => id,
+        };
+        let Some(id) = id else {
             let size = match r.selector {
                 StepSelector::Paragraph(_) => format!("{} paragraphs", created.len()),
                 _ => {
@@ -296,9 +302,9 @@ impl StepLog {
                 format!("is outside what step {step} ({command}) created: {size} (0-based)"),
             ));
         };
-        if d.doc.node(&node.node_id).is_none() {
+        if d.doc.node(id).is_none() {
             let by = self
-                .removed_by(d, step, &node.node_id)
+                .removed_by(d, step, id)
                 .map_or(String::new(), |op| format!(" by step {op}"));
             return Err(step_reference_error(
                 Code::TargetNotFound,
@@ -308,7 +314,7 @@ impl StepLog {
                 format!("names an element of step {step} that was deleted{by}"),
             ));
         }
-        Ok(node.node_id.clone())
+        Ok(id.clone())
     }
 }
 

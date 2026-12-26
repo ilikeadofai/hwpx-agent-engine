@@ -34,6 +34,7 @@
 | FONT_ALREADY_SET | 추가 | 1 | (안내, severity=info) text.format의 props.font 요청이 아무것도 바꾸지 않음. detail.range, detail.fontLanguages(그 글꼴이 있는 언어), detail.fontLanguagesUnchanged(없는 언어) |
 | FORM_FILL_SKIPPED | 추가 | 1 | (경고) form.fill이 strict:false에서 채우지 못한 라벨이 있음. detail.count와 detail.skipped[]({label, reason, detail?}) 참고 |
 | EQUATION_FONT_PREFIX_AMBIGUOUS | 추가 | 1 | (경고) HWP 수식 스크립트의 정확한 대소문자 `rm`·`RM`·`it`·`IT`·`bold`·`BOLD`가 ASCII 영숫자에 바로 붙어 있어 고정된 rhwp 0.8.7 HWP 수식 렉서가 글꼴 명령으로 소비함. 토큰 시작은 이전 글자가 아니라 네이티브 상위 토큰 경계로 판정한다: 숫자 토큰 뒤의 `1RMS`는 `RM`+`S`로 경고하지만, 한 명령 실행 안의 숫자인 `x1RMS`·`1e3RMS`는 경고하지 않는다. `equation.insert`·`equation.setScript`·`equation.measure`가 같은 판정을 내며 스크립트를 바꾸거나 거절하지 않음. detail: command, offset(코드포인트), utf8Offset, next, occurrenceCount, occurrences[≤8]{command, offset, end, utf8Offset, utf8End, next, remainder(≤24자), remainderTruncated}, occurrencesTruncated, scriptCodePoints, scannedCodePoints(≤65536), scanTruncated |
+| OBJECT_WIDER_THAN_CELL | 추가 | 1 | (경고) 표 셀에 넣은 그림·수식의 `width`가 셀 안쪽 너비보다 큼. 개체도 셀도 크기를 바꾸지 않고 그대로 넣음. detail: width, availableWidth(셀 너비 − 좌우 여백), cellWidth, marginLeft, marginRight, marginSource(`cell`=셀 자체 여백 hasMargin=1, `table`=표의 inMargin). 문단 여백은 계산에 넣지 않음 |
 | RENDERER_UNAVAILABLE | §9 | 3 | 렌더러 없음·격리 미검증. 단계 1·2는 항상 이 코드 |
 | PREVIEW_PAGE_LIMIT | §10 | 3 | (경고) 100쪽 초과로 partial |
 | INVALID_REQUEST | 추가 | 1 | 요청 형식 오류·정의되지 않은 속성 |
@@ -303,3 +304,18 @@ JSONL·MCP 응답이 4 MiB를 넘을 때의 `RESOURCE_LIMIT` 진단입니다. `d
 | `TARGET_NOT_FOUND` | `step_reference_deleted` | 가리킨 요소를 중간 단계가 지움 |
 
 참조는 맞지만 명령이 다른 종류를 요구하면 그 명령의 기존 사유(`wrong_kind`, `form_scope` 등)로 거절합니다.
+
+## 셀 안 그림·수식 삽입의 거절 사유
+
+`image.insert`·`equation.insert`가 돌려주는 `UNSUPPORTED`의 reason이다. `element.query`의 `edits`도 같은 값을 쓴다.
+
+| reason | 뜻 |
+|---|---|
+| `object_scope_unsupported` | 구역 문단도 본문 표의 셀 문단도 아님(머리말·꼬리말·각주·글상자·캡션과 그 안의 표). `table.insert`는 셀 문단도 이 사유로 거절 |
+| `nested_cell` | 다른 셀 안에 든 표의 셀 |
+| `nested_table` | 안에 표가 들어 있는 셀 |
+| `cell_single_empty_paragraph_required` | `position: "into"`인데 셀이 빈 문단 하나로 되어 있지 않음. detail.paragraphCount |
+| `cell_layout_cache_before_run` | `into`인데 셀의 빈 문단에서 `hp:linesegarray`가 첫 run보다 앞에 있음. 그 문단에 `before`·`after`를 쓰면 됨 |
+| `paragraph_template_unsupported` | `before`·`after`의 대상 문단에 run이 없거나 **첫** run에 `charPrIDRef`가 없음. 구역 문단과 `table.insert`도 같음 |
+| `opaque_reference:…` | 대상 문단, 또는 `into`가 다시 쓰는 셀의 빈 문단을 엔진이 모르는 내용이 참조해 잠김 |
+| `wrong_kind` | `into`에 문단을, `before`·`after`에 셀을 지정함 |

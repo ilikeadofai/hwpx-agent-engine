@@ -64,8 +64,9 @@ fn creates(op: &VerifyOperation, selector: CreatedSelector) -> bool {
     }
 }
 
-/// Stable path of `selector`, given the first new paragraph in the expected
-/// document right after the creating operation.
+/// Stable path of `selector`, given the first new paragraph (for an object put
+/// `into` a cell: the paragraph that received it) in the expected document
+/// right after the creating operation.
 fn locate(doc: &XmlDoc, first: &[usize], selector: CreatedSelector) -> Result<Vec<usize>> {
     use CreatedSelector as S;
     let nth = |path: &mut Vec<usize>, name: &str, n: usize| -> Result<()> {

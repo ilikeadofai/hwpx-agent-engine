@@ -571,26 +571,8 @@ fn verify_inner(
                         remap_anchors(&mut anchors, entry, |p| outcome.remap.map(p));
                     }
                     Some(table) => {
-                        // A cell paragraph can change the cell's height: the
-                        // table is re-anchored exactly like a table structure
-                        // edit, and earlier anchors below it are void.
-                        if let Some(slot) = anchors.get_mut(entry) {
-                            let n = table.len();
-                            slot.1.retain(|p| !(p.len() > n && p[..n] == table[..]));
-                        }
-                        let new_doc = parse(&expected, entry, limits)?;
-                        let new_table = stable_at(&new_doc, table)?;
-                        let carrier = new_doc
-                            .ancestors(new_table)
-                            .find(|&i| hp(new_doc.el(i), "p"))
-                            .ok_or_else(|| unsupported("table has no paragraph carrier"))?;
-                        anchor(&mut anchors, entry, &new_doc, carrier)?;
-                        for p in new_doc
-                            .descendants(new_table)
-                            .filter(|&i| hp(new_doc.el(i), "p"))
-                        {
-                            anchor(&mut anchors, entry, &new_doc, p)?;
-                        }
+                        let after = parse(&expected, entry, limits)?;
+                        reanchor_table(&mut anchors, entry, &after, table)?;
                     }
                 }
                 untracked_text |= outcome.text_changed;
@@ -607,11 +589,19 @@ fn verify_inner(
             | VerifyOperation::EquationInsert { .. } => {
                 let outcome =
                     object_structure::check(&mut expected, entry, &doc, target, op, &info, limits)?;
-                anchor(&mut anchors, entry, &doc, outcome.anchor_el)?;
-                remap_anchors(&mut anchors, entry, |p| outcome.remap.map(p));
+                match &outcome.inside_table {
+                    None => {
+                        anchor(&mut anchors, entry, &doc, outcome.anchor_el)?;
+                        remap_anchors(&mut anchors, entry, |p| outcome.remap.map(p));
+                    }
+                    Some(table) => {
+                        let after = parse(&expected, entry, limits)?;
+                        reanchor_table(&mut anchors, entry, &after, table)?;
+                    }
+                }
                 untracked_text |= outcome.text_changed;
                 remaps.push((entry.to_string(), PathRemap::Objects(outcome.remap)));
-                if let (true, Some(first)) = (requests.wanted(op_index), &outcome.first_new) {
+                if let (true, Some(first)) = (requests.wanted(op_index), &outcome.holder) {
                     let after = parse(&expected, entry, limits)?;
                     requests.record(op_index, &after, first, &remaps)?;
                 }
@@ -1037,6 +1027,25 @@ fn remap_anchors(anchors: &mut Anchors, entry: &str, map: impl Fn(&[usize]) -> O
     if let Some(slot) = anchors.get_mut(entry) {
         slot.1 = slot.1.iter().filter_map(|p| map(p)).collect();
     }
+}
+/// A changed cell paragraph can change the cell's height: the table at stable
+/// path `table` is re-anchored in `doc`, the tree after the change, exactly
+/// like a table structure edit, and earlier anchors below it are void.
+fn reanchor_table(anchors: &mut Anchors, entry: &str, doc: &XmlDoc, table: &[usize]) -> Result<()> {
+    if let Some(slot) = anchors.get_mut(entry) {
+        slot.1
+            .retain(|p| !(p.len() > table.len() && p.starts_with(table)));
+    }
+    let table = stable_at(doc, table)?;
+    let carrier = doc
+        .ancestors(table)
+        .find(|&i| hp(doc.el(i), "p"))
+        .ok_or_else(|| unsupported("table has no paragraph carrier"))?;
+    anchor(anchors, entry, doc, carrier)?;
+    for p in doc.descendants(table).filter(|&i| hp(doc.el(i), "p")) {
+        anchor(anchors, entry, doc, p)?;
+    }
+    Ok(())
 }
 fn anchor(anchors: &mut Anchors, entry: &str, doc: &XmlDoc, p: usize) -> Result<()> {
     let path = doc.path(p);

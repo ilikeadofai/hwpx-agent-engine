@@ -366,9 +366,12 @@ const TABLE_STRUCTURE_COMMANDS: [&str; 6] = [
 const PARAGRAPH_STRUCTURE_COMMANDS: [&str; 2] = ["paragraph.insert", "paragraph.delete"];
 
 /// Object commands that place one new object on a carrier paragraph (0.4 object
-/// creation). The carrier must be a top-level paragraph, so they are advertised
-/// only on section paragraphs.
+/// creation). A table needs a top-level carrier; a picture or an equation may
+/// also go inside a table cell.
 const OBJECT_INSERT_COMMANDS: [&str; 3] = ["table.insert", "image.insert", "equation.insert"];
+
+/// The object commands that also accept a cell itself (`position: "into"`).
+const CELL_OBJECT_COMMANDS: [&str; 2] = ["image.insert", "equation.insert"];
 
 /// Object command that removes one table's subtree from its carrier paragraph.
 const TABLE_DELETE_COMMAND: &str = "table.delete";
@@ -1067,7 +1070,7 @@ impl Document {
                     add(name, self.paragraph_command_block_reason(name, n));
                 }
                 for name in OBJECT_INSERT_COMMANDS {
-                    add(name, self.object_insert_block_reason(n));
+                    add(name, self.object_insert_block_reason(name, n));
                 }
                 let (anchors, anchors_truncated) = self
                     .para_text(n)
@@ -1134,6 +1137,15 @@ impl Document {
                 add("cell.setSize", tables.cell_set_size_reason(n));
                 add("cell.split", tables.cell_split_reason(n));
                 add("cell.setText", self.cell_set_text_block_reason(n));
+                for name in CELL_OBJECT_COMMANDS {
+                    add(name, self.object_insert_block_reason(name, n));
+                }
+                for name in CELL_OBJECT_COMMANDS {
+                    let e = edits.get_mut(name).unwrap();
+                    e.requires = e
+                        .available
+                        .then(|| BTreeMap::from([("position".into(), serde_json::json!("into"))]));
+                }
                 let e = edits.get_mut("cell.setText").unwrap();
                 if e.available
                     && self
@@ -1555,20 +1567,142 @@ impl Document {
     }
 
     /// Source preconditions for `table.insert`/`image.insert`/`equation.insert`
-    /// (object creation), shared with the editor gate. Only top-level section
-    /// paragraphs are carriers; nested positions are refused with a stable
-    /// reason instead of being silently advertised. The carrier clones the
-    /// target's first `hp:run`, so the paragraph template rule also applies.
+    /// (object creation), shared with the editor gate. A paragraph target is
+    /// the anchor of a new carrier paragraph: a section paragraph for every
+    /// command, or a paragraph of a table cell for a picture or an equation.
+    /// The carrier clones the target's first `hp:run`, which must therefore
+    /// have a `charPrIDRef`. A cell target means `position: "into"`.
     /// Position-, size- and content-dependent refusals are per-request.
-    pub fn object_insert_block_reason(&self, n: &Node) -> Option<String> {
+    pub fn object_insert_block_reason(&self, command: &str, n: &Node) -> Option<String> {
         let doc = self.doc_of(n);
-        if !is_hp(doc.el(n.el).ns.as_deref()) || doc.el(n.el).local != "p" {
+        let outside = || Some("object_scope_unsupported".to_string());
+        let is = |i: usize, name: &str| is_hp(doc.el(i).ns.as_deref()) && doc.el(i).local == name;
+        let in_cell = CELL_OBJECT_COMMANDS.contains(&command);
+        // Same order as discovery, so both name the same reason.
+        if in_cell && doc.el(n.el).parent != Some(doc.root()) {
+            if let Some(reason) = self.verification_block_reason(n) {
+                return Some(reason);
+            }
+        }
+        if n.kind == Kind::Cell {
+            if !in_cell {
+                return outside();
+            }
+            return self.cell_object_block_reason(n.el, doc).or_else(|| {
+                match self.empty_cell_paragraph(n) {
+                    None => Some("cell_single_empty_paragraph_required".into()),
+                    Some(p) => self.reused_paragraph_block_reason(p),
+                }
+            });
+        }
+        if !is(n.el, "p") {
+            return outside();
+        }
+        let parent = doc.el(n.el).parent;
+        if parent != Some(doc.root()) {
+            let cell = parent
+                .filter(|&p| is(p, "subList"))
+                .and_then(|p| doc.el(p).parent)
+                .filter(|&c| is(c, "tc"));
+            let Some(cell) = cell.filter(|_| in_cell) else {
+                return outside();
+            };
+            if let Some(reason) = self.cell_object_block_reason(cell, doc) {
+                return Some(reason);
+            }
+        }
+        self.carrier_template_block_reason(n)
+    }
+
+    /// The new carrier paragraph clones the start tag of the target's first
+    /// `hp:run`, so that very run must carry `charPrIDRef`. This is stricter
+    /// than [`Self::paragraph_template_block_reason`]: `paragraph.insert` can
+    /// take the character shape from `formatFrom` instead.
+    fn carrier_template_block_reason(&self, n: &Node) -> Option<String> {
+        let doc = self.doc_of(n);
+        let first = doc
+            .el(n.el)
+            .children
+            .iter()
+            .find(|&&c| is_hp(doc.el(c).ns.as_deref()) && doc.el(c).local == "run");
+        first
+            .is_none_or(|&r| doc.el(r).attr("charPrIDRef").is_none())
+            .then(|| "paragraph_template_unsupported".into())
+    }
+
+    /// Why the empty paragraph `p` of a cell cannot take an object. It is
+    /// edited itself, so its own lock applies as it does for `cell.setText`.
+    /// Dropping a layout cache that precedes the first run would move the new
+    /// object, so that order (absent from the corpus) is refused.
+    fn reused_paragraph_block_reason(&self, p: &Node) -> Option<String> {
+        if let Err(e) = self.check_editable(p) {
+            return Some(e.reason().unwrap_or("not_editable").into());
+        }
+        let doc = self.doc_of(p);
+        let first = doc.el(p.el).children.first();
+        if first.is_some_and(|&c| doc.el(c).local == "linesegarray") {
+            return Some("cell_layout_cache_before_run".into());
+        }
+        self.paragraph_template_block_reason(p)
+    }
+
+    /// Why no object may go anywhere inside cell element `tc`. Nested tables
+    /// follow `cell.setText`; a table held by a header, footer, note or
+    /// text box is outside the body like the paragraphs around it.
+    fn cell_object_block_reason(&self, tc: usize, doc: &hae_xml::XmlDoc) -> Option<String> {
+        let is = |i: usize, name: &str| is_hp(doc.el(i).ns.as_deref()) && doc.el(i).local == name;
+        if doc.ancestors(tc).any(|i| is(i, "tc")) {
+            return Some("nested_cell".into());
+        }
+        let carrier = doc.ancestors(tc).find(|&i| is(i, "p"));
+        if carrier.is_none_or(|p| doc.el(p).parent != Some(doc.root())) {
             return Some("object_scope_unsupported".into());
         }
-        if doc.el(n.el).parent != Some(doc.root()) {
-            return Some("object_scope_unsupported".into());
+        doc.descendants(tc)
+            .any(|i| is(i, "tbl"))
+            .then(|| "nested_table".into())
+    }
+
+    /// The paragraph an object placed `into` cell `n` goes to: the only child
+    /// of the only `subList`, showing nothing but empty runs.
+    pub fn empty_cell_paragraph(&self, n: &Node) -> Option<&Node> {
+        let doc = self.doc_of(n);
+        let is = |i: usize, name: &str| is_hp(doc.el(i).ns.as_deref()) && doc.el(i).local == name;
+        let mut lists = doc
+            .el(n.el)
+            .children
+            .iter()
+            .copied()
+            .filter(|&c| is(c, "subList"));
+        let list = lists.next().filter(|_| lists.next().is_none())?;
+        let &[para] = doc.el(list).children.as_slice() else {
+            return None;
+        };
+        let blank = |i: usize| {
+            doc.el(i).items.iter().all(|item| match item {
+                Item::Element(_) => true,
+                Item::Text { text, .. } => text.chars().all(char::is_whitespace),
+                _ => false,
+            })
+        };
+        let empty = is(para, "p")
+            && blank(para)
+            && doc.el(para).children.iter().all(|&c| {
+                is(c, "linesegarray")
+                    || is(c, "run")
+                        && blank(c)
+                        && doc
+                            .el(c)
+                            .children
+                            .iter()
+                            .all(|&t| is(t, "t") && doc.el(t).items.is_empty())
+            });
+        if !empty {
+            return None;
         }
-        self.paragraph_template_block_reason(n)
+        self.nodes
+            .iter()
+            .find(|m| m.entry == n.entry && m.el == para)
     }
 
     /// Source preconditions for `table.delete`: the table's carrier paragraph

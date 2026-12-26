@@ -1379,3 +1379,43 @@ real_form!(
     0
 );
 real_form!(real_form_gani_gian, "gani-gian.hwpx", 12, 1, 0);
+
+const PNG: &[u8] = include_bytes!("../../../tests/fixtures/editing/inputs/ok.png");
+
+#[test]
+fn a_photo_cell_is_merged_filled_and_merged_again_in_one_batch() {
+    let (mut c, _) = made(2, 2, &[]);
+    let photo = c.root.join("photo.png");
+    fs::write(&photo, PNG).unwrap();
+    let source = c.export();
+    let anchor =
+        c.read("element.query", json!({"kind":"paragraph"}))["matches"][0]["nodeId"].clone();
+    c.ok(
+        "command.batch",
+        json!({"steps":[
+            step("table.insert", json!({"target":anchor,"position":"after","rows":2,"columns":3,
+                "width":30000,"rowHeight":3000})),
+            // The photo area: two cells become one, and the picture goes into it.
+            step("cell.merge", json!({"target":"$steps[0].table","row":0,"col":0,"rowSpan":1,"colSpan":2})),
+            step("image.insert", json!({"target":"$steps[0].cell[0][0]","position":"into",
+                "path":photo,"width":9000,"height":2000})),
+            step("equation.insert", json!({"target":"$steps[0].cell[1][0]","position":"into",
+                "script":"a over b","width":2000,"height":1000})),
+            // Another merge moves the paragraph that holds the equation.
+            step("cell.merge", json!({"target":"$steps[0].table","row":0,"col":0,"rowSpan":2,"colSpan":2,
+                "content":"append"})),
+            step("paragraph.insert", json!({"target":"$steps[0].carrier","position":"before","text":"위"})),
+        ]}),
+    );
+    let doc = Document::open(c.export(), &Limits::default()).unwrap();
+    let owner = |kind: Kind| {
+        let n = doc.nodes.iter().find(|n| n.kind == kind).unwrap();
+        let xml = doc.doc_of(n);
+        xml.ancestors(n.el)
+            .find(|&i| xml.el(i).local == "tc")
+            .unwrap()
+    };
+    assert_eq!(owner(Kind::Picture), owner(Kind::Equation));
+    c.ok("history.undo", json!({}));
+    assert_eq!(c.export(), source);
+}

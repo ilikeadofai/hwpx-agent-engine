@@ -1,4 +1,4 @@
-# hwpx-agent-engine (0.5.0)
+# hwpx-agent-engine (0.6.0)
 
 AI 에이전트와 사람이 같은 명령으로 기존 `.hwpx` 문서를 안전하게 조회·편집·검증하는 독립 문서 엔진입니다.
 
@@ -31,13 +31,13 @@ AI 에이전트와 사람이 같은 명령으로 기존 `.hwpx` 문서를 안전
 - **표 (14개)**:
   `table.get`(격자·병합·셀 조회), `table.insert`(새 직사각형 표·선택적 머리행 굵게/음영·공통 글자 높이·열 정렬·테두리), `table.delete`(표 부분 트리 삭제), `cell.setText`(단일·다문단 `paragraphs`·병합 기준 셀·`allowParagraphCountChange`로 문단 수 변경), `cell.setFormat`(기존 `borderFill`·배경색·여백, 명시적 `createResources`로 검증된 복제 허용), `cell.setSize`(비병합 셀 열·행 크기), `cell.merge`(셀 병합 — 흡수되는 셀의 내용은 기본 거절, `content`로 옮기기·지우기 지정), `cell.split`(병합 셀을 원래 칸으로 나누기), `table.setColumnWidths`, `table.setRowHeights`, `table.insertRow`, `table.deleteRow`, `table.insertColumn`, `table.deleteColumn`
 - **수식 (6개)**:
-  `equation.list`, `equation.get`, `equation.insert`(새 네이티브 HWP 수식), `equation.measure`(설정된 rhwp 렌더러로 수식 스크립트의 HWPUNIT 상자 크기 측정 — 문서 불필요·읽기 전용), `equation.setScript`(일반 텍스트 수식 스크립트 교체), `equation.setProperties`(`baseLine`·`textColor`·`font`·`baseUnit`·`lineMode`·`version`)
+  `equation.list`, `equation.get`, `equation.insert`(새 네이티브 HWP 수식, 표 셀 안에도 삽입), `equation.measure`(설정된 rhwp 렌더러로 수식 스크립트의 HWPUNIT 상자 크기 측정 — 문서 불필요·읽기 전용), `equation.setScript`(일반 텍스트 수식 스크립트 교체), `equation.setProperties`(`baseLine`·`textColor`·`font`·`baseUnit`·`lineMode`·`version`)
 - **필드·양식 (3개)**:
   `field.list`, `field.setText`(`CLICK_HERE`·`HYPERLINK` 표시 텍스트 채우기), `form.fill`(라벨 셀 오른쪽·아래 빈 셀 일괄 채우기)
 - **쪽 설정·머리말 (5개)**:
   `section.getPage`, `section.setPage`(기존 용지 방향·크기·여백), `section.setPageNumbering`(쪽 시작 방식·번호), `section.setVisibility`(첫 쪽 머리말·꼬리말·쪽번호·테두리·채우기 표시), `header.setText`(기존 머리말·꼬리말 직접 문단 텍스트 교체)
 - **그림 (4개)**:
-  `picture.list`, `image.insert`(새 정적 PNG/JPEG와 미디어 등록), `image.replace`(기존 프레임 유지 정적 PNG/JPEG 교체), `image.fit`(`contain`·`cover`·`stretch` 비율·자르기 맞춤)
+  `picture.list`, `image.insert`(새 정적 PNG/JPEG와 미디어 등록, 표 셀 안에도 삽입), `image.replace`(기존 프레임 유지 정적 PNG/JPEG 교체), `image.fit`(`contain`·`cover`·`stretch` 비율·자르기 맞춤)
 - **생성 (3개)**:
   `document.create`(최소 HWPX를 처음부터 만들기), `paragraph.insert`(기준 문단 앞·뒤에 문단 추가 — 문단 모양·글자 모양 복제 또는 `formatFrom` 문단에서 가져오기, 새 nodeId), `paragraph.delete`(표·개체·필드가 든 문단과 구역 속성 문단은 거절)
 - **내보내기·저장 (3개)**:
@@ -54,7 +54,7 @@ AI 에이전트와 사람이 같은 명령으로 기존 `.hwpx` 문서를 안전
 
 - **표·문단 구조 생성은 일부만 가능**:
   새 문서(`document.create`), 본문 문단 추가·삭제(`paragraph.insert`·`paragraph.delete`), 기존 표 안의 빈 행·열 삽입(`table.insertRow`·`insertColumn`)까지 지원합니다.
-  새 표·그림·수식은 구역 직속 문단 앞·뒤에 독립 문단으로 삽입합니다. 구역·머리말·꼬리말 새 생성, 문단·셀 합치기·나누기, 도형·차트·OLE 편집은 지원하지 않습니다. 객체 생성의 인자와 제약은 [사용 안내](docs/user-guide.md#새-표그림수식과-표-삭제)에 있습니다.
+  새 표는 구역 직속 문단 앞·뒤에만 독립 문단으로 삽입합니다. 새 그림·수식은 표 셀 안 문단의 앞·뒤나 빈 셀 안에도 넣을 수 있습니다. 구역·머리말·꼬리말 새 생성, 문단·셀 합치기·나누기, 도형·차트·OLE 편집은 지원하지 않습니다. 객체 생성의 인자와 제약은 [사용 안내](docs/user-guide.md#새-표그림수식과-표-삭제)에 있습니다.
 - **읽기 전용 문서와 HWP5 편집 불가**:
   암호화 문서는 열기를 거절합니다. 전자서명·변경 추적 문서는 조회와 무편집 내보내기만 허용합니다.
   구형 `.hwp`(HWP5)는 `hwp5.inspect` 조회만 지원하며 편집·HWPX 변환 저장은 하지 않습니다.
