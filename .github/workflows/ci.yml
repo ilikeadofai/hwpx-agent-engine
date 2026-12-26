@@ -69,7 +69,7 @@ jobs:
       # which exist on a hosted runner. Run it locally; the result belongs to the release gate.
 
   windows:
-    name: windows (test compile and portable core)
+    name: windows (all tests)
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -79,20 +79,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      # Native execution of this expanded job is still unverified; failures
-      # intentionally block instead of appearing as successful advisory checks.
-      # Compile every test target. This also covers Windows-only branches that
-      # a normal workspace build never compiles.
-      - name: cargo test --workspace --no-run
-        run: cargo test --workspace --no-run
-
-      # Real directory sync, lock replacement and path rejection (issues #1, #5, #8).
-      - name: project save, export and lock tests
-        run: cargo test -p hae-project
-
-      - name: portable core tests
-        run: cargo test -p hae-model -p hae-edit -p hae-verify -p hae-package -p hae-zip -p hae-xml -p hae-hwp5
-
-      # Test-helper path conversion must not widen the product's accepted roots.
-      - name: Windows root policy
-        run: cargo test -p hae-exec --test path_policy
+      # The whole workspace runs natively. Tests that need bubblewrap, POSIX
+      # permissions or symlinks are limited to Unix in the test code.
+      - name: cargo test --workspace
+        run: cargo test --workspace --no-fail-fast

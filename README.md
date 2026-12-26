@@ -1,4 +1,4 @@
-# hwpx-agent-engine (0.6.0)
+# hwpx-agent-engine (0.7.0)
 
 AI 에이전트와 사람이 같은 명령으로 기존 `.hwpx` 문서를 안전하게 조회·편집·검증하는 독립 문서 엔진입니다.
 
@@ -106,8 +106,8 @@ tar -xzf hae-*-linux-x86_64.tar.gz -C /home/user/hae --strip-components=1
 Windows PowerShell(버전 숫자는 받은 파일에 맞춥니다. `C:\hae`가 이미 있으면 먼저 다른 이름으로 바꿉니다):
 
 ```powershell
-Expand-Archive hae-0.6.0-windows-x86_64.zip C:\
-Rename-Item C:\hae-0.6.0-windows-x86_64 hae
+Expand-Archive hae-0.7.0-windows-x86_64.zip C:\
+Rename-Item C:\hae-0.7.0-windows-x86_64 hae
 New-Item -ItemType Directory -Force C:\hwpx\in, C:\hwpx\out
 ```
 
