@@ -213,6 +213,41 @@ fn text_query_matches_cells_by_their_paragraph_text() {
 }
 
 #[test]
+fn text_query_returns_the_innermost_cell_only() {
+    let cell = |row: u32, body: &str| {
+        format!(
+            "<hp:tr><hp:tc><hp:subList>{body}</hp:subList><hp:cellAddr rowAddr=\"{row}\" colAddr=\"0\"/><hp:cellSpan rowSpan=\"1\" colSpan=\"1\"/></hp:tc></hp:tr>"
+        )
+    };
+    let p = |body: &str| format!("<hp:p><hp:run>{body}</hp:run></hp:p>");
+    let inner = format!(
+        "<hp:tbl rowCnt=\"1\" colCnt=\"1\">{}</hp:tbl>",
+        cell(0, &p("<hp:t>안쪽</hp:t>"))
+    );
+    let outer = format!(
+        "<hp:tbl rowCnt=\"2\" colCnt=\"1\">{}{}</hp:tbl>",
+        cell(0, &format!("{}{}", p("<hp:t>바깥</hp:t>"), p(&inner))),
+        cell(1, &p("<hp:t>안</hp:t>")),
+    );
+    let d = section_document(&p(&outer));
+    let find = |needle: &str| {
+        d.query(&Query {
+            kind: Some(Kind::Cell),
+            text_contains: Some(needle.into()),
+            ..Default::default()
+        })
+        .unwrap()
+        .matches
+        .iter()
+        .map(|m| d.node_text(d.node(&m.node_id).unwrap()))
+        .collect::<Vec<_>>()
+    };
+    assert_eq!(find("안쪽"), ["안쪽"]);
+    assert_eq!(find("바깥").len(), 1);
+    assert_eq!(find("안").len(), 2);
+}
+
+#[test]
 fn grapheme_ranges_and_unaligned_search() {
     let x = "<hs:sec xmlns:hs=\"http://www.hancom.co.kr/hwpml/2011/section\" xmlns:hp=\"http://www.hancom.co.kr/hwpml/2011/paragraph\"><hp:p><hp:run><hp:t>e\u{301}x👨\u{200d}👩</hp:t><hp:t>a<hp:tab/>b</hp:t></hp:run></hp:p></hs:sec>";
     let doc = hae_xml::XmlDoc::parse(x.as_bytes().to_vec()).unwrap();

@@ -11,39 +11,19 @@
 
 ### 추가
 
-- **(제안 r1, 격리 스크래치 구현·미실행)** `cell.setText` 문단 수 resize opt-in:
-  `allowParagraphCountChange`와 결과 문단별 원본 donor 인덱스
-  `paragraphSources`를 추가했습니다. 11문단 셀을 2문단으로 줄이면서 원본
-  7·8번 문단의 `paraPr`/`charPr` 서식을 그대로 복제할 수 있고, 기존 정확한
-  개수 경로는 두 필드를 생략하면 바이트·계약 그대로 유지됩니다. 결과의
-  `paragraph` 보고는 created/removed/retained(old→new)를, intent는 실제 donor
-  배열과 변경 전 문단 수를 노출합니다. r3의 독립 `hae-verify` 구현은 소스
-  문법·소유권/표 사전검사 후 **변경 전 후보**의 셀 밖 비캐시 바이트, 셀 기하,
-  결과 문단별 donor p/run 시작 태그·ref·텍스트, 네이티브 id 제거/중복을
-  인식하고, 기대 패키지는 두 번째 증인으로만 사용합니다. r2는 위치 기반
-  소스 문법으로 주석/PI/CDATA/직속 `hp:t`(run 뒤 포함)/한 run의 두 `hp:t`/
-  중첩 `hp:p`/인코딩 탭/비선택 run의 알 수 없는 속성을 변경 전에 거절하고,
-  공백·제로폭 run의 donor 오선택, O(S×N) 설정 스캔, 응답 크기 예산, 남은
-  세션 메모리 기준 과금(초기 Document clone·노드/문자열 용량·표/anchor
-  스캔 방문 포함), `Option<usize>` 16바이트 remap, 스키마 교차 제약을
-  보강했습니다. 병합 span>1과 두 번째 구역 픽스처, 전 표 grid/oracle 계약,
-  [1,0]/[1,1] 검증기 remap, 세션 1024/1025, 늦은 배치 ID/revision/history
-  시험도 포함합니다. 공유 엔진에는 적용하지 않았고 Rust/Cargo 실행도 하지
-  않았습니다.
-
-- **(제안 r3, 격리 스크래치에서 컴파일·시험)** `document.layoutMap`: 설정된
-  격리 `rhwp`의 `dump-pages`와 `export-render-tree`를 양방향으로 대조해 1-based
-  물리 쪽과 기존 `nodeId`를 읽기 전용으로 대응합니다. R7는
-  `partialParagraph`를 정책 면제하지 않고, 문단별 `TextRun` 텍스트·문서에서
-  유도한 자동 번호 counter·양방향 쪽 집합·줄 타일링이 모두 맞을 때만
-  통과시킵니다. `TextLine`의 runless/pi-less 소유권은 신뢰하지 않으며,
-  `TextLine` 아래 인라인 그림 증거를 복구합니다. 한 문단의 증명 실패는 strict
-  map에서 그 문단만 거절하고 legacy `PageInfo` 구역 의미는 보존합니다.
-  `unmappedGroups`는 매핑 불가 노드를 사유별로 전수 집계하고, 두 스트림은 각각
-  커서로 끝까지 열거하며 `complete`와 `allNodesMapped`를 분리합니다. 커서는
-  문서·revision·layoutId·요청 필터·출력 digest에 묶입니다. 공유 엔진에는
-  적용하지 않았고, 실제 Hancom/Windows 조판은 `not_checked`입니다.
-
+- `document.layoutMap`: 설정된 rhwp의 추정 조판으로 문단·표·셀·그림이 몇 쪽에 있는지 조회한다.
+  읽기 전용이며, 증명하지 못한 노드는 쪽 번호를 지어내지 않고 `unmappedGroups`에 사유별로
+  보고한다. 실제 한컴 쪽수와의 일치는 보장하지 않는다(`nativeComparison=not_checked`).
+- 표·그림·수식 생성: `table.insert`, `image.insert`, `equation.insert`와 표 전체를 지우는
+  `table.delete`. 기준 문단의 앞이나 뒤에 새 문단을 만들어 넣는다.
+- `table.insert`의 선택 서식(머리행 굵게·음영, 글자 크기, 열 정렬, 테두리)과 `cell.setFormat`의
+  배경 자원 생성. 새 자원은 `createResources:true`일 때만 만들고, 기존 정의는 고치지 않는다.
+- `cell.setText`의 `allowParagraphCountChange`: 셀 문단 수를 바꿔 채운다. `paragraphSources`로
+  결과 문단마다 서식을 가져올 원본 문단을 고른다. 두 값을 생략하면 이전처럼 문단 수가 같아야 한다.
+- 탭이 든 문단 편집과 탭 앞뒤 삽입(`text.replace`의 `insertAt`·`controlsPlacement`). 새 탭의 모양은
+  같은 문단이나 같은 탭 설정의 문단에서 복사하고, 폭을 다시 계산하지 않았음을 경고로 알린다.
+- 수식 경고 `EQUATION_FONT_PREFIX_AMBIGUOUS`: `RMS`처럼 앞부분이 글꼴 명령(`rm`)으로 읽히는
+  수식을 알린다. 스크립트를 바꾸거나 거절하지 않는다.
 - 0.4 기능 2호 — 수식 크기 측정·문단 쪽 나눔: `equation.measure`(문서 없이 설정된 격리
   rhwp로 HWP 전용 스크립트의 HWPUNIT 상자를 측정, `nativeComparison=not_checked`, 추정
   fallback 없음)와 `paragraph.format`의 선택 플래그 `keepWithNext`·`keepLines`·
@@ -76,7 +56,7 @@
   경로 격리·덮어쓰기 금지, 독립 검증 통과 후 공개).
 - 노드 생성 계약 확장: `NodeRemap`(`TableRemap` | `ParagraphRemap`)과
   `Document::rebuild_node_structure`, 편집기/검증기 공용 문단 능력 술어(광고·실행 일치).
-- 독립 검증기 `hae-verify/src/paragraph_structure.rs`·`created.rs`(원본/요청만으로 기대
+- 독립 검증기 `hae-verify/src/paragraph_structure.rs`·`create.rs`(원본/요청만으로 기대
   바이트·기대 패키지 전체를 재도출, 편집기 산출물 미사용)와 변조 거절 시험.
 - `document.open`이 HWPX를 입력 루트 다음 **출력 루트**에서도 찾는다(만든 문서 바로 열기).
 - 합성 픽스처 `tests/fixtures/paragraph/`(+생성기·결정론 확인)와 `document.create`
@@ -101,6 +81,14 @@
 
 ### 변경
 
+- 새 표의 셀 여백 기본값이 0이던 것을 한컴 기본값(좌우 510, 상하 141 HWPUNIT)으로 바꿨다.
+  여백이 셀의 절반을 넘게 되는 작은 셀은 이전처럼 0이다.
+- 새 문단·표·그림·수식이 기준 문단의 쪽 나눔·단 나눔을 복제해 빈 쪽을 만들던 문제를 고쳤다.
+- Windows(PR #9): 저장·내보내기가 파일을 쓰고도 `SAVE_DURABILITY_UNCERTAIN`을 돌려주던 문제(#1),
+  경로 거절 문구(#5)를 고쳤다. 지워졌다 다시 만들어진 잠금 파일을 `PROJECT_LOCKED`로 보고한다(#8).
+- PR #9: `element.query`의 `kind:"cell"`+`textContains`가 셀을 찾는다(#2). 문단·셀이 아닌 `kind`와
+  함께 쓰면 `INVALID_REQUEST`다. `note.list`에서 자동 번호 자리표시를 뺐고(#3), `style.list`가 번호
+  머리의 상속 표시를 미해결 참조로 세지 않는다(#4).
 - 미리보기 실패 메시지의 해결 안내(`renderer_missing`, `sandbox_unverified`,
   `raster_worker_missing`, `raster_worker_not_configured`).
 - 기존 "렌더러 미설정" 시험은 `HAE_RENDERER_DISCOVERY=0`을 명시해 결정적으로 만들었다.

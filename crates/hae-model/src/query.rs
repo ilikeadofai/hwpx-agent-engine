@@ -1833,6 +1833,21 @@ impl Document {
         if let Some(a) = &q.ancestor {
             self.require(a, None)?;
         }
+        // Each paragraph counts for its innermost cell only: text of a nested
+        // table must not make the outer cell look like the edit target.
+        let mut cell_hits: BTreeMap<(&str, usize), (bool, usize)> = BTreeMap::new();
+        if let (Some(needle), Some(Kind::Cell)) = (&q.text_contains, q.kind) {
+            for p in self.nodes.iter().filter(|p| p.kind == Kind::Paragraph) {
+                let xml = self.doc_of(p);
+                let Some(cell) = xml.ancestors(p.el).find(|&i| xml.el(i).is(NS_HP, "tc")) else {
+                    continue;
+                };
+                let (found, un) = self.para_text(p)?.find_all(needle);
+                let entry = cell_hits.entry((p.entry.as_str(), cell)).or_default();
+                entry.0 |= !found.is_empty();
+                entry.1 += un;
+            }
+        }
         if let Some(t) = &q.table {
             self.require(t, Some(Kind::Table))?;
             let (row, col) = match (q.row, q.col) {
@@ -1889,23 +1904,19 @@ impl Document {
             }
             if let Some(needle) = &q.text_contains {
                 // A cell is only searched when asked for by kind, so a
-                // kind-less query keeps returning paragraphs alone. The cell
-                // matches when one of its paragraphs contains the text.
-                let paras: Vec<&Node> = match n.kind {
-                    Kind::Paragraph => vec![n],
-                    Kind::Cell if q.kind == Some(Kind::Cell) => self
-                        .nodes
-                        .iter()
-                        .filter(|m| m.kind == Kind::Paragraph && self.is_descendant(m, &n.id))
-                        .collect(),
+                // kind-less query keeps returning paragraphs alone.
+                let (hit, un) = match n.kind {
+                    Kind::Paragraph => {
+                        let (found, un) = self.para_text(n)?.find_all(needle);
+                        (!found.is_empty(), un)
+                    }
+                    Kind::Cell if q.kind == Some(Kind::Cell) => cell_hits
+                        .get(&(n.entry.as_str(), n.el))
+                        .copied()
+                        .unwrap_or_default(),
                     _ => continue,
                 };
-                let mut hit = false;
-                for p in paras {
-                    let (found, un) = self.para_text(p)?.find_all(needle);
-                    unaligned += un;
-                    hit |= !found.is_empty();
-                }
+                unaligned += un;
                 if !hit {
                     continue;
                 }

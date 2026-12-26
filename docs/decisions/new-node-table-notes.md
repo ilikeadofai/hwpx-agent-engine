@@ -77,8 +77,9 @@ editor는 `Unsupported`/`Validate` + reason을 쓴다. verifier의 소스 리소
   `ABSOLUTE`.
 - 각 `hp:tc`: `cellAddr`는 0부터의 실제 행/열, `cellSpan`은 1/1,
   `cellSz`는 해당 열 너비와 `row_height`.
-- 셀 여백은 표 `inMargin`과 `tc cellMargin` 모두 0, `hasMargin="0"`.
-  작은 치수에서도 여백이 셀 크기를 넘지 않게 하기 위한 결정이다.
+- 셀 여백은 표 `inMargin`과 `tc cellMargin` 모두 좌우 510·상하 141, `hasMargin="0"`(2026-12-26 변경).
+  가장 좁은 열이 2,040 또는 행 높이가 564 HWPUNIT보다 작으면 그 방향의 여백은 0이다.
+  이전 기본값 0은 실제 보고서에서 글자가 테두리에 붙어 보였다.
 - 셀 문단은 `subList` 아래 하나씩 두고, 빈 문자열은 `<hp:t/>`로 쓴다.
   `linesegarray`는 만들지 않는다(레이아웃 캐시는 부모/한컴이 다시 계산).
 
@@ -212,12 +213,12 @@ editor와 verifier는 같은 계약을 각자 구현한다. 서로의 함수·�
 - 없는 borderFill/style의 합성(`Builder.table_border`의 새 정의 생성): 금지.
 - `max(1000, width // col_count)`처럼 열 너비 합이 요청 폭과 달라질 수 있는 계산:
   나머지 배분으로 합을 정확히 맞춘다.
-- 고정 `row_h = 2400`, 고정 여백 510/141: 요청 `rowHeight`와 0 여백을 쓴다.
+- 고정 `row_h = 2400`: 요청 `rowHeight`를 쓴다.
 
 ## 11. 남은 불확실성 / 부모 확인 항목
 
 1. **한컴 게이트 미실행.** 두 구현 모두 Cargo/한컴으로 아직 검증하지 않았다.
-   `treatAsChar="1"`, `zOrder="0"`, 0 여백, `hp:t` self-closing, `header="0"`이
+   `treatAsChar="1"`, `zOrder="0"`, 기본 여백, `hp:t` self-closing, `header="0"`이
    실제 한컴에서 문제없는지는 게이트 결과로만 확정된다.
 2. **style 필수 결정.** `hh:style`이 없는 `anchor_char_height.hwpx` 같은 표본에서는
    새 표를 거절한다. 이 표본의 기존 문단은 정의 없는 `styleIDRef="0"`을 쓰지만,
