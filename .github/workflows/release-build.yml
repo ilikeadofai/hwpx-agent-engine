@@ -1,0 +1,150 @@
+# Builds and checks the downloadable packages. It only uploads workflow artifacts:
+# no GitHub Release, no tag, no publishing. No secrets; the read-only token is enough.
+name: release-build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["wip/**"]
+    tags: ["v*"]
+    # Applies to branch pushes only; GitHub does not evaluate path filters for tags.
+    paths:
+      - .github/workflows/release-build.yml
+      - scripts/package_release.py
+      - scripts/smoke_package.py
+      - scripts/third_party_licenses.py
+      - "packaging/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # Smaller files: the workspace release profile keeps line tables for local debugging.
+  CARGO_PROFILE_RELEASE_DEBUG: "0"
+  CARGO_PROFILE_RELEASE_STRIP: symbols
+
+jobs:
+  build-linux:
+    name: build linux-x86_64
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # Debian 11 has glibc 2.31, so the result runs on distributions from about 2020 on.
+    # The tag carries the compiler version pinned in rust-toolchain.toml.
+    container: rust:1.93.1-bullseye
+    env:
+      # Use the image's compiler as it is; do not download rustfmt and clippy.
+      RUSTUP_TOOLCHAIN: "1.93.1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        run: >
+          cargo build --release --locked --target x86_64-unknown-linux-gnu
+          -p hae-cli -p hae-jsonl -p hae-mcp -p hae-render-rhwp
+
+      - name: Package
+        run: >
+          python3 scripts/package_release.py --target x86_64-unknown-linux-gnu
+          --bin-dir target/x86_64-unknown-linux-gnu/release --out-dir dist --max-glibc 2.31
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hae-linux-x86_64
+          path: dist/
+          if-no-files-found: error
+
+      # The verify jobs take this file instead of checking out the repository.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smoke-script
+          path: scripts/smoke_package.py
+          if-no-files-found: error
+
+  build-windows:
+    name: build windows-x86_64
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      # Keep LF, so both packages carry the same text files and built-in data.
+      - run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@1.93.1
+
+      # Link the C runtime statically, so no Visual C++ redistributable is needed.
+      # package_release.py refuses executables that still import it.
+      - name: Build
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: >
+          cargo build --release --locked --target x86_64-pc-windows-msvc
+          -p hae-cli -p hae-jsonl -p hae-mcp -p hae-render-rhwp
+
+      - name: Package
+        run: >
+          python scripts/package_release.py --target x86_64-pc-windows-msvc
+          --bin-dir target/x86_64-pc-windows-msvc/release --out-dir dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hae-windows-x86_64
+          path: dist/
+          if-no-files-found: error
+
+  # Clean machines: no checkout, no build tree. The script also hides everything
+  # but the system folders from PATH.
+  verify-linux:
+    name: verify linux-x86_64 (${{ matrix.system }})
+    needs: build-linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: Debian 11 without Rust
+            image: python:3.12-slim-bullseye
+          - system: Debian 13 without Rust
+            image: python:3.13-slim-trixie
+    container: ${{ matrix.image }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: hae-linux-x86_64
+          path: package
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: smoke-script
+          path: smoke
+
+      - name: Smoke test the package
+        shell: bash
+        run: python3 smoke/smoke_package.py package/hae-*-linux-x86_64.tar.gz --sums package/SHA256SUMS
+
+  verify-windows:
+    name: verify windows-x86_64
+    needs: [build-linux, build-windows]
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: hae-windows-x86_64
+          path: package
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: smoke-script
+          path: smoke
+
+      # bash (Git for Windows) expands the version wildcard; PowerShell would not.
+      - name: Smoke test the package
+        shell: bash
+        run: python smoke/smoke_package.py package/hae-*-windows-x86_64.zip --sums package/SHA256SUMS
