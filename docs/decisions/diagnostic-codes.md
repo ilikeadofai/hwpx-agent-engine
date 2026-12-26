@@ -283,4 +283,7 @@ batch 롤백 뒤 현재 문서에서 재조회한다. 코드는 추가하지 않
 | `nested_cell` | 다른 셀 안에 든 표의 셀 |
 | `nested_table` | 안에 표가 들어 있는 셀 |
 | `cell_single_empty_paragraph_required` | `position: "into"`인데 셀이 빈 문단 하나로 되어 있지 않음. detail.paragraphCount |
+| `cell_layout_cache_before_run` | `into`인데 셀의 빈 문단에서 `hp:linesegarray`가 첫 run보다 앞에 있음. 그 문단에 `before`·`after`를 쓰면 됨 |
+| `paragraph_template_unsupported` | `before`·`after`의 대상 문단에 run이 없거나 **첫** run에 `charPrIDRef`가 없음. 구역 문단과 `table.insert`도 같음 |
+| `opaque_reference:…` | 대상 문단, 또는 `into`가 다시 쓰는 셀의 빈 문단을 엔진이 모르는 내용이 참조해 잠김 |
 | `wrong_kind` | `into`에 문단을, `before`·`after`에 셀을 지정함 |

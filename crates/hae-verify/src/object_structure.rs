@@ -153,6 +153,10 @@ fn vacant_run(d: &XmlDoc, tc: usize) -> Result<(usize, usize)> {
     let run = runs
         .next()
         .ok_or_else(|| unsupported("the empty cell paragraph has no run"))?;
+    // Removing an earlier cache would move the object within the paragraph.
+    if d.el(p).children[0] != run {
+        return Err(unsupported("a layout cache precedes the empty run"));
+    }
     Ok((p, run))
 }
 

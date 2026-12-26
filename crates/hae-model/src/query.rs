@@ -1527,8 +1527,8 @@ impl Document {
     /// (object creation), shared with the editor gate. A paragraph target is
     /// the anchor of a new carrier paragraph: a section paragraph for every
     /// command, or a paragraph of a table cell for a picture or an equation.
-    /// The carrier clones the target's first `hp:run`, so the paragraph
-    /// template rule also applies. A cell target means `position: "into"`.
+    /// The carrier clones the target's first `hp:run`, which must therefore
+    /// have a `charPrIDRef`. A cell target means `position: "into"`.
     /// Position-, size- and content-dependent refusals are per-request.
     pub fn object_insert_block_reason(&self, command: &str, n: &Node) -> Option<String> {
         let doc = self.doc_of(n);
@@ -1548,7 +1548,7 @@ impl Document {
             return self.cell_object_block_reason(n.el, doc).or_else(|| {
                 match self.empty_cell_paragraph(n) {
                     None => Some("cell_single_empty_paragraph_required".into()),
-                    Some(p) => self.paragraph_template_block_reason(p),
+                    Some(p) => self.reused_paragraph_block_reason(p),
                 }
             });
         }
@@ -1568,7 +1568,39 @@ impl Document {
                 return Some(reason);
             }
         }
-        self.paragraph_template_block_reason(n)
+        self.carrier_template_block_reason(n)
+    }
+
+    /// The new carrier paragraph clones the start tag of the target's first
+    /// `hp:run`, so that very run must carry `charPrIDRef`. This is stricter
+    /// than [`Self::paragraph_template_block_reason`]: `paragraph.insert` can
+    /// take the character shape from `formatFrom` instead.
+    fn carrier_template_block_reason(&self, n: &Node) -> Option<String> {
+        let doc = self.doc_of(n);
+        let first = doc
+            .el(n.el)
+            .children
+            .iter()
+            .find(|&&c| is_hp(doc.el(c).ns.as_deref()) && doc.el(c).local == "run");
+        first
+            .is_none_or(|&r| doc.el(r).attr("charPrIDRef").is_none())
+            .then(|| "paragraph_template_unsupported".into())
+    }
+
+    /// Why the empty paragraph `p` of a cell cannot take an object. It is
+    /// edited itself, so its own lock applies as it does for `cell.setText`.
+    /// Dropping a layout cache that precedes the first run would move the new
+    /// object, so that order (absent from the corpus) is refused.
+    fn reused_paragraph_block_reason(&self, p: &Node) -> Option<String> {
+        if let Err(e) = self.check_editable(p) {
+            return Some(e.reason().unwrap_or("not_editable").into());
+        }
+        let doc = self.doc_of(p);
+        let first = doc.el(p.el).children.first();
+        if first.is_some_and(|&c| doc.el(c).local == "linesegarray") {
+            return Some("cell_layout_cache_before_run".into());
+        }
+        self.paragraph_template_block_reason(p)
     }
 
     /// Why no object may go anywhere inside cell element `tc`. Nested tables

@@ -699,6 +699,144 @@ fn forged_candidates_are_refused() {
     assert!(check(&c.export(), table).is_err());
 }
 
+/// What `element.query` says of `command` on the node.
+fn advertised(c: &mut Case, kind: &str, node: &str, command: &str) -> Value {
+    let hit = c.matches(kind).into_iter().find(|m| id(m) == node).unwrap();
+    hit["edits"][command].clone()
+}
+
+#[test]
+fn a_locked_cell_paragraph_locks_the_cell_for_into() {
+    let locked = p(BLANK).replacen(r#"id="0""#, r#"id="77""#, 1);
+    let mark = r#"<hp:run charPrIDRef="0"><x:mark xmlns:x="urn:x" ref="77"/></hp:run>"#;
+    let form = holder(&table(2, &[one(locked), one(p(BLANK))]));
+    let mut c = Case::new(&format!("{form}{}", p(mark)));
+    let (cell, free) = (c.cell(0, 0), c.cell(1, 0));
+    let para = c.inside(&cell)[0].clone();
+    let text = advertised(&mut c, "cell", &cell, "cell.setText");
+    let reason = text["reason"].as_str().unwrap().to_string();
+    assert!(reason.starts_with("opaque_reference:"), "{reason}");
+    for command in COMMANDS {
+        let edit = advertised(&mut c, "cell", &cell, command);
+        assert_eq!(edit["available"], false, "{edit}");
+        assert_eq!(edit["reason"], json!(reason));
+        assert_eq!(edit["requires"], Value::Null);
+        c.refuses(command, c.params(command, &cell, "into", 1000), &reason);
+        c.refuses(command, c.params(command, &para, "after", 1000), &reason);
+        // Only the referenced paragraph is locked.
+        c.ok(command, c.params(command, &free, "into", 1000));
+        let source = c.source.clone();
+        c.undo_is_exact(&source);
+        c.ok("history.undo", json!({}));
+    }
+}
+
+#[test]
+fn a_layout_cache_before_the_run_is_refused_for_into() {
+    let start = r#"<hp:p id="0" paraPrIDRef="0" styleIDRef="0">"#;
+    let reason = "cell_layout_cache_before_run";
+    for cell_body in [
+        format!("{start}{CACHE}{BLANK}</hp:p>"),
+        format!("{start}{CACHE}{BLANK}{CACHE}</hp:p>"),
+    ] {
+        let mut c = Case::new(&holder(&table(2, &[one(cell_body)])));
+        let cell = c.cell(0, 0);
+        let para = c.inside(&cell)[0].clone();
+        for command in COMMANDS {
+            let edit = advertised(&mut c, "cell", &cell, command);
+            assert_eq!(edit["available"], false, "{edit}");
+            assert_eq!(edit["reason"], reason);
+            let d = c.refuses(command, c.params(command, &cell, "into", 1000), reason);
+            assert!(d.message.contains("before"), "{}", d.message);
+            // The advice in the message works.
+            let edit = advertised(&mut c, "paragraph", &para, command);
+            assert_eq!(edit["available"], true, "{edit}");
+            c.ok(command, c.params(command, &para, "after", 1000));
+            let source = c.source.clone();
+            c.undo_is_exact(&source);
+            c.ok("history.undo", json!({}));
+        }
+    }
+    // A cache behind the first run stays fine, wherever the other runs are.
+    let body = format!("{start}{BLANK}{CACHE}{BLANK}</hp:p>");
+    let mut c = Case::new(&holder(&table(2, &[one(body)])));
+    let cell = c.cell(0, 0);
+    c.ok(
+        "image.insert",
+        c.params("image.insert", &cell, "into", 1000),
+    );
+    let source = c.source.clone();
+    c.undo_is_exact(&source);
+}
+
+#[test]
+fn a_first_run_without_a_character_shape_is_no_template() {
+    let bare = p(&format!("<hp:run/>{BLANK_T}"));
+    let form = holder(&table(2, &[one(bare.clone())]));
+    let mut c = Case::new(&format!("{form}{bare}"));
+    let source = c.source.clone();
+    let cell = c.cell(0, 0);
+    let inside = c.inside(&cell)[0].clone();
+    let top = id(c.matches("paragraph").last().unwrap());
+    let reason = "paragraph_template_unsupported";
+    let table_params =
+        json!({"target":top,"position":"after","rows":1,"columns":1,"width":5000,"rowHeight":500});
+    let edit = advertised(&mut c, "paragraph", &top, "table.insert");
+    assert_eq!(edit["reason"], reason, "{edit}");
+    c.refuses("table.insert", table_params, reason);
+    for command in COMMANDS {
+        for para in [&inside, &top] {
+            let edit = advertised(&mut c, "paragraph", para, command);
+            assert_eq!(edit["available"], false, "{edit}");
+            assert_eq!(edit["reason"], reason);
+            for position in ["before", "after"] {
+                c.refuses(command, c.params(command, para, position, 1000), reason);
+            }
+        }
+        // `into` clones no run, so the cell stays available.
+        let edit = advertised(&mut c, "cell", &cell, command);
+        assert_eq!(edit["available"], true, "{edit}");
+        c.ok(command, c.params(command, &cell, "into", 1000));
+        c.undo_is_exact(&source);
+        c.ok("history.undo", json!({}));
+    }
+    // `paragraph.insert` with `formatFrom` does not use the target's run.
+    let edit = advertised(&mut c, "paragraph", &inside, "paragraph.insert");
+    assert_eq!(edit["available"], true, "{edit}");
+    let params = json!({"target":inside,"position":"after","text":"설명","formatFrom":inside});
+    c.ok("paragraph.insert", params);
+    c.undo_is_exact(&source);
+}
+
+/// The documented way out of `OBJECT_WIDER_THAN_CELL`: a dry run warns first;
+/// after a real insert only an Undo makes room for the smaller object.
+#[test]
+fn a_too_wide_object_is_replaced_after_an_undo() {
+    for command in COMMANDS {
+        let mut c = Case::new(&form());
+        let cell = c.cell(0, 0);
+        let wide = c.params(command, &cell, "into", 9000);
+        let dry = c.send(command, wide.clone(), true);
+        let real = c.ok(command, wide);
+        for r in [&dry, &real] {
+            assert_eq!(r.diagnostics[0].code.as_str(), "OBJECT_WIDER_THAN_CELL");
+        }
+        let fits = real.diagnostics[0].detail.as_ref().unwrap()["availableWidth"]
+            .as_u64()
+            .unwrap() as u32;
+        let again = c.params(command, &cell, "into", fits);
+        c.refuses(
+            command,
+            again.clone(),
+            "cell_single_empty_paragraph_required",
+        );
+        c.ok("history.undo", json!({}));
+        assert!(c.ok(command, again).diagnostics.is_empty());
+        let source = c.source.clone();
+        c.undo_is_exact(&source);
+    }
+}
+
 /// In every corpus form, what `edits` says of a cell and its paragraphs is what
 /// happens, and one real edit of each kind survives verification and Undo.
 #[test]

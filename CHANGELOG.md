@@ -20,6 +20,12 @@
   알린다. 크기는 바꾸지 않는다.
 - `element.query`의 `edits`: 셀에도 `image.insert`·`equation.insert`가 나온다.
 
+### 수정
+
+- `table.insert`·`image.insert`·`equation.insert`: 첫 run에 `charPrIDRef`가 없는 문단을 `element.query`가
+  가능하다고 알리던 것을 고쳤다. 실행은 전에도 거절했으며, 사유가 `object_template_unsupported`에서
+  `paragraph_template_unsupported`로 바뀌었다.
+
 ## [0.5.0] - 2026-12-26
 
 명령 67개. 한컴오피스에서 열어 보는 확인은 1.0 전으로 미뤘다.

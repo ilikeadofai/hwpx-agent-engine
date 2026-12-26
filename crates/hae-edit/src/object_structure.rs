@@ -164,6 +164,16 @@ fn spot(d: &Draft, command: &str, target: &str, position: &str) -> Result<Spot> 
                 "position \"into\" needs a cell whose only paragraph is empty; target one of \
                  the cell's paragraphs with \"before\" or \"after\" instead"
             }
+            "cell_layout_cache_before_run" => {
+                "the cell's empty paragraph has its layout cache before its run; target that \
+                 paragraph with \"before\" or \"after\" instead"
+            }
+            "paragraph_template_unsupported" => {
+                "the first run of the paragraph is missing or has no charPrIDRef"
+            }
+            r if r.starts_with("opaque_reference") => {
+                "the cell's paragraph is locked: content the engine does not know refers to it"
+            }
             _ => "target does not satisfy the advertised source preconditions",
         };
         let e = unsupported(&reason, message).with_target(target);
