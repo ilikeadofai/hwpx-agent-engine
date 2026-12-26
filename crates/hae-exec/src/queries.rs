@@ -20,7 +20,7 @@ pub(crate) fn page<T: Serialize>(
     mut extra: Value,
 ) -> Result<Value> {
     let invalid = |msg| EngineError::new(Code::InvalidRequest, Stage::Query, msg);
-    let limit = p.limit.unwrap_or(100);
+    let limit = p.limit.unwrap_or(hae_model::query::DEFAULT_PAGE_LIMIT);
     if !(1..=500).contains(&limit) {
         return Err(invalid("limit must be in 1..=500"));
     }

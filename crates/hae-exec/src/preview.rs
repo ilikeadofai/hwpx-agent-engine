@@ -66,6 +66,20 @@ fn closing_diagnostics_reserve(pages: usize) -> usize {
     1024 + 128 * pages
 }
 
+pub(crate) const DEFAULT_PAGES: [u32; 1] = [1];
+pub(crate) const DEFAULT_INCLUDE_PNG: bool = true;
+pub(crate) const DEFAULT_INCLUDE_SVG: bool = false;
+
+/// What a request asks for, with the published defaults filled in:
+/// pages, PNG, SVG.
+fn selection(p: &DocumentPreviewParams) -> (Vec<u32>, bool, bool) {
+    (
+        p.pages.clone().unwrap_or_else(|| DEFAULT_PAGES.to_vec()),
+        p.include_png.unwrap_or(DEFAULT_INCLUDE_PNG),
+        p.include_svg.unwrap_or(DEFAULT_INCLUDE_SVG),
+    )
+}
+
 /// Render `doc` (at `revision`) and build the command result.
 pub(crate) fn render(
     adapter: &RhwpAdapter,
@@ -75,7 +89,7 @@ pub(crate) fn render(
     limits: &Limits,
     roots: Option<&IoRoots>,
 ) -> Result<(Value, Vec<Diagnostic>)> {
-    let pages = p.pages.clone().unwrap_or_else(|| vec![1]);
+    let (pages, include_png, include_svg) = selection(p);
     if pages.is_empty() || pages.contains(&0) || pages.len() > 100 {
         return Err(EngineError::new(
             Code::InvalidRequest,
@@ -83,8 +97,6 @@ pub(crate) fn render(
             "pages must hold 1..=100 one-based page numbers",
         ));
     }
-    let include_png = p.include_png.unwrap_or(true);
-    let include_svg = p.include_svg.unwrap_or(false);
     let hwpx = doc.to_hwpx()?;
     // Retain room for base64/JSON escaping, bounded response construction and
     // transport serialization while adapter-owned page buffers are still live.
@@ -412,6 +424,19 @@ mod contract_tests {
             err.diagnostic().reason.as_deref(),
             Some("preview_snapshot_limit")
         );
+    }
+    #[test]
+    fn published_defaults_mean_the_same_as_leaving_them_out() {
+        let schema = crate::command_describe("document.preview")
+            .unwrap()
+            .input_schema;
+        let parse = |v: Value| serde_json::from_value::<DocumentPreviewParams>(v).unwrap();
+        let mut explicit = json!({});
+        for (name, property) in schema["properties"].as_object().unwrap() {
+            assert!(!property["default"].is_null(), "{name}");
+            explicit[name] = property["default"].clone();
+        }
+        assert_eq!(selection(&parse(json!({}))), selection(&parse(explicit)));
     }
     #[test]
     fn png_only_failure_is_not_reported_as_rendered() {

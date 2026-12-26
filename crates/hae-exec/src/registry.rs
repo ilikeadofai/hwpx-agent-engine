@@ -13,6 +13,9 @@ use std::collections::BTreeMap;
 
 pub use crate::results::*;
 
+pub(crate) const DEFAULT_PREVIEW_CHARS: usize = 120;
+pub(crate) const DEFAULT_INCLUDE_NOTES: bool = true;
+
 fn is_false(value: &bool) -> bool {
     !*value
 }
@@ -1856,7 +1859,52 @@ fn schema_json<T: JsonSchema>() -> Value {
         });
         schema["properties"]["strict"] = serde_json::json!({"type":"boolean","default":true});
     }
+    publish_defaults(&mut schema);
     schema
+}
+
+/// Optional parameters are `Option` in the structs, so the generated schema says
+/// `default: null`. Publish what an omitted one really means, from the constants
+/// the handlers use. A default that depends on another parameter stays in the
+/// description: `limit` of element.query, `kinds` of document.layoutMap,
+/// `headerBold` of table.insert, `sectionIndex`, `occurrence` of field.setText,
+/// `path` of project.save.
+fn publish_defaults(schema: &mut Value) {
+    use crate::{layout_map, preview};
+    use serde_json::json;
+    let title = schema["title"].as_str().unwrap_or_default().to_owned();
+    let page = hae_model::query::DEFAULT_PAGE_LIMIT;
+    let defaults: Vec<(&str, Value)> = match title.as_str() {
+        "ElementQueryParams" => vec![],
+        "DocumentLayoutMapParams" => vec![
+            ("limit", json!(layout_map::DEFAULT_LIMIT)),
+            ("lines", json!(layout_map::DEFAULT_LINES)),
+        ],
+        "DocumentPreviewParams" => vec![
+            ("pages", json!(preview::DEFAULT_PAGES)),
+            ("includePng", json!(preview::DEFAULT_INCLUDE_PNG)),
+            ("includeSvg", json!(preview::DEFAULT_INCLUDE_SVG)),
+        ],
+        "DocumentExportTextParams" => vec![("includeNotes", json!(DEFAULT_INCLUDE_NOTES))],
+        "DocumentValidateParams" => vec![
+            ("limit", json!(page)),
+            ("maxExamples", json!(hae_model::validate::DEFAULT_EXAMPLES)),
+        ],
+        "Hwp5InspectParams" => vec![
+            ("limit", json!(page)),
+            ("previewChars", json!(DEFAULT_PREVIEW_CHARS)),
+        ],
+        "ParagraphInsertParams" => vec![("text", json!(""))],
+        "DocumentCreateParams" => vec![("paragraphs", json!([]))],
+        "TableInsertParams" => vec![("cells", json!([])), ("verticalAlign", json!("TOP"))],
+        _ if schema["properties"]["limit"].is_object() => vec![("limit", json!(page))],
+        _ => vec![],
+    };
+    for (key, value) in defaults {
+        let property = &mut schema["properties"][key];
+        assert!(property.is_object(), "{title} has no {key}");
+        property["default"] = value;
+    }
 }
 
 #[cfg(test)]

@@ -26,7 +26,8 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 pub const MAX_NODE_IDS: usize = 500;
 /// Most page filters one request may carry.
 pub const MAX_PAGE_FILTERS: usize = 100;
-const DEFAULT_LIMIT: usize = 200;
+pub(crate) const DEFAULT_LIMIT: usize = 200;
+pub(crate) const DEFAULT_LINES: bool = true;
 const MAX_LIMIT: usize = 500;
 /// Entries of the per-node `unmapped` sample returned per response.
 const UNMAPPED_CAP: usize = 200;
@@ -213,7 +214,7 @@ fn request_digest(document_id: &str, p: &DocumentLayoutMapParams, node_ids: &[St
     ids.sort_unstable();
     let canon = format!(
         "doc={document_id};kinds={kinds:?};pages={pages:?};ids={ids:?};lines={}",
-        p.lines.unwrap_or(true)
+        p.lines.unwrap_or(DEFAULT_LINES)
     );
     sha256_hex(canon.as_bytes())[..16].to_string()
 }
@@ -466,7 +467,7 @@ fn assemble(
         }
     }
     let digest = request_digest(document_id, p, node_ids);
-    let lines = p.lines.unwrap_or(true);
+    let lines = p.lines.unwrap_or(DEFAULT_LINES);
     let limit = p.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
     let by_node = !node_ids.is_empty();
     if by_node && p.unmapped_cursor.is_some() {

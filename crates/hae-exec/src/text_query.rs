@@ -49,7 +49,7 @@ fn too_small() -> EngineError {
 }
 
 pub(crate) fn page(doc: &Document, q: &Query, p: &Page) -> Result<Value> {
-    let limit = p.limit.unwrap_or(100);
+    let limit = p.limit.unwrap_or(hae_model::query::DEFAULT_PAGE_LIMIT);
     if !(1..=500).contains(&limit) {
         return Err(EngineError::new(
             Code::InvalidRequest,

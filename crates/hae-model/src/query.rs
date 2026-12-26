@@ -14,6 +14,8 @@ use std::rc::Rc;
 use unicode_segmentation::UnicodeSegmentation;
 
 pub const PREVIEW_GRAPHEMES: usize = 60;
+/// Items per reply when a list command gets no `limit`.
+pub const DEFAULT_PAGE_LIMIT: usize = 100;
 
 #[derive(Debug, Clone, Serialize, Default, PartialEq, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -2424,7 +2426,7 @@ impl Document {
             0
         };
 
-        let limit_val = limit.unwrap_or(100).clamp(1, 1000);
+        let limit_val = limit.unwrap_or(DEFAULT_PAGE_LIMIT).clamp(1, 1000);
         let start = offset.min(total);
         let end = start.saturating_add(limit_val).min(total);
         let page_items = sections[start..end].to_vec();
@@ -2573,7 +2575,7 @@ impl Document {
             0
         };
 
-        let limit_val = limit.unwrap_or(100).clamp(1, 1000);
+        let limit_val = limit.unwrap_or(DEFAULT_PAGE_LIMIT).clamp(1, 1000);
         let start = offset.min(total);
         let end = start.saturating_add(limit_val).min(total);
         let page_items = notes[start..end].to_vec();

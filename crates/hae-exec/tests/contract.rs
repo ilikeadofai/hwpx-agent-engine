@@ -19,6 +19,7 @@ mod validate;
 use classify::{compare_contracts, Level};
 use hae_diag::{Code, PackageRejectReason, Severity, Stage};
 use hae_exec::{command_list, ParsedCommand, SessionExecutor};
+use hae_render_rhwp::sandbox::RunError;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -96,7 +97,8 @@ fn generate(known_reasons: &BTreeSet<String>) -> Value {
 /// functions as plain text. What can be checked is that a known reason is still
 /// spelled somewhere in the engine source, and that one written directly in
 /// `with_reason("...")` is known. A reason that is new and goes through a
-/// helper has to be added to `v1.json` by hand. hae-verify is left out: its
+/// helper has to be added to `v1.json` by hand; the renderer's come from
+/// [`RunError::REASONS`]. hae-verify is left out: its
 /// reasons only appear with `VERIFY_FAILED`, which reports an engine defect.
 fn reasons_in_source(known: &BTreeSet<String>) -> BTreeSet<String> {
     fn collect(dir: &Path, out: &mut String) {
@@ -106,11 +108,8 @@ fn reasons_in_source(known: &BTreeSet<String>) -> BTreeSet<String> {
             if path.is_dir() {
                 collect(&path, out);
             } else if name.ends_with(".rs") && !name.ends_with("tests.rs") && name != "fixture.rs" {
-                let text = std::fs::read_to_string(&path)
-                    .unwrap()
-                    .replace("\r\n", "\n");
-                // Unit tests are not product code; no reason is written after them.
-                out.push_str(text.split("#[cfg(test)]\nmod ").next().unwrap());
+                let text = std::fs::read_to_string(&path).unwrap();
+                out.push_str(&without_test_modules(&text.replace("\r\n", "\n")));
             }
         }
     }
@@ -122,6 +121,43 @@ fn reasons_in_source(known: &BTreeSet<String>) -> BTreeSet<String> {
             collect(&path.join("src"), &mut source);
         }
     }
+    let mut found = reasons_in(&source, known);
+    found.extend(RunError::REASONS.map(str::to_owned));
+    found
+}
+
+/// Drop `#[cfg(test)] mod name { ... }` wherever it stands: a unit test naming
+/// a reason does not mean the engine still sends it. Relies on rustfmt putting
+/// the closing brace at the indentation of the attribute.
+fn without_test_modules(source: &str) -> String {
+    let lines: Vec<&str> = source.lines().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < lines.len() {
+        let line = lines[i];
+        if line.trim() == "#[cfg(test)]" {
+            let mut head = i + 1;
+            while lines.get(head).is_some_and(|l| l.trim().starts_with("#[")) {
+                head += 1;
+            }
+            let inline_module = lines
+                .get(head)
+                .is_some_and(|l| l.contains("mod ") && l.ends_with('{'));
+            if inline_module {
+                let end = format!("{}}}", &line[..line.len() - line.trim_start().len()]);
+                let len = lines[head..].iter().position(|l| *l == end);
+                i = head + len.expect("closing brace of a test module") + 1;
+                continue;
+            }
+        }
+        out.push_str(line);
+        out.push('\n');
+        i += 1;
+    }
+    out
+}
+
+fn reasons_in(source: &str, known: &BTreeSet<String>) -> BTreeSet<String> {
     let mut found: BTreeSet<String> = known
         .iter()
         .filter(|r| source.contains(&format!("\"{r}\"")))
@@ -133,6 +169,110 @@ fn reasons_in_source(known: &BTreeSet<String>) -> BTreeSet<String> {
         }
     }
     found
+}
+
+#[test]
+fn the_reason_scan_reads_code_after_a_test_module() {
+    let source = r#"
+fn a() { e.with_reason("before") }
+#[cfg(test)]
+mod counter {
+    fn b() { e.with_reason("only_in_a_test") }
+}
+#[cfg(test)]
+#[allow(dead_code)]
+pub(crate) fn helper() {}
+fn c() { e.with_reason( "between") }
+fn d() { helper("passed_on") }
+#[cfg(test)]
+#[path = "x.rs"]
+mod external;
+mod inner {
+    #[cfg(test)]
+    mod tests {
+        fn e() { assert_eq!(r, "gone") }
+    }
+    fn f() { e.with_reason("after") }
+}
+"#;
+    let known = ["passed_on", "gone"].map(str::to_owned).into();
+    let found = reasons_in(&without_test_modules(source), &known);
+    let expected = ["after", "before", "between", "passed_on"].map(str::to_owned);
+    assert_eq!(found, expected.into());
+}
+
+/// Code words the user guide and the tool descriptions name must be promised:
+/// reasons, or one of the other words listed here.
+#[test]
+fn documented_reasons_are_in_the_contract() {
+    let contract = committed();
+    let mut promised = BTreeSet::new();
+    for key in ["reasons", "packageRejectReasons"] {
+        let list = contract[key].as_array().unwrap().iter();
+        promised.extend(list.map(|r| r.as_str().unwrap().to_owned()));
+    }
+    promised.extend(command_list().iter().map(|d| d.mcp_tool_name.to_owned()));
+    // Limits, preview fields, script names, client settings.
+    let other_words = [
+        "document_id_property",
+        "dry_run_property",
+        "expected_version_property",
+        "gen_fields",
+        "input_root",
+        "max_entries",
+        "max_hwp5_paragraphs",
+        "max_hwpx_bytes",
+        "max_inflate_total",
+        "max_text_export_bytes",
+        "max_validate_elements",
+        "mcp_servers",
+        "not_checked",
+        "output_root",
+        "page_info",
+        "png_failed",
+        "server_instructions",
+        "startup_timeout_sec",
+        "target",
+        "tool_timeout_sec",
+    ];
+    // Words without an underscore are only looked for where the guide lists
+    // reasons: in brackets, `(`word`)`.
+    let mut missing = Vec::new();
+    let (mut snake, mut bracketed) = (0, 0);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for file in ["docs/user-guide.md", "crates/hae-mcp/src/descriptions.rs"] {
+        let text = std::fs::read_to_string(root.join(file)).unwrap();
+        let mut check = |word: &str| {
+            if !promised.contains(word) && !other_words.contains(&word) {
+                missing.push(format!("{file}: {word}"));
+            }
+        };
+        let in_word = |c: char| c.is_ascii_alphanumeric() || "_-/.$".contains(c);
+        for word in text.split(|c| !in_word(c)) {
+            let word = word.trim_matches('.');
+            let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_';
+            let name = word.starts_with(|c: char| c.is_ascii_lowercase())
+                && !word.ends_with('_')
+                && !word.starts_with("x86_");
+            if name && word.contains('_') && word.chars().all(plain) {
+                snake += 1;
+                check(word);
+            }
+        }
+        for row in text.lines().filter(|l| l.starts_with("| `")) {
+            for after in row.split("(`").skip(1) {
+                let word = after.split('`').next().unwrap();
+                if after[word.len()..].starts_with("`)")
+                    && word.chars().all(|c| c.is_ascii_lowercase())
+                {
+                    bracketed += 1;
+                    check(word);
+                }
+            }
+        }
+    }
+    assert!(snake > 100 && bracketed > 0, "{snake} {bracketed}");
+    assert!(missing.is_empty(), "not in v1.json: {missing:#?}");
 }
 
 #[test]
@@ -527,6 +667,163 @@ fn parameter_names_and_null_match_what_the_engine_parses() {
             d.name
         );
     }
+}
+
+/// Schemas promise defaults (docs/compatibility.md §1), so sending a published
+/// default has to do the same as leaving the parameter out.
+#[test]
+fn a_published_default_means_the_same_as_leaving_it_out() {
+    // Checked where a renderer can be replaced: src/preview.rs and
+    // layout_map_fake.rs. equation.measure is compared after parsing, below.
+    let rendered = ["document.preview", "document.layoutMap", "equation.measure"];
+    let mut defaults: Vec<(String, String, Value)> = Vec::new();
+    for d in command_list() {
+        let properties = d.input_schema["properties"].as_object().cloned();
+        for (name, property) in properties.unwrap_or_default() {
+            let default = property.get("default").cloned().unwrap_or(Value::Null);
+            // "(default 100)" in the text and `default: null` contradict.
+            let text = property["description"].as_str().unwrap_or("");
+            let stated = text.split("(default ").nth(1);
+            let stated = stated.and_then(|t| t.split([')', ',', ';']).next());
+            if let Some(stated) = stated.filter(|_| d.name != "element.query") {
+                let shown = default.as_str().map_or(default.to_string(), str::to_owned);
+                assert_eq!(stated.trim_matches('`'), shown, "{}.{name}", d.name);
+            }
+            if !default.is_null() {
+                defaults.push((d.name.to_owned(), name, default));
+            }
+        }
+    }
+
+    let mut s = Session::new();
+    let many: Vec<String> = (0..230).map(|i| format!("문단 {i}")).collect();
+    let many_path = s.root.join("many.hwpx");
+    s.run(
+        "document.create",
+        json!({"path":many_path,"paragraphs":many}),
+        false,
+    );
+    let hwp = s.root.join("old.hwp");
+    std::fs::write(&hwp, hwp5()).unwrap();
+    let mut open = String::new();
+    for (command, name, default) in &defaults {
+        if rendered.contains(&command.as_str()) {
+            continue;
+        }
+        let fixture = match command.as_str() {
+            c if c.starts_with("table.") || c.starts_with("cell.") || c == "form.fill" => {
+                "tests/fixtures/tables/structure.hwpx"
+            }
+            "header.setText" => "tests/fixtures/editing/narrow_edits.hwpx",
+            _ => "many",
+        };
+        if open != fixture {
+            if fixture == "many" {
+                s.run("document.open", json!({ "path": many_path }), false);
+            } else {
+                s.open(fixture);
+            }
+            open = fixture.to_owned();
+        }
+        let target = |s: &mut Session, kind: &str| s.find(json!({ "kind": kind })).remove(0);
+        let base = match command.as_str() {
+            "hwp5.inspect" => json!({ "path": hwp }),
+            "document.create" => json!({"path":s.root.join("new.hwpx")}),
+            "document.exportText" => {
+                json!({"path":s.root.join("new.md"),"format":"markdown"})
+            }
+            "text.replaceAll" => json!({"find":"문단","text":"단락"}),
+            "text.replace" => {
+                json!({"target":target(&mut s, "paragraph"),"range":{"start":0,"end":1},"text":"x"})
+            }
+            "text.format" => {
+                json!({"target":target(&mut s, "paragraph"),"props":{"bold":true}})
+            }
+            "paragraph.insert" => {
+                json!({"target":target(&mut s, "paragraph"),"position":"after"})
+            }
+            "paragraph.delete" => json!({"target":s.paragraph("문단 5")}),
+            "header.setText" => json!({"kind":"header","text":"머리말"}),
+            "form.fill" => json!({"values":{"없는 라벨":"x"}}),
+            "table.insert" => {
+                json!({"target":s.paragraph("BEFORE"),"position":"after","rows":2,"columns":2,"width":20000,"rowHeight":1500})
+            }
+            "table.insertRow" | "table.deleteRow" | "table.insertColumn" | "table.deleteColumn" => {
+                json!({"target":target(&mut s, "table"),"index":1})
+            }
+            "cell.merge" => {
+                json!({"target":target(&mut s, "table"),"row":1,"col":0,"rowSpan":1,"colSpan":2})
+            }
+            "cell.setText" => json!({"target":target(&mut s, "cell"),"text":"x"}),
+            "cell.setFormat" => {
+                json!({"target":target(&mut s, "cell"),"verticalAlign":"BOTTOM"})
+            }
+            c if c.ends_with(".list")
+                || [
+                    "document.inspect",
+                    "document.validate",
+                    "table.get",
+                    "element.query",
+                ]
+                .contains(&c) =>
+            {
+                json!({})
+            }
+            other => panic!("{other} publishes a default for {name}; add a case"),
+        };
+        let mut explicit = base.clone();
+        explicit[name] = default.clone();
+        let results = [base, explicit].map(|params| {
+            let created = params["path"].as_str().map(PathBuf::from);
+            let writes = ["document.create", "document.exportText"].contains(&command.as_str());
+            let d = hae_exec::command_describe(command).unwrap();
+            let version = d
+                .requires_expected_version
+                .then(|| s.exec.current_revision().unwrap());
+            let reply = s.exec.call(command, params, version, d.supports_dry_run);
+            let bytes = created.filter(|_| writes).map(|path| {
+                let bytes = std::fs::read(&path).unwrap();
+                std::fs::remove_file(path).unwrap();
+                hae_package::sha256_hex(&bytes)
+            });
+            json!([reply.result, reply.diagnostics, bytes])
+        });
+        assert_eq!(results[0], results[1], "{command}.{name} = {default}");
+        assert!(
+            results[0][0].is_object() || command == "form.fill" || command == "cell.merge",
+            "{command}: {}",
+            results[0]
+        );
+    }
+
+    let measured = |params: Value| {
+        let parsed = ParsedCommand::parse("equation.measure", params).unwrap();
+        format!("{parsed:?}")
+    };
+    let published = defaults.iter().find(|d| d.0 == "equation.measure").unwrap();
+    assert_eq!(
+        measured(json!({"script":"a"})),
+        measured(json!({"script":"a","baseUnit":published.2}))
+    );
+
+    // A listing started without `maxExamples` goes on with its default.
+    s.open("tests/fixtures/tables/structure.hwpx");
+    let first = s.run("document.validate", json!({"limit":1}), false);
+    let mut next = json!({"limit":1,"cursor":first["nextCursor"],"maxExamples":5});
+    assert!(next["cursor"].is_string());
+    s.run("document.validate", next.clone(), false);
+    next["maxExamples"] = json!(6);
+    assert!(!s.exec.call("document.validate", next, None, false).ok);
+
+    // Defaults that show only in a long listing, and the one that depends on
+    // another parameter: element.query pages by itself only with includeText.
+    s.run("document.open", json!({ "path": many_path }), false);
+    let shown = s.run("document.inspect", json!({}), false);
+    assert_eq!(shown["items"].as_array().unwrap().len(), 100);
+    let query = json!({"kind":"paragraph"});
+    assert_eq!(s.find(query).len(), 230);
+    let query = json!({"kind":"paragraph","includeText":true});
+    assert_eq!(s.find(query).len(), 100);
 }
 
 /// A project written by an earlier release opens with the same document id,

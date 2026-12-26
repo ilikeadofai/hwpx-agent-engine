@@ -116,6 +116,15 @@ pub enum RunError {
 }
 
 impl RunError {
+    /// Every value of [`RunError::reason`]; part of the public contract.
+    pub const REASONS: [&'static str; 5] = [
+        "spawn_failed",
+        "timeout",
+        "cancelled",
+        "output_limit",
+        "wait_failed",
+    ];
+
     /// Stable machine reason used in `RENDERER_UNAVAILABLE`.
     pub fn reason(&self) -> &'static str {
         match self {
@@ -652,6 +661,22 @@ mod tests {
             .unwrap();
         assert_eq!(s[ro - 1], "--ro-bind");
         assert_eq!(s.iter().filter(|x| *x == "--bind").count(), 1);
+    }
+
+    #[test]
+    fn every_reason_is_listed() {
+        let io = || std::io::Error::other("x");
+        let all = [
+            RunError::Spawn(io()),
+            RunError::Timeout(Duration::ZERO),
+            RunError::Cancelled,
+            RunError::StdoutLimit(1),
+            RunError::StderrLimit(1),
+            RunError::OutputLimit("x".into()),
+            RunError::Wait(io()),
+        ];
+        let sent: std::collections::BTreeSet<_> = all.iter().map(RunError::reason).collect();
+        assert_eq!(sent, RunError::REASONS.into());
     }
 
     #[test]

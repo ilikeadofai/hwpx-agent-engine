@@ -203,6 +203,25 @@ fn results_match_the_published_schema() {
 }
 
 #[test]
+fn published_defaults_mean_the_same_as_leaving_them_out() {
+    let schema = hae_exec::command_describe("document.layoutMap")
+        .unwrap()
+        .input_schema;
+    let mut e = synth_env();
+    let mut call = |params: Value| {
+        let r = e.exec.call("document.layoutMap", params, None, false);
+        assert!(r.ok, "{:?}", r.diagnostics);
+        r.result.unwrap()
+    };
+    let omitted = call(json!({}));
+    for name in ["limit", "lines"] {
+        let default = schema["properties"][name]["default"].clone();
+        assert!(!default.is_null(), "{name}");
+        assert_eq!(call(json!({ name: default })), omitted, "{name}");
+    }
+}
+
+#[test]
 fn cursor_invalidates_after_edit_without_a_renderer() {
     let mut e = synth_env();
     let first = e

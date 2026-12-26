@@ -23,7 +23,7 @@
       ]
      },
      "limit": {
-      "default": null,
+      "default": 100,
       "maximum": 18446744073709551615,
       "minimum": 0,
       "type": [
@@ -3221,6 +3221,7 @@
     "additionalProperties": false,
     "properties": {
      "paragraphs": {
+      "default": [],
       "items": {
        "type": "string"
       },
@@ -3529,6 +3530,7 @@
       "$ref": "#/$defs/ExportTextFormat"
      },
      "includeNotes": {
+      "default": true,
       "type": [
        "boolean",
        "null"
@@ -3759,7 +3761,7 @@
       ]
      },
      "limit": {
-      "default": null,
+      "default": 100,
       "maximum": 18446744073709551615,
       "minimum": 0,
       "type": [
@@ -4181,7 +4183,7 @@
       ]
      },
      "limit": {
-      "default": null,
+      "default": 200,
       "maximum": 18446744073709551615,
       "minimum": 1,
       "type": [
@@ -4190,7 +4192,7 @@
       ]
      },
      "lines": {
-      "default": null,
+      "default": true,
       "type": [
        "boolean",
        "null"
@@ -4645,21 +4647,23 @@
     "additionalProperties": false,
     "properties": {
      "includePng": {
-      "default": null,
+      "default": true,
       "type": [
        "boolean",
        "null"
       ]
      },
      "includeSvg": {
-      "default": null,
+      "default": false,
       "type": [
        "boolean",
        "null"
       ]
      },
      "pages": {
-      "default": null,
+      "default": [
+       1
+      ],
       "items": {
        "maximum": 4294967295,
        "minimum": 1,
@@ -5081,7 +5085,7 @@
       ]
      },
      "limit": {
-      "default": null,
+      "default": 100,
       "maximum": 500,
       "minimum": 1,
       "type": [
@@ -5090,7 +5094,7 @@
       ]
      },
      "maxExamples": {
-      "default": null,
+      "default": 5,
       "maximum": 50,
       "minimum": 1,
       "type": [
@@ -7095,6 +7099,7 @@
       ]
      },
      "limit": {
+      "default": 100,
       "maximum": 500,
       "minimum": 1,
       "type": [
@@ -7912,7 +7917,7 @@
       ]
      },
      "limit": {
-      "default": null,
+      "default": 100,
       "maximum": 18446744073709551615,
       "minimum": 0,
       "type": [
@@ -9448,7 +9453,7 @@
       ]
      },
      "limit": {
-      "default": null,
+      "default": 100,
       "maximum": 500,
       "minimum": 1,
       "type": [
@@ -9460,7 +9465,7 @@
       "type": "string"
      },
      "previewChars": {
-      "default": null,
+      "default": 120,
       "maximum": 1000,
       "minimum": 1,
       "type": [
@@ -10515,7 +10520,7 @@
       ]
      },
      "limit": {
-      "default": null,
+      "default": 100,
       "maximum": 18446744073709551615,
       "minimum": 0,
       "type": [
@@ -10738,7 +10743,7 @@
       ]
      },
      "limit": {
-      "default": null,
+      "default": 100,
       "maximum": 18446744073709551615,
       "minimum": 0,
       "type": [
@@ -11067,7 +11072,7 @@
       ]
      },
      "limit": {
-      "default": null,
+      "default": 100,
       "maximum": 18446744073709551615,
       "minimum": 0,
       "type": [
@@ -11936,6 +11941,7 @@
       "type": "string"
      },
      "text": {
+      "default": "",
       "type": "string"
      }
     },
@@ -12579,6 +12585,7 @@
       ]
      },
      "limit": {
+      "default": 100,
       "maximum": 500,
       "minimum": 1,
       "type": [
@@ -13117,7 +13124,7 @@
       ]
      },
      "limit": {
-      "default": null,
+      "default": 100,
       "maximum": 18446744073709551615,
       "minimum": 0,
       "type": [
@@ -14394,6 +14401,7 @@
       ]
      },
      "limit": {
+      "default": 100,
       "maximum": 500,
       "minimum": 1,
       "type": [
@@ -15793,6 +15801,7 @@
       ]
      },
      "limit": {
+      "default": 100,
       "maximum": 500,
       "minimum": 1,
       "type": [
@@ -16158,6 +16167,7 @@
       ]
      },
      "cells": {
+      "default": [],
       "items": {
        "items": {
         "type": "string"
@@ -16254,6 +16264,7 @@
       ]
      },
      "verticalAlign": {
+      "default": "TOP",
       "enum": [
        "TOP",
        "CENTER",
@@ -19107,7 +19118,7 @@
       ]
      },
      "limit": {
-      "default": null,
+      "default": 100,
       "maximum": 18446744073709551615,
       "minimum": 0,
       "type": [
@@ -19506,6 +19517,7 @@
   "attribute_not_in_owpml_model",
   "background_resource_unavailable",
   "barrier_at_boundary",
+  "cancelled",
   "cdata",
   "cdata_preserve_unsupported",
   "cell_layout_cache_before_run",
@@ -19542,6 +19554,7 @@
   "element_not_in_owpml_model",
   "empty_paragraph",
   "equation_edit_unsupported",
+  "equation_font_prefix_ambiguous",
   "equation_insert",
   "equation_measure_ambiguous",
   "equation_measure_base_unit",
@@ -19740,6 +19753,7 @@
   "target_not_empty",
   "text_export_too_large",
   "text_resize_unsupported",
+  "timeout",
   "too_large",
   "track_changes",
   "unknown_attribute",

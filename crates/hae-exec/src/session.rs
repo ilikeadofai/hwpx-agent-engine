@@ -28,6 +28,7 @@ use hae_edit::{
     LineSpacing, ParagraphMargins, TextInsertAt as EditTextInsertAt,
     TextPlacement as EditTextPlacement,
 };
+use hae_model::query::DEFAULT_PAGE_LIMIT;
 use hae_model::{
     export_text::{ExportOptions, TextFormat},
     query::Query,
@@ -1182,7 +1183,7 @@ impl SessionExecutor {
                     .map(|c| cursor_offset(c, s.revision, "document.inspect"))
                     .transpose()?
                     .unwrap_or(0);
-                let limit = p.limit.unwrap_or(100).clamp(1, 500);
+                let limit = p.limit.unwrap_or(DEFAULT_PAGE_LIMIT).clamp(1, 500);
                 let (items, next) = s.current.doc.inspect(offset, limit);
                 let next_cursor = next.map(|n| format!("{}:{n}", s.revision));
                 Ok((
@@ -1241,7 +1242,13 @@ impl SessionExecutor {
                     doc,
                     crate::queries::PageRequest {
                         revision: s.revision,
-                        selector: json!(["document.validate", p.scope, p.max_examples]),
+                        // The default given explicitly continues the same listing.
+                        selector: json!([
+                            "document.validate",
+                            p.scope,
+                            p.max_examples
+                                .filter(|n| *n != hae_model::validate::DEFAULT_EXAMPLES)
+                        ]),
                         cursor: p.cursor.as_deref(),
                         limit: p.limit,
                         budget: Self::query_budget(&self.limits),
@@ -1445,7 +1452,7 @@ impl SessionExecutor {
                 }
                 let doc = &s.current.doc;
                 let nodes = doc.equation_nodes(p.scope.as_deref())?;
-                let limit = p.limit.unwrap_or(100);
+                let limit = p.limit.unwrap_or(DEFAULT_PAGE_LIMIT);
                 if !(1..=500).contains(&limit) {
                     return Err(EngineError::new(
                         Code::InvalidRequest,
@@ -1664,7 +1671,7 @@ impl SessionExecutor {
                     .map(|c| cursor_offset(c, s.revision, "field.list"))
                     .transpose()?
                     .unwrap_or(0);
-                let limit = p.limit.unwrap_or(100).clamp(1, 500);
+                let limit = p.limit.unwrap_or(DEFAULT_PAGE_LIMIT).clamp(1, 500);
                 let all = s.current.doc.fields(p.scope.as_deref())?;
                 let start = offset.min(all.len());
                 let end = start.saturating_add(limit).min(all.len());
@@ -2178,7 +2185,7 @@ impl SessionExecutor {
         let s = Self::require_doc_mut(&mut self.open_doc, req.document_id.as_deref())?;
         Self::check_query_version(s, req, "link.list")?;
         let offset = Self::query_cursor(&p.cursor, s.revision, "link.list")?;
-        let limit = p.limit.unwrap_or(100).clamp(1, 500);
+        let limit = p.limit.unwrap_or(DEFAULT_PAGE_LIMIT).clamp(1, 500);
         let links = s.current.doc.link_fields(p.scope.as_deref())?;
         let total = links.len();
         let start = offset.min(total);
@@ -2207,7 +2214,7 @@ impl SessionExecutor {
         let s = Self::require_doc_mut(&mut self.open_doc, req.document_id.as_deref())?;
         Self::check_query_version(s, req, "trackchange.list")?;
         let offset = Self::query_cursor(&p.cursor, s.revision, "trackchange.list")?;
-        let limit = p.limit.unwrap_or(100).clamp(1, 500);
+        let limit = p.limit.unwrap_or(DEFAULT_PAGE_LIMIT).clamp(1, 500);
         let report = s.current.doc.track_change_report(p.scope.as_deref())?;
         let total = report.marks.len();
         let start = offset.min(total);
@@ -2240,7 +2247,7 @@ impl SessionExecutor {
         let s = Self::require_doc_mut(&mut self.open_doc, req.document_id.as_deref())?;
         Self::check_query_version(s, req, "bookmark.list")?;
         let offset = Self::query_cursor(&p.cursor, s.revision, "bookmark.list")?;
-        let limit = p.limit.unwrap_or(100).clamp(1, 500);
+        let limit = p.limit.unwrap_or(DEFAULT_PAGE_LIMIT).clamp(1, 500);
         let bookmarks = s.current.doc.bookmark_list(p.scope.as_deref())?;
         let total = bookmarks.len();
         let start = offset.min(total);
@@ -2269,7 +2276,7 @@ impl SessionExecutor {
         let s = Self::require_doc_mut(&mut self.open_doc, req.document_id.as_deref())?;
         Self::check_query_version(s, req, "memo.list")?;
         let offset = Self::query_cursor(&p.cursor, s.revision, "memo.list")?;
-        let limit = p.limit.unwrap_or(100).clamp(1, 500);
+        let limit = p.limit.unwrap_or(DEFAULT_PAGE_LIMIT).clamp(1, 500);
         let memos = s.current.doc.memo_list(p.scope.as_deref())?;
         let total = memos.len();
         let start = offset.min(total);
@@ -2375,8 +2382,11 @@ impl SessionExecutor {
             None => 0,
             Some(cursor) => hwp5_cursor_offset(cursor, &input.sha256)?,
         };
-        let limit = p.limit.unwrap_or(100).clamp(1, 500);
-        let preview_chars = p.preview_chars.unwrap_or(120).clamp(1, 1000);
+        let limit = p.limit.unwrap_or(DEFAULT_PAGE_LIMIT).clamp(1, 500);
+        let preview_chars = p
+            .preview_chars
+            .unwrap_or(crate::registry::DEFAULT_PREVIEW_CHARS)
+            .clamp(1, 1000);
         let report = hae_hwp5::inspect(
             &input.bytes,
             &self.limits,
@@ -4234,7 +4244,9 @@ impl SessionExecutor {
             )
             .with_reason("extension_mismatch"));
         }
-        let include_notes = p.include_notes.unwrap_or(true);
+        let include_notes = p
+            .include_notes
+            .unwrap_or(crate::registry::DEFAULT_INCLUDE_NOTES);
         let exported = s.current.doc.export_text(&ExportOptions {
             format: match p.format {
                 ExportTextFormat::Markdown => TextFormat::Markdown,
