@@ -640,6 +640,9 @@ pub enum Intent {
             skip_serializing_if = "Vec::is_empty"
         )]
         font_languages_unchanged: Vec<&'static str>,
+        /// Languages that define the face more than once, with the one used.
+        #[serde(rename = "fontPicks", skip_serializing_if = "Vec::is_empty")]
+        font_picks: Vec<FontPick>,
     },
     #[serde(rename = "text.replace")]
     TextReplace {
@@ -763,6 +766,16 @@ pub struct StructureReport {
     pub removed: Vec<String>,
     /// Surviving cells whose address moved.
     pub shifted: Vec<String>,
+}
+
+/// The definition `text.format` used where one language lists a face twice.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FontPick {
+    pub language: &'static str,
+    pub font_id: String,
+    /// Every definition of the face in that language, the used one included.
+    pub font_ids: Vec<String>,
 }
 
 /// What one `cell.merge`/`cell.split` step did to one area of a table.

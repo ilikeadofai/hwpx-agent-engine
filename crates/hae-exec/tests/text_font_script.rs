@@ -328,6 +328,7 @@ fn ambiguous_or_missing_structures_are_refused() {
     let d = c.refuses(json!({"font":FACE}), "font_ambiguous");
     assert_eq!(d["language"], "latin");
     assert_eq!(d["fontIds"], json!(["1", "9"]));
+    assert_eq!(d["useCounts"], json!([0, 0]), "a tie is never guessed");
     // Another face is still usable in the same document.
     c.format(0, 1, json!({"font":"함초롬바탕","bold":true}));
 
@@ -516,8 +517,8 @@ fn a_table_cell_in_a_real_form_gets_a_face_the_form_defines() {
     let _ = fs::remove_dir_all(&root);
 }
 
-/// The form defines 휴먼명조 twice for HANGUL (an HFT and a TTF font), so that
-/// name must never be offered as one text.format can use.
+/// The form defines 휴먼명조 twice for HANGUL (an HFT and a TTF font). Most of
+/// its character shapes use the HFT one, so the name is usable and offered.
 #[test]
 fn faces_offered_for_a_real_form_are_the_ones_text_format_accepts() {
     const TWICE: &str = "휴먼명조";
@@ -559,9 +560,9 @@ fn faces_offered_for_a_real_form_are_the_ones_text_format_accepts() {
         let r = try_font(&target, face.as_str().unwrap());
         assert!(r.ok, "{face}: {:?}", r.diagnostics);
     }
-    assert!(!offered.contains(&json!(TWICE)));
+    assert!(offered.contains(&json!(TWICE)));
     let ambiguous = detail["ambiguousFonts"].as_array().unwrap();
-    assert!(ambiguous.contains(&json!(TWICE)));
+    assert!(ambiguous.is_empty());
     assert_eq!(detail["ambiguousFontCount"], ambiguous.len());
 
     let r = exec.call(
@@ -592,6 +593,79 @@ fn faces_offered_for_a_real_form_are_the_ones_text_format_accepts() {
     let r = exec.call("style.list", json!({"kind":"charPr"}), None, false);
     assert!(r.result.unwrap()["items"][0].get("ambiguous").is_none());
     let _ = fs::remove_dir_all(&root);
+}
+
+/// FACE twice for LATIN (ids 1 and 9), with `uses` references to id 9 added
+/// next to the unused id 1.
+fn face_defined_twice(header: String, uses: usize) -> String {
+    let h = add_font(&two_language_face(header), "LATIN", "9", "R&amp;D 돋움");
+    let at = h.find("</hh:charProperties>").unwrap();
+    let from = h.find("<hh:charPr ").unwrap();
+    let to = h[from..].find("</hh:charPr>").unwrap() + from + "</hh:charPr>".len();
+    let count = h.matches("<hh:charPr ").count();
+    let more: String = (0..uses)
+        .map(|i| {
+            h[from..to]
+                .replacen("id=\"0\"", &format!("id=\"{}\"", 100 + i), 1)
+                .replacen("latin=\"0\"", "latin=\"9\"", 1)
+                .replacen("height=\"1000\"", &format!("height=\"{}\"", 3000 + i), 1)
+        })
+        .collect();
+    format!("{}{more}{}", &h[..at], &h[at..]).replacen(
+        &format!("charProperties itemCnt=\"{count}\""),
+        &format!("charProperties itemCnt=\"{}\"", count + uses),
+        1,
+    )
+}
+
+#[test]
+fn a_face_defined_twice_means_the_definition_most_shapes_use() {
+    let mut c = Case::new(|h| face_defined_twice(h, 2));
+    let r = c.format(0, 1, json!({"font":FACE}));
+    let picks = json!([{"language":"latin","fontId":"9","fontIds":["1","9"]}]);
+    assert_eq!(r["intents"][0]["fontPicks"], picks);
+    assert_eq!(r["intents"][0]["fontLanguages"], json!(["hangul", "latin"]));
+    // Asking again finds nothing to change and still says which one is meant.
+    let params = c.params(0, 1, json!({"font":FACE}));
+    let again = c.send("text.format", params, false);
+    let note = again.diagnostics[0].detail.as_ref().unwrap();
+    assert_eq!(note["fontPicks"], picks);
+
+    let good = c.export();
+    let original = open(&c.source);
+    let node = original
+        .nodes
+        .iter()
+        .find(|n| original.para_text(n).is_ok_and(|p| p.text == "H2O 물"))
+        .unwrap();
+    let op: VerifyOperation = serde_json::from_value(json!({"op":"text.format",
+        "entry":original.info.sections[0],"path":original.doc_of(node).path(node.el),
+        "range":{"start":0,"end":1},"props":{"font":FACE},"preserve":false}))
+    .unwrap();
+    let check = |bytes: &[u8]| {
+        verify_archive(
+            &original.original,
+            bytes,
+            std::slice::from_ref(&op),
+            &Limits::default(),
+        )
+        .map(|_| ())
+    };
+    check(&good).unwrap();
+    let doc = open(&good);
+    let name = doc.info.header.clone().unwrap();
+    let header = part(&doc, &name);
+    let (from, to) = ("hangul=\"3\" latin=\"9\"", "hangul=\"3\" latin=\"1\"");
+    assert_eq!(header.matches(from).count(), 1);
+    assert!(
+        check(&repack(&doc, &name, header.replace(from, to))).is_err(),
+        "the less used definition is not what was asked for"
+    );
+    c.undo_all();
+
+    // Requests that name no doubled face keep their previous shape.
+    let r = c.format(0, 1, json!({"font":"함초롬바탕","bold":true}));
+    assert!(r["intents"][0].get("fontPicks").is_none());
 }
 
 #[test]

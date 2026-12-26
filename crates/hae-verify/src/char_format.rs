@@ -97,13 +97,32 @@ fn face_ids(header: &XmlDoc, face: &str) -> Result<BTreeMap<String, String>> {
                 return Err(unsupported("repeated font id"));
             }
         }
-        let mut hits = seen.into_iter().filter(|(_, hit)| *hit);
-        if let Some((id, _)) = hits.next() {
-            if hits.next().is_some() {
-                return Err(unsupported("ambiguous font face"));
+        // Several definitions: the one referenced most, if it leads alone.
+        let language = lang.to_lowercase();
+        let references = |id: &str| {
+            header
+                .iter()
+                .filter(|(_, e)| e.is(NS_HH, "fontRef") && e.attr_value(&language) == Some(id))
+                .count()
+        };
+        let hits: Vec<&str> = seen
+            .into_iter()
+            .filter_map(|(id, hit)| hit.then_some(id))
+            .collect();
+        let id = match hits[..] {
+            [] => continue,
+            [only] => only,
+            _ => {
+                let mut ranked: Vec<_> = hits.iter().map(|&id| (references(id), id)).collect();
+                ranked.sort();
+                let (top, next) = (ranked[ranked.len() - 1], ranked[ranked.len() - 2]);
+                if top.0 == next.0 {
+                    return Err(unsupported("ambiguous font face"));
+                }
+                top.1
             }
-            out.insert(lang.to_lowercase(), id.to_owned());
-        }
+        };
+        out.insert(language, id.to_owned());
     }
     if out.is_empty() {
         return Err(fail("requested font face is not defined in the original"));

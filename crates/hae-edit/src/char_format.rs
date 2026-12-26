@@ -1,5 +1,5 @@
 //! Character shape edits. Raw text/entities and non-text children never change.
-use crate::{Draft, Intent, ResourceChange};
+use crate::{Draft, FontPick, Intent, ResourceChange};
 use hae_diag::{Code, Diagnostic, EngineError, Result, Severity, Stage};
 use hae_model::{resource_query::FontFace, Kind, PieceKind};
 use hae_package::NS_HH;
@@ -88,6 +88,10 @@ const FONT_LANGUAGES: [(&str, &str); 7] = [
 const MAX_LISTED_FACES: usize = 50;
 const MAX_LISTED_FACE_BYTES: usize = 4096;
 
+/// What `props.font` resolves to: the references to write, and the choices
+/// made where one language defines the face more than once.
+type ResolvedFont = (Vec<FontChoice>, Vec<FontPick>);
+
 /// A `fontRef` attribute and the font id it must hold for the requested face.
 pub(crate) type FontChoice = (&'static str, String);
 
@@ -110,13 +114,17 @@ fn bounded_faces<'a>(faces: &[&'a FontFace]) -> Vec<&'a str> {
 
 /// Resolve a face separately in each language's own font list. A language that
 /// does not define the face is left out; nothing is ever added to the lists.
-fn resolve_font(header: &XmlDoc, face: &str) -> Result<Vec<FontChoice>> {
+/// Of several definitions in one language, the one most character shapes
+/// already use is meant; when none leads, the request is refused.
+fn resolve_font(header: &XmlDoc, face: &str) -> Result<ResolvedFont> {
     let shape = |message| font_error("font_shape", message);
     let mut containers = header.iter().filter(|(_, e)| e.is(NS_HH, "fontfaces"));
     let (Some((_, container)), None) = (containers.next(), containers.next()) else {
         return Err(shape("header needs exactly one fontfaces list"));
     };
     let mut chosen = Vec::new();
+    let mut picks = Vec::new();
+    let uses = hae_model::resource_query::font_uses(header);
     for (lang, attr) in FONT_LANGUAGES {
         let lists: Vec<_> = container
             .children
@@ -149,11 +157,27 @@ fn resolve_font(header: &XmlDoc, face: &str) -> Result<Vec<FontChoice>> {
             [] => {}
             [id] => chosen.push((attr, id.to_string())),
             _ => {
-                return Err(font_error(
-                    "font_ambiguous",
-                    "one language defines several fonts with this face",
-                )
-                .with_detail(serde_json::json!({"language": attr, "fontIds": matches})))
+                let ranked: Vec<_> = matches
+                    .iter()
+                    .map(|&id| (id, uses.get(&(attr, id)).copied().unwrap_or(0)))
+                    .collect();
+                let Some(id) = hae_model::resource_query::most_used(&ranked) else {
+                    return Err(font_error(
+                        "font_ambiguous",
+                        "one language defines several fonts with this face and none of them is used most",
+                    )
+                    .with_detail(serde_json::json!({
+                        "language": attr,
+                        "fontIds": matches,
+                        "useCounts": ranked.iter().map(|&(_, n)| n).collect::<Vec<_>>(),
+                    })));
+                };
+                chosen.push((attr, id.to_string()));
+                picks.push(FontPick {
+                    language: attr,
+                    font_id: id.to_string(),
+                    font_ids: matches.iter().map(|id| id.to_string()).collect(),
+                });
             }
         }
     }
@@ -176,7 +200,7 @@ fn resolve_font(header: &XmlDoc, face: &str) -> Result<Vec<FontChoice>> {
             "ambiguousFontsTruncated": listed_ambiguous.len() < ambiguous.len(),
         })));
     }
-    Ok(chosen)
+    Ok((chosen, picks))
 }
 
 /// `fonts` is `p.font` already resolved against this header.
@@ -596,9 +620,9 @@ pub(crate) fn text_format(
                 .map_err(|_| unsupported("non-numeric charPr id"))?,
         );
     }
-    let fonts = match &props.font {
+    let (fonts, font_picks) = match &props.font {
         Some(face) => resolve_font(&header, face)?,
-        None => Vec::new(),
+        None => Default::default(),
     };
     let font_languages: Vec<_> = fonts.iter().map(|(attr, _)| *attr).collect();
     let font_languages_unchanged: Vec<_> = FONT_LANGUAGES
@@ -656,17 +680,21 @@ pub(crate) fn text_format(
     if cuts.is_empty() {
         // A no-op has no intent, so say here which languages have the face.
         if !fonts.is_empty() {
+            let mut detail = serde_json::json!({
+                "range": {"start": range.start, "end": range.end},
+                "fontLanguages": font_languages,
+                "fontLanguagesUnchanged": font_languages_unchanged,
+            });
+            if !font_picks.is_empty() {
+                detail["fontPicks"] = serde_json::json!(font_picks);
+            }
             let mut note = Diagnostic::error(
                 Code::FontAlreadySet,
                 Stage::Apply,
                 "the range already has the requested properties; the face applies only to fontLanguages",
             )
             .with_target(target)
-            .with_detail(serde_json::json!({
-                "range": {"start": range.start, "end": range.end},
-                "fontLanguages": font_languages,
-                "fontLanguagesUnchanged": font_languages_unchanged,
-            }));
+            .with_detail(detail);
             note.severity = Severity::Info;
             d.diags.push(note);
         }
@@ -711,6 +739,7 @@ pub(crate) fn text_format(
         props: props.clone(),
         font_languages,
         font_languages_unchanged,
+        font_picks,
     });
     if preserve {
         let offsets: Vec<_> = pt

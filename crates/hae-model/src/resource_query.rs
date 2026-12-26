@@ -5,7 +5,7 @@ use hae_package::{sha256_hex, NS_HC, NS_HH};
 use hae_xml::{Element, XmlDoc};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use unicode_segmentation::UnicodeSegmentation;
 
 pub type Attributes = BTreeMap<String, String>;
@@ -66,8 +66,9 @@ pub struct StyleResource {
     pub other_reference_count: usize,
     pub attributes: Attributes,
     pub fonts: Vec<FontReference>,
-    /// kind=fontFace only: true when one language defines the face more than
-    /// once, so text.format refuses it (font_ambiguous).
+    /// kind=fontFace only: true when text.format refuses the face
+    /// (font_ambiguous): one language defines it more than once and no single
+    /// definition is used by the most character shapes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ambiguous: Option<bool>,
     pub bold: Option<bool>,
@@ -198,15 +199,43 @@ pub struct EffectElement {
 pub struct FontFace {
     pub face: String,
     pub definitions: Vec<FontReference>,
+    /// `fontRef` references to each definition, in the same order.
+    pub uses: Vec<usize>,
+}
+
+/// The definition with strictly the most references, among several of one
+/// face in one language. `None` when the first place is shared.
+pub fn most_used<T: Copy>(candidates: &[(T, usize)]) -> Option<T> {
+    let most = candidates.iter().map(|&(_, n)| n).max()?;
+    let mut first = candidates.iter().filter(|&&(_, n)| n == most);
+    match (first.next(), first.next()) {
+        (Some(&(id, _)), None) => Some(id),
+        _ => None,
+    }
+}
+
+/// How often `fontRef` names each (language attribute, font id).
+pub fn font_uses(header: &XmlDoc) -> BTreeMap<(&str, &str), usize> {
+    let mut uses = BTreeMap::new();
+    for (_, e) in header.iter().filter(|(_, e)| e.is(NS_HH, "fontRef")) {
+        for a in e.attrs.iter().filter(|a| a.ns.is_none()) {
+            *uses
+                .entry((a.local.as_str(), a.value.as_str()))
+                .or_default() += 1;
+        }
+    }
+    uses
 }
 
 impl FontFace {
-    /// One language list defines the face more than once.
+    /// One language list defines the face more than once and usage does not
+    /// single out one of the definitions.
     pub fn is_ambiguous(&self) -> bool {
-        let mut languages = BTreeSet::new();
-        self.definitions
-            .iter()
-            .any(|d| !languages.insert(&d.language))
+        let mut languages: BTreeMap<&str, Vec<(&str, usize)>> = BTreeMap::new();
+        for (d, &n) in self.definitions.iter().zip(&self.uses) {
+            languages.entry(&d.language).or_default().push((&d.id, n));
+        }
+        languages.values().any(|ids| most_used(ids).is_none())
     }
 }
 
@@ -215,6 +244,7 @@ impl FontFace {
 pub fn font_faces(header: &XmlDoc) -> Vec<FontFace> {
     let mut faces: Vec<FontFace> = Vec::new();
     let mut index: BTreeMap<String, usize> = BTreeMap::new();
+    let uses = font_uses(header);
     for (_, list) in header.iter().filter(|(_, e)| e.is(NS_HH, "fontface")) {
         let Some(lang @ ("HANGUL" | "LATIN" | "HANJA" | "JAPANESE" | "OTHER" | "SYMBOL" | "USER")) =
             list.attr_value("lang")
@@ -233,11 +263,15 @@ pub fn font_faces(header: &XmlDoc) -> Vec<FontFace> {
                 faces.push(FontFace {
                     face: face.into(),
                     definitions: Vec::new(),
+                    uses: Vec::new(),
                 });
                 faces.len() - 1
             });
+            let language = lang.to_ascii_lowercase();
+            let used = uses.get(&(language.as_str(), id)).copied();
+            faces[at].uses.push(used.unwrap_or(0));
             faces[at].definitions.push(FontReference {
-                language: lang.to_ascii_lowercase(),
+                language,
                 id: id.into(),
                 face: Some(face.into()),
             });
@@ -248,20 +282,10 @@ pub fn font_faces(header: &XmlDoc) -> Vec<FontFace> {
 
 /// `useCount` is the number of `fontRef` language attributes naming the face.
 fn font_items(header: &XmlDoc) -> Vec<StyleResource> {
-    let mut uses: BTreeMap<(&str, &str), usize> = BTreeMap::new();
-    for (_, e) in header.iter().filter(|(_, e)| e.is(NS_HH, "fontRef")) {
-        for a in e.attrs.iter().filter(|a| a.ns.is_none()) {
-            *uses.entry((&a.local, &a.value)).or_default() += 1;
-        }
-    }
     font_faces(header)
         .into_iter()
         .map(|f| {
-            let use_count = f
-                .definitions
-                .iter()
-                .filter_map(|r| uses.get(&(r.language.as_str(), r.id.as_str())))
-                .sum();
+            let use_count = f.uses.iter().sum();
             let ambiguous = Some(f.is_ambiguous());
             StyleResource {
                 kind: ResourceKind::FontFace,
