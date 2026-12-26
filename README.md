@@ -27,7 +27,7 @@ AI 에이전트와 사람이 같은 명령으로 기존 `.hwpx` 문서를 안전
 - **텍스트 편집 (2개)**:
   `text.replace`(자소 범위 교체, 길이 0 위치 삽입, `controls:"preserve"` 개체 보존 교체), `text.replaceAll`(문서·범위 전체 정확 일치 일괄 교체)
 - **서식 (3개)**:
-  `text.format`(자소 범위 굵게·기울임·밑줄·취소선·크기·글자색, `charPr` 재사용·단일 추가), `paragraph.format`(정렬·백분율 줄간격), `paragraph.setStyle`(기존 `styleIDRef` 변경)
+  `text.format`(자소 범위 굵게·기울임·밑줄·취소선·크기·글자색, `charPr` 재사용·단일 추가), `paragraph.format`(정렬·백분율 줄간격·여백·들여쓰기·간격), `paragraph.setStyle`(기존 `styleIDRef` 변경)
 - **표 (12개)**:
   `table.get`(격자·병합·셀 조회), `table.insert`(새 직사각형 표·선택적 머리행 굵게/음영·공통 글자 높이·열 정렬·테두리), `table.delete`(표 부분 트리 삭제), `cell.setText`(단일·다문단 `paragraphs`·병합 기준 셀·`allowParagraphCountChange`로 문단 수 변경), `cell.setFormat`(기존 `borderFill`·배경색·여백, 명시적 `createResources`로 검증된 복제 허용), `cell.setSize`(비병합 셀 열·행 크기), `table.setColumnWidths`, `table.setRowHeights`, `table.insertRow`, `table.deleteRow`, `table.insertColumn`, `table.deleteColumn`
 - **수식 (6개)**:
@@ -39,7 +39,7 @@ AI 에이전트와 사람이 같은 명령으로 기존 `.hwpx` 문서를 안전
 - **그림 (4개)**:
   `picture.list`, `image.insert`(새 정적 PNG/JPEG와 미디어 등록), `image.replace`(기존 프레임 유지 정적 PNG/JPEG 교체), `image.fit`(`contain`·`cover`·`stretch` 비율·자르기 맞춤)
 - **생성 (3개)**:
-  `document.create`(최소 HWPX를 처음부터 만들기), `paragraph.insert`(기준 문단 앞·뒤에 문단 추가 — 문단 모양·글자 모양 복제, 새 nodeId), `paragraph.delete`(표·개체·필드가 든 문단과 구역 속성 문단은 거절)
+  `document.create`(최소 HWPX를 처음부터 만들기), `paragraph.insert`(기준 문단 앞·뒤에 문단 추가 — 문단 모양·글자 모양 복제 또는 `formatFrom` 문단에서 가져오기, 새 nodeId), `paragraph.delete`(표·개체·필드가 든 문단과 구역 속성 문단은 거절)
 - **내보내기·저장 (3개)**:
   `document.export`(새 `.hwpx` 저장), `document.exportText`(새 Markdown `.md`·HTML `.html` 파일로 읽기 전용 변환), `project.save`(nodeId·상태를 유지하는 `.hwpwork` 저장)
 - **미리보기 (1개)**:

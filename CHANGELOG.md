@@ -9,6 +9,17 @@
 
 ## [Unreleased]
 
+### 추가
+
+- `paragraph.format`의 `marginLeft`·`marginRight`·`indent`(음수는 내어쓰기)·`spacingBefore`·
+  `spacingAfter`. 정렬·줄간격·쪽 나눔 플래그와 한 요청에 섞을 수 있고 문단 모양은 하나만 추가한다.
+  한컴 문서는 `HwpUnitChar` 가지에 `hp:default`의 절반을 저장하므로 가지마다 제 단위로 쓰고, 그 관계를
+  확인할 수 없는 모양은 `UNSUPPORTED`(`paraPr_shape`)로 거절한다.
+- `element.get`의 `paragraphFormat`: 문단의 현재 줄간격·여백·들여쓰기·간격·쪽 나눔 플래그. 알 수 없는
+  값은 `null`이다.
+- `paragraph.insert`의 `formatFrom`: 새 문단의 문단 모양·스타일·글자 모양을 기준 문단 대신 지정한
+  문단에서 가져온다. 생략하면 결과 바이트가 이전과 같다.
+
 ## [0.4.0] - 2026-12-26
 
 명령 67개. 한컴오피스에서 열어 보는 확인은 1.0 전으로 미뤘다([로드맵](docs/ROADMAP.md)).

@@ -13,7 +13,7 @@
 - **문서 구조 및 요소 조회**: 구역, 문단, 표, 표 셀, 그림, 수식의 구조와 텍스트를 읽고 검색합니다.
 - **문단 텍스트 범위 교체 (`text_replace`)**: 한 문단의 `[start, end)` grapheme 범위를 바꾸거나 지우며, 길이 0 범위에 새 글을 삽입합니다. `controls: "preserve"`로 개체를 보존하면서 범위 안 텍스트만 바꿀 수 있습니다.
 - **문서 전체 바꾸기 (`text_replace_all`)**: 문서 전체(또는 `scope`로 고른 표·셀·문단 아래)에서 같은 글자를 정확히 찾아 한 번에 바꿉니다. 개체·탭·줄바꿈을 가로지르거나 자소 경계가 맞지 않는 일치는 바꾸지 않고 건너뛴 위치를 알려 줍니다. 전체가 한 번의 되돌리기 단위입니다.
-- **문단 서식 변경 (`paragraph_format`)**: 문단의 정렬 방식(왼쪽·가운데·오른쪽·양쪽·배분·나눔 정렬)과 백분율 줄간격(`1%~1000%`, 정수 `1`~`1000`)을 바꿉니다. 문서 전체 스타일은 건드리지 않고 대상 문단에만 적용합니다.
+- **문단 서식 변경 (`paragraph_format`)**: 문단의 정렬 방식(왼쪽·가운데·오른쪽·양쪽·배분·나눔 정렬)과 백분율 줄간격(`1%~1000%`, 정수 `1`~`1000`), 여백·들여쓰기·내어쓰기·문단 간격을 바꿉니다. 문서 전체 스타일은 건드리지 않고 대상 문단에만 적용합니다.
 - **글자 서식 변경 (`text_format`)**: 문단 안의 자소 범위만 굵게·기울임·밑줄·취소선·글자 크기(`100`~`100000` HWPUNIT)·글자색(`#RRGGBB`)으로 바꿉니다. 값이 같은 기존 글자 모양을 재사용하거나 하나를 새로 만들어 붙이고, 범위 밖 글자의 모양은 그대로 둡니다.
 - **표 셀 텍스트 교체 (`cell_set_text`)**: 병합 기준 셀을 포함해 기존 셀의 텍스트를 바꿉니다. 기본 경로는 문단 하나면 `text`, 여러 문단이면 정확한 기존 문단 수의 `paragraphs` 배열을 줍니다. `allowParagraphCountChange`와 `paragraphSources`를 함께 쓰면 문단 수를 늘리거나 줄이면서 결과 문단별 원본 서식 donor를 지정할 수 있습니다(뒤 `cell.setText` 절).
 - **라벨로 양식 채우기 (`form_fill`)**: 표에서 라벨 글자("성명" 등)와 정확히 같은 셀을 찾아, 같은 행 오른쪽(없으면 바로 아래)의 **비어 있는** 셀에 값을 채웁니다. 실패한 라벨은 사유와 함께 보고하고, 기본 `strict`에서는 하나라도 실패하면 아무것도 바꾸지 않습니다.
@@ -431,7 +431,7 @@ AI 에이전트에게 *"보고서 제목을 바꾸고 가운데 정렬한 다음
 - **거절되는 그림**: 문서 안에 이미지가 내장되어 있지 않거나(`no_embedded_media`) 패키지 목록이 예상한 모양이 아니면 `UNSUPPORTED`입니다.
 - **동작**: 새 이미지는 문서에 새 미디어 항목으로 추가되고 기존 그림이 그것을 가리키도록 바뀝니다. 파일 내용은 계획할 때 한 번만 읽어 고정하므로, 이후 `history_redo`는 파일을 다시 읽지 않습니다. `dryRun`, `command_batch`, 되돌리기를 지원합니다.
 
-### ④ 문단 정렬 및 줄간격 변경 (`paragraph_format`)
+### ④ 문단 정렬·줄간격·여백 변경 (`paragraph_format`)
 제목 문단(`node-p1`)을 가운데 정렬(`center`)하고 줄간격을 160%로 맞춥니다. 줄간격(`lineSpacing.value`)은 `1`부터 `1000`까지의 정수 백분율(`1%~1000%`)을 지정할 수 있습니다. 직전 편집으로 버전이 `1`이 되었으므로 `expectedVersion: 1`을 넣습니다.
 ```json
 {
@@ -442,6 +442,14 @@ AI 에이전트에게 *"보고서 제목을 바꾸고 가운데 정렬한 다음
   "lineSpacing": { "kind": "percent", "value": 160 }
 }
 ```
+- **여백·들여쓰기·간격**: `marginLeft`(왼쪽 여백), `marginRight`(오른쪽 여백), `indent`(첫 줄 들여쓰기, **음수면 내어쓰기**), `spacingBefore`(문단 위 간격), `spacingAfter`(문단 아래 간격)를 정수로 지정합니다. 정렬·줄간격·플래그와 함께 보내도 문단 모양은 하나만 추가됩니다.
+  ```json
+  { "documentId": "doc-1", "expectedVersion": 1, "target": "node-ref1",
+    "marginLeft": 0, "indent": -4000, "spacingAfter": 600 }
+  ```
+  - **단위**: 파일의 `hp:default`(또는 `hp:switch` 없는 `hh:margin`)에 저장된 HWPUNIT 값입니다. 한컴 문서는 같은 값을 `HwpUnitChar` 가지에 정확히 절반으로 한 번 더 저장하며, 이 절반 값이 실제 길이(100 = 1pt)이므로 여기서는 **`200`이 1pt**입니다. 엔진이 두 가지를 각각 제 단위로 씁니다.
+  - **먼저 확인**: `element_get`의 `paragraphFormat`이 현재 값을 같은 이름과 단위로 보여 줍니다. 값이 `null`이면 항목이 없거나 단위를 알 수 없다는 뜻이고, 바꾸려 하면 `UNSUPPORTED`(`paraPr_shape`)로 거절합니다. `paragraphFormat.lineSpacing`은 고정값 줄간격도 보여 주지만, 설정할 수 있는 것은 `percent`뿐입니다.
+  - **범위**: 여백과 간격은 `0`~`200000`, `indent`는 `-200000`~`200000`입니다. 벗어나면 `margin_out_of_range`, 절반 값을 함께 저장하는 문단 모양에 홀수를 주면 `margin_not_representable`로 거절합니다(둘 다 `INVALID_ARGUMENT`). 여백의 합이 쪽 너비보다 큰지는 검사하지 않습니다.
 - **쪽 나눔 유지 플래그**: `keepWithNext`(다음 문단과 같은 쪽), `keepLines`(문단 줄 나눔 금지), `widowOrphan`(외톨이 줄 방지), `pageBreakBefore`(문단 앞에서 쪽 나눔)를 선택적으로 함께 지정할 수 있습니다. 값은 JSON `true`/`false`만 받고, XML에는 기존 `hh:breakSetting`의 같은 이름 속성 값만 `1`/`0`으로 바꿉니다. 기존 `hh:breakSetting` 요소나 요청한 속성이 없으면 새로 만들지 않고 `UNSUPPORTED`(`paraPr_shape`)로 거절합니다. 네 플래그를 모두 생략하면 기존 정렬·줄간격 동작과 바이트가 같습니다. 그림과 캡션을 같은 쪽에 두려면 캡션 문단이 아니라 그림을 담은 캐리어 문단에 `keepWithNext`를 지정합니다. 다만 rhwp 0.8.7은 이 중 `pageBreakBefore`만 조판에 반영하므로, XML 플래그 저장만으로 실제 쪽 묶임을 보장하지 않습니다. Windows 한컴오피스에서의 조판은 아직 확인하지 않았습니다.
 - **응답**: 성공하면 버전이 `afterVersion: 2`로 올라갑니다.
 
@@ -508,6 +516,14 @@ AI 에이전트에게 *"보고서 제목을 바꾸고 가운데 정렬한 다음
 - **새 문단의 모양**: 대상 문단의 시작 태그(문단 모양 `paraPrIDRef`·스타일 `styleIDRef`)를 복제하고, **문단 `id`는 뺍니다**. 쪽 나눔·단 나눔은 복제하지 않으며, 문단 모양에 `pageBreakBefore`가 있으면 그 설정만 끈 문단 모양을 쓰거나 하나 추가합니다(표·그림·수식 삽입도 같습니다). 첫 `hp:run`의 시작 태그도 그대로 복제해 글자 모양(`charPrIDRef`)을 물려받습니다.
   - `text`가 있으면 `<hp:t>` 하나에 넣고, 없거나 빈 문자열이면 **빈 문단**(글자 조각 없음)이 됩니다.
   - 새 문단에는 줄 배치 캐시(`linesegarray`)를 만들지 않습니다.
+- **서식 원본 (`formatFrom`)**: 대상 문단이 제목이거나 빈 글자 조각으로 시작해 모양을 물려받기 곤란하면, 모양을 가져올 문단의 `nodeId`를 `formatFrom`에 넣습니다. 위치는 `target`이, 문단 모양·스타일·글자 모양은 `formatFrom`이 정합니다.
+  ```json
+  { "documentId": "doc-1", "expectedVersion": 4,
+    "target": "node-heading", "position": "after", "text": "본문", "formatFrom": "node-body" }
+  ```
+  - 같은 문서의 문단이면 다른 구역이나 표 셀 안에 있어도 됩니다. 글자 모양은 글자나 탭이 보이는 첫 run에서, 그런 run이 없으면 `charPrIDRef`가 있는 첫 run에서 가져옵니다. 탭 모양도 이 문단을 기준으로 고릅니다.
+  - 쪽 나눔·단 나눔은 가져오지 않습니다. 원본 문단은 바뀌지 않습니다.
+  - 원본 문단에 문단 모양·스타일·글자 모양 참조가 없으면 `UNSUPPORTED`/`format_source_unsupported`로 거절합니다. `target` 자체의 조건은 그대로 적용됩니다.
 - **`nodeId`**: 새 문단은 **새 `nodeId`**를 받아 결과 `paragraph[].created`(`nodeId`·`kind`)에 나옵니다. 대상 문단의 `nodeId`는 그대로이고, 삭제는 `paragraph[].removed`에 나옵니다. `dryRun`은 `created[].nodeId`를 `null`로 돌려줍니다.
 - **삽입 경계**: `before` 대상이 **구역 속성(`hp:secPr`)을 담은 문단**이면 `UNSUPPORTED`/`paragraph_before_section_property`로 거절합니다. 구역 속성은 첫 문단에 남아야 하므로, 그 문단 **뒤**에 넣으세요(`position: "after"`).
 - **삭제 제한**: 글·탭·줄바꿈만 든 문단만 지웁니다. **표를 담은 문단**은 `paragraph_holds_table`, 그림·수식·필드·도형·각주·구역 속성이 있으면 `paragraph_content_unsupported`(`detail.element`)로 거절합니다. 컨테이너에 문단이 하나도 남지 않으면 `paragraph_would_empty_container`, 삭제 구간이 컨테이너를 넘으면 `paragraph_count_out_of_range`입니다.
