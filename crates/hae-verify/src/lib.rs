@@ -52,9 +52,9 @@ mod table_structure;
 mod text;
 
 pub use contract::{
-    Alignment, CellFormat, CellMargin, CharProps, CreateSpec, EquationProps, FitMode, LineSpacing,
-    LineSpacingKind, Margins, PageNumbering, PageSettings, VerifyOperation, VerifyReport,
-    VerifyScope, Visibility,
+    Alignment, CellFormat, CellMargin, CharProps, ControlsPlacement, CreateSpec, EquationProps,
+    FitMode, LineSpacing, LineSpacingKind, Margins, PageNumbering, PageSettings, TextInsertAt,
+    TextPlacement, VerifyOperation, VerifyReport, VerifyScope, Visibility,
 };
 pub use format::Pagination;
 use hae_diag::{Budget, Code, EngineError, Limits, Result, Stage};
@@ -552,9 +552,20 @@ fn verify_inner(
                 check_opaque_refs(&xml, entry, &doc, p)?;
                 let len = text::paragraph_len(&doc, p);
                 if len != 0 || !text.is_empty() {
-                    if let Some(pair) =
-                        text::replace(&mut expected, entry, &doc, p, 0..len, text, false)?
-                    {
+                    if let Some(pair) = text::replace(
+                        &mut expected,
+                        &doc,
+                        text::ReplaceRequest {
+                            entry,
+                            p,
+                            range: Some(0..len),
+                            replacement: text,
+                            preserve: false,
+                            insert_at: None,
+                            controls_placement: ControlsPlacement::AfterText,
+                            tabs: text::TabPolicy::Refused,
+                        },
+                    )? {
                         anchor(&mut anchors, entry, &doc, p)?;
                         preview.push(pair);
                         material = true;
@@ -645,6 +656,8 @@ fn verify_inner(
                 range,
                 replacement,
                 preserve,
+                insert_at,
+                controls_placement,
                 ..
             } => {
                 if !hp(doc.el(target), "p") {
@@ -652,12 +665,17 @@ fn verify_inner(
                 }
                 if let Some((old, new)) = text::replace(
                     &mut expected,
-                    entry,
                     &doc,
-                    target,
-                    range.clone(),
-                    replacement,
-                    *preserve,
+                    text::ReplaceRequest {
+                        entry,
+                        p: target,
+                        range: range.clone(),
+                        replacement,
+                        preserve: *preserve,
+                        insert_at: *insert_at,
+                        controls_placement: *controls_placement,
+                        tabs: text::TabPolicy::Allowed,
+                    },
                 )? {
                     anchor(&mut anchors, entry, &doc, target)?;
                     preview.push((old, new));

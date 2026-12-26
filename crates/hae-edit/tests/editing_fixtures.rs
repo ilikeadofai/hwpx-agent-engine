@@ -64,9 +64,11 @@ fn build_edit_op(doc: &Document, op: &Value, base_dir: &Path, limits: &Limits) -
             let text = args["text"].as_str().unwrap().to_string();
             EditOp::TextReplace {
                 target,
-                range: start..end,
+                range: Some(start..end),
                 text,
                 preserve: false,
+                insert_at: None,
+                controls_placement: hae_edit::ControlsPlacement::AfterText,
             }
         }
         "cell.setText" if args.get("paragraphs").is_some() => EditOp::CellSetParagraphs {

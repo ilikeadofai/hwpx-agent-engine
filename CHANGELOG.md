@@ -11,6 +11,19 @@
 
 ### 추가
 
+- **(제안 r3, 격리 스크래치에서 컴파일·시험)** `document.layoutMap`: 설정된
+  격리 `rhwp`의 `dump-pages`와 `export-render-tree`를 양방향으로 대조해 1-based
+  물리 쪽과 기존 `nodeId`를 읽기 전용으로 대응합니다. R7는
+  `partialParagraph`를 정책 면제하지 않고, 문단별 `TextRun` 텍스트·문서에서
+  유도한 자동 번호 counter·양방향 쪽 집합·줄 타일링이 모두 맞을 때만
+  통과시킵니다. `TextLine`의 runless/pi-less 소유권은 신뢰하지 않으며,
+  `TextLine` 아래 인라인 그림 증거를 복구합니다. 한 문단의 증명 실패는 strict
+  map에서 그 문단만 거절하고 legacy `PageInfo` 구역 의미는 보존합니다.
+  `unmappedGroups`는 매핑 불가 노드를 사유별로 전수 집계하고, 두 스트림은 각각
+  커서로 끝까지 열거하며 `complete`와 `allNodesMapped`를 분리합니다. 커서는
+  문서·revision·layoutId·요청 필터·출력 digest에 묶입니다. 공유 엔진에는
+  적용하지 않았고, 실제 Hancom/Windows 조판은 `not_checked`입니다.
+
 - 0.4 기능 2호 — 수식 크기 측정·문단 쪽 나눔: `equation.measure`(문서 없이 설정된 격리
   rhwp로 HWP 전용 스크립트의 HWPUNIT 상자를 측정, `nativeComparison=not_checked`, 추정
   fallback 없음)와 `paragraph.format`의 선택 플래그 `keepWithNext`·`keepLines`·

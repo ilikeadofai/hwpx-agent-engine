@@ -58,3 +58,41 @@ OS 메모리 제한은 렌더러 자식의 프로세스별 `RLIMIT_AS`다. 호�
 - **Windows opt-in**: 기본은 거절(`sandbox_unverified`)이다. `HAE_ALLOW_UNSANDBOXED_PREVIEW=1`일 때만 격리 없이 실행하고, 결과에 `SANDBOX_UNVERIFIED` 경고와 `metadata.sandbox{verified:false, enforcement[], jobObject{applied:false}}`를 남긴다. PNG는 제공하지 않는다(`PNG_UNAVAILABLE`, `partial`). 적용한 것/못 한 것과 그 이유는 [renderer-isolation-platforms.md](renderer-isolation-platforms.md)에 있다.
 - **coverage는 계속 `unknown`**이다. rhwp `export-svg` JSON은 `format`·`pageCount`·`renderedCount`·`pages[].path/bytes`·`untrustedContent`(신뢰 플래그)·`overflowCellLines`만 보고하며 그리지 못한 요소의 개수·종류를 알려 주지 않는다. `render-tree` JSON은 배치된 결과이므로 누락을 역산할 수 없고, SVG를 다시 해석해 원본과 대조하는 방법은 검증된 적이 없다. 추측값으로 채우지 않고, 렌더러가 미지원 요소를 보고하기 전까지 `unknown`을 유지한다.
 - **바뀐 시험**: `crates/hae-cli|crates/hae-mcp|crates/hae-jsonl/tests/renderer_env.rs`의 "렌더러 미설정" 시험은 이제 `HAE_RENDERER_DISCOVERY=0`을 명시해 결정적으로 만든다(저장소에 개발 트리 렌더러가 빌드되어 있으면 미설정 상태가 아니게 되므로). 진단 코드 목록의 새 문자열 코드는 `diagnostic-codes.md`를 따른다.
+
+## 2026-11-08 R7 재검토: partialParagraph는 정책 면제가 아니라 증거 조건으로 연다
+
+2026-11-07 layout-map 프로토타입 r1은 `partialParagraph`에 `textPreview`가 없다는 이유로
+문단 접두 검사를 전부 건너뛰었다. 이것은 R7의 실패 시 닫힘 결정을 뒤집는 정책 변경이었고,
+추적 공개 코퍼스의 `partialParagraph` 3건(`anchor_char_height` 문단 1·4,
+`research-school-plan-reference` section 15 문단 9)은 실제 쪽 나눔이 아니라 **한 줄짜리
+표 호스트**였다. `[0,1)/1` 타일링은 아무것도 증명하지 않는다. 그래서 r1의 면제는 폐기한다.
+
+새 결정은 다음과 같다. R7은 기본적으로 그대로 실패 시 닫힘이며, `partialParagraph`는
+다음 조건을 **모두** 만족할 때만 통과한다.
+
+1. 렌더 트리의 같은 문단 `TextRun.text`를 쪽·줄 순서로 모두 이어 붙인 문자열이
+   (공백 제거 후) 노드의 문단 텍스트와 정확히 같다.
+2. 자동 번호가 붙는 문단은 `hh:paraPr/hh:heading type="NUMBER"`와 그 `idRef`의
+   `hh:numbering/hh:paraHead` 서식(예: `^2)`)으로 설명되는 접두어만 허용한다.
+   접미어·부분 문자열 검색이나 텍스트로 노드를 찾는 경로는 없다. 서식 해석이 안 되면 닫힌다.
+3. (`document.layoutMap`에서) `dump-pages`의 조각 쪽 집합과 렌더 트리의 일관된
+   `TextLine` 쪽 집합이 양방향으로 같다. 이 조건은 구역 가용성(`PageInfo`)이 아니라
+   개별 노드의 지도 공개 여부를 결정한다.
+4. (`document.layoutMap`에서) 모든 조각의 줄 범위가 `[0,total)`을 빈틈·겹침 없이 덮는다.
+
+하나라도 어긋나면 기존과 같이 `text-prefix-mismatch`로 그 구역을 unavailable로 둔다.
+`fullParagraph`의 기존 접두 검사는 바꾸지 않는다.
+
+**측정 결과(2026-11-08, 설치된 rhwp v0.8.7 `e91cd25f…05a7`, Python 독립 재유도):**
+
+- `anchor_char_height`: partial 2건 모두 `EQUAL`, 문단 8/8 유지.
+- `research-school-plan-reference` section 15 문단 9: 렌더 텍스트 `2)` + 노드 텍스트,
+  `hh:paraPr 198` → `hh:heading NUMBER idRef=13 level=1` → `hh:numbering 13` level 2
+  `^2)`로 설명됨. 쪽 집합도 {16}으로 일치. 그래서 section 15가 **의도적으로** 열린다.
+- 28구역 `pages_join` 기대값은 문단 637·표 8·셀 308·그림 4로 돌아간다. 이는 r1의
+  면제로 우연히 얻은 값이 아니라, 위 증거를 통과한 결과다. 기존 `text-prefix-mismatch`
+  기대를 지우는 것이 아니라 새 증거 조건과 함께 기록한다.
+- `document.layoutMap`은 이보다 더 엄격하다. 렌더 증거가 없는 빈 문단 14개와 dump 배치가
+  없는 문단 7개는 `unmapped`로 남기므로, 28구역에서 지도가 매핑하는 top-level 문단은
+  637개가 아니라 623개다(렌더 증거가 없는 빈 문단 14개는 unmapped). `PageInfo.counts`(637)는 union 조인 집계이며 지도 완전성 주장이
+  아니다. 이 차이는 `layoutMap`의 `unmappedGroups`와 `complete` 정의로 노출한다.

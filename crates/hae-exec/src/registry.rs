@@ -1,5 +1,6 @@
 //! Single-source command registry and JSON Schema definitions (spec §6, plan 1-17).
 
+use crate::layout_map::DocumentLayoutMapParams;
 use hae_diag::{Code, EngineError, Result, Stage};
 use schemars::{
     generate::SchemaSettings,
@@ -302,14 +303,54 @@ impl Controls {
     }
 }
 
+/// Side of an explicitly named control where new text is inserted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum TextPlacement {
+    Before,
+    After,
+}
+
+/// Explicit zero-length insertion anchored at one control piece. `control` is
+/// the 0-based ordinal among the paragraph's control pieces in text order
+/// (native tabs, line breaks, objects and other non-text controls).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TextInsertAtParam {
+    pub control: usize,
+    pub placement: TextPlacement,
+}
+
+/// Placement of surviving covered controls relative to replacement text when
+/// `controls=preserve` replaces a range that crosses controls.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum ControlsPlacement {
+    /// Backwards-compatible default: the first covered text fragment receives
+    /// the new text, so covered controls that followed it stay after the text.
+    #[default]
+    AfterText,
+    /// Put the new text after the last covered control, so every surviving
+    /// covered control precedes it.
+    BeforeText,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TextReplaceParams {
     #[serde(default)]
     pub controls: Controls,
     pub target: String,
-    pub range: TextRangeParam,
+    /// Grapheme range. Supply exactly one of `range` or `insertAt`.
+    #[serde(default)]
+    pub range: Option<TextRangeParam>,
     pub text: String,
+    /// Explicit insertion before/after an existing control; requires `text`.
+    #[serde(default)]
+    pub insert_at: Option<TextInsertAtParam>,
+    /// Where surviving covered controls go relative to the inserted text.
+    #[serde(default)]
+    pub controls_placement: ControlsPlacement,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
@@ -1205,6 +1246,7 @@ pub enum ParsedCommand {
     SnapshotRelease(SnapshotReleaseParams),
     DocumentDiff(DocumentDiffParams),
     DocumentPreview(DocumentPreviewParams),
+    DocumentLayoutMap(DocumentLayoutMapParams),
     ProjectSave(ProjectSaveParams),
     DocumentCreate(DocumentCreateParams),
     DocumentExport(DocumentExportParams),
@@ -1266,6 +1308,47 @@ fn schema_json<T: JsonSchema>() -> Value {
         schema["properties"]["targets"] =
             serde_json::json!({"type":"array","minItems":1,"items":{"type":"string"}});
     }
+    if schema["title"] == "TextReplaceParams" {
+        if let Some(required) = schema["required"].as_array_mut() {
+            required.retain(|v| v != "range" && v != "insertAt");
+        }
+        // serde treats explicit null as absent. The schema accepts that too,
+        // but still requires exactly one non-null selector.
+        schema["oneOf"] = serde_json::json!([
+            {"required":["range"],"properties":{"range":{"type":"object"},"insertAt":{"type":"null"}}},
+            {"required":["insertAt"],"properties":{"insertAt":{"type":"object"},"range":{"type":"null"}}}
+        ]);
+        schema["properties"]["range"] = serde_json::json!({
+            "type":"object",
+            "properties":{
+                "start":{"type":"integer","minimum":0},
+                "end":{"type":"integer","minimum":0}
+            },
+            "required":["start","end"],
+            "additionalProperties":false,
+            "description":"Half-open grapheme range. A zero-length range at paragraph start/end is an unambiguous boundary; use insertAt between controls."
+        });
+        schema["properties"]["insertAt"] = serde_json::json!({
+            "type":"object",
+            "properties":{
+                "control":{"type":"integer","minimum":0,
+                    "description":"0-based ordinal among the paragraph's control pieces in text order (tabs, line breaks, objects, field markers)."},
+                "placement":{"type":"string","enum":["before","after"],
+                    "description":"Put the new text before or after this control."}
+            },
+            "required":["control","placement"],
+            "additionalProperties":false,
+            "description":"Explicit insertion at an existing control; supply instead of range."
+        });
+        schema["properties"]["text"] = serde_json::json!({
+            "type":"string",
+            "description":"Replacement text. Each literal tab becomes a native hp:tab in the same namespace/run; line breaks are refused."
+        });
+        schema["properties"]["controlsPlacement"] = serde_json::json!({
+            "type":"string","enum":["afterText","beforeText"],"default":"afterText",
+            "description":"With controls=preserve and a range crossing controls: keep surviving controls after the inserted text (default, existing behavior) or put the inserted text after the last covered control. beforeText requires preserve and applies only to range, not insertAt."
+        });
+    }
     if schema["title"] == "TextReplaceAllParams" {
         schema["properties"]["find"] = serde_json::json!({"type":"string","minLength":1});
         schema["properties"]["maxMatches"] =
@@ -1312,7 +1395,7 @@ fn schema_json<T: JsonSchema>() -> Value {
             "description":"Insert the new paragraphs before or after the target paragraph."
         });
         schema["properties"]["text"] = serde_json::json!({
-            "type":"string","description":"Text of the new paragraphs; omitted means empty paragraphs. No tabs or line breaks."
+            "type":"string","description":"Text of the new paragraphs; omitted means empty paragraphs. Literal tabs become native hp:tab elements; line breaks are refused."
         });
     }
     if matches!(
@@ -1479,6 +1562,7 @@ mod schema_tests {
             ("snapshot_release", [false, true, false, false]),
             ("document_diff", [true, false, true, false]),
             ("document_preview", [false, false, false, false]),
+            ("document_layout_map", [true, false, true, false]),
             ("project_save", [false, true, false, false]),
             ("paragraph_insert", [false, true, false, false]),
             ("paragraph_delete", [false, true, false, false]),
@@ -1821,7 +1905,7 @@ define_commands! {
     },
     ParagraphInsert {
         name: "paragraph.insert", cli: "paragraph-insert", mcp: "paragraph_insert",
-        summary: "Insert `count` (default 1) paragraphs before or after `target`, cloning its paragraph shape and first run's character shape; `text` (no tabs/breaks) or an empty paragraph; creates new paragraph nodes with new nodeIds; refuses targets inside footnotes/text boxes and targets that own the section properties when inserting before them", category: Mutation,
+        summary: "Insert `count` (default 1) paragraphs before or after `target`, cloning its paragraph shape and first run's character shape; `text` may contain literal tabs (native hp:tab) but no line breaks; creates new paragraph nodes with new nodeIds; refuses targets inside footnotes/text boxes and targets that own the section properties when inserting before them", category: Mutation,
         mutates: true, doc: true, ver: true, seq: true, dry: true, hist: true,
         stage1: true, reason: None, params: ParagraphInsertParams, output: ParagraphStructureResultShape,
     },
@@ -1965,7 +2049,7 @@ define_commands! {
         name: "text.replace",
         cli: "text-replace",
         mcp: "text_replace",
-        summary: "Replace a grapheme range or insert non-empty text at a zero-length range",
+        summary: "Replace a grapheme range, insert at a zero-length range/paragraph edge, or insert before/after an existing control; literal tabs become native hp:tab",
         category: Mutation,
         mutates: true, doc: true, ver: true, seq: true, dry: true, hist: true,
         stage1: true, reason: None,
@@ -2142,6 +2226,16 @@ define_commands! {
         mutates: false, doc: true, ver: false, seq: false, dry: false, hist: false,
         stage1: false, reason: Some("renderer_not_configured"),
         params: DocumentPreviewParams, output: GenericResultShape,
+    },
+    DocumentLayoutMap {
+        name: "document.layoutMap",
+        cli: "document-layout-map",
+        mcp: "document_layout_map",
+        summary: "Map 1-based physical pages to existing nodeIds (and nodeIds to pages) from the configured renderer; read-only, no PNG/SVG; otherwise RENDERER_UNAVAILABLE (renderer_not_configured)",
+        category: Query,
+        mutates: false, doc: true, ver: false, seq: false, dry: false, hist: false,
+        stage1: false, reason: Some("renderer_not_configured"),
+        params: DocumentLayoutMapParams, output: GenericResultShape,
     },
     ProjectSave {
         name: "project.save",

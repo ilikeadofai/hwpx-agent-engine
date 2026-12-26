@@ -18,8 +18,14 @@ use crate::registry::{
     TableSetColumnWidthsParams, TableSetRowHeightsParams, TextFormatParams, TextReplaceAllParams,
     TextReplaceParams, TrackChangeListParams,
 };
+use crate::registry::{
+    ControlsPlacement as ParamControlsPlacement, TextPlacement as ParamTextPlacement,
+};
 use hae_diag::{Code, Diagnostic, EngineError, Limits, Result, Stage};
-use hae_edit::{Alignment, Applied, EditOp, ImageBytes, LineSpacing};
+use hae_edit::{
+    Alignment, Applied, ControlsPlacement as EditControlsPlacement, EditOp, ImageBytes,
+    LineSpacing, TextInsertAt as EditTextInsertAt, TextPlacement as EditTextPlacement,
+};
 use hae_model::{
     export_text::{ExportOptions, TextFormat},
     query::Query,
@@ -27,11 +33,14 @@ use hae_model::{
 };
 use hae_package::{sha256_hex, PackageState, NS_HH};
 use hae_project::{IoRoots, ProjectBinding};
-use hae_render_rhwp::{AdapterConfig, EquationMeasureOptions, RhwpAdapter, EQUATION_FONT};
+use hae_render_rhwp::{
+    AdapterConfig, EquationMeasureOptions, LayoutSnapshotSource, RhwpAdapter, EQUATION_FONT,
+};
 use hae_verify::{
     verify_archive, verify_candidate, Alignment as VerifyAlignment,
-    LineSpacing as VerifyLineSpacing, LineSpacingKind as VerifyLineSpacingKind, VerifyOperation,
-    VerifyScope,
+    ControlsPlacement as VerifyControlsPlacement, LineSpacing as VerifyLineSpacing,
+    LineSpacingKind as VerifyLineSpacingKind, TextInsertAt as VerifyTextInsertAt,
+    TextPlacement as VerifyTextPlacement, VerifyOperation, VerifyScope,
 };
 use hae_zip::Archive;
 use serde::{Deserialize, Serialize};
@@ -133,6 +142,9 @@ pub struct SessionExecutor {
     open_doc: Option<OpenDocSession>,
     /// rhwp preview adapter; `None` keeps `document.preview` at RENDERER_UNAVAILABLE.
     renderer: Option<Arc<RhwpAdapter>>,
+    /// Narrow snapshot source used by `document.layoutMap`. Production sets
+    /// this to the same adapter; tests can inject a renderer-free source.
+    layout_source: Option<Arc<dyn LayoutSnapshotSource>>,
     /// Why the last `configure_renderer_from_env` left the adapter unset: the
     /// `RENDERER_UNAVAILABLE(renderer_not_configured)` that `document.preview`
     /// returns, carrying the searched paths and the fix.
@@ -632,21 +644,33 @@ impl SessionExecutor {
             writers,
             open_doc: None,
             renderer: None,
+            layout_source: None,
             renderer_unavailable: None,
         })
     }
 
     /// Enable `document.preview` with the given adapter.
     pub fn set_renderer(&mut self, adapter: Arc<RhwpAdapter>) {
+        self.layout_source = Some(adapter.clone());
         self.renderer = Some(adapter);
         self.renderer_unavailable = None;
+    }
+
+    /// Inject a snapshot source without a renderer. Production callers use
+    /// [`Self::set_renderer`]; this exists so command/cursor/paging tests can
+    /// exercise `document.layoutMap` without bwrap or rhwp.
+    pub fn set_layout_source(&mut self, source: Arc<dyn LayoutSnapshotSource>) {
+        self.layout_source = Some(source);
     }
 
     fn configured_descriptor(&self, mut descriptor: CommandDescriptor) -> CommandDescriptor {
         // Renderer-backed commands are available exactly when a sandboxed rhwp
         // adapter is configured; runtime discovery updates `available` without
         // changing the historical stage-1 metadata.
-        if matches!(descriptor.name, "document.preview" | "equation.measure") {
+        if matches!(
+            descriptor.name,
+            "document.preview" | "document.layoutMap" | "equation.measure"
+        ) {
             descriptor.available = self.renderer.is_some();
             descriptor.unsupported_reason = if descriptor.available {
                 None
@@ -665,7 +689,9 @@ impl SessionExecutor {
         match AdapterConfig::from_env_detailed() {
             Ok(mut cfg) => {
                 cfg.limits = self.limits;
-                self.renderer = Some(Arc::new(RhwpAdapter::new(cfg)));
+                let adapter = Arc::new(RhwpAdapter::new(cfg));
+                self.layout_source = Some(adapter.clone());
+                self.renderer = Some(adapter);
                 self.renderer_unavailable = None;
                 true
             }
@@ -1750,6 +1776,7 @@ impl SessionExecutor {
             ),
             ParsedCommand::DocumentDiff(p) => self.handle_diff(req, &p),
             ParsedCommand::DocumentPreview(p) => self.handle_preview(req, &p),
+            ParsedCommand::DocumentLayoutMap(p) => self.handle_layout_map(req, &p),
             ParsedCommand::ProjectSave(p) => self.handle_project_save(req, &p),
             ParsedCommand::DocumentCreate(p) => self.handle_document_create(&p),
             ParsedCommand::DocumentExport(p) => self.handle_document_export(req, &p),
@@ -1804,6 +1831,49 @@ impl SessionExecutor {
             p,
             &preview_limits,
             Some(&self.roots),
+        )
+    }
+
+    /// `document.layoutMap`: read-only. The map is computed from the current
+    /// committed snapshot and bound to this revision; the document, revision and
+    /// history are unchanged on success or failure.
+    fn handle_layout_map(
+        &mut self,
+        req: &RequestEnvelope,
+        p: &crate::layout_map::DocumentLayoutMapParams,
+    ) -> Result<(Value, Vec<Diagnostic>)> {
+        let s = Self::require_doc_mut(&mut self.open_doc, req.document_id.as_deref())?;
+        Self::check_query_version(s, req, "document.layoutMap")?;
+        let Some(source) = self.layout_source.clone() else {
+            return Err(self.renderer_unavailable.clone().unwrap_or_else(|| {
+                EngineError::new(
+                    Code::RendererUnavailable,
+                    Stage::Render,
+                    "no rhwp renderer adapter is configured: set HAE_RHWP to the rhwp renderer \
+                     executable, or enable discovery and place it beside this application or on PATH",
+                )
+                .with_reason("renderer_not_configured")
+            }));
+        };
+        let remaining = self
+            .limits
+            .max_session_memory
+            .saturating_sub(Self::compute_memory(s, None));
+        if remaining == 0 {
+            return Err(EngineError::new(
+                Code::ResourceLimit,
+                Stage::Render,
+                "no session memory remains for the layout map",
+            )
+            .with_reason("layout_map_memory_limit"));
+        }
+        crate::layout_map::render(
+            source.as_ref(),
+            &s.current.doc,
+            s.revision,
+            p,
+            &self.limits,
+            remaining,
         )
     }
 
@@ -2988,19 +3058,77 @@ impl SessionExecutor {
                     .node(&p.target)
                     .map(|n| (n.entry.clone(), doc.doc_of(n).path(n.el)))
                     .unwrap_or_default();
+                if p.range.is_some() == p.insert_at.is_some() {
+                    return Err(wrap_err(EngineError::new(
+                        Code::InvalidRequest,
+                        Stage::Request,
+                        "text.replace needs exactly one of range or insertAt",
+                    )));
+                }
+                if matches!(p.controls_placement, ParamControlsPlacement::BeforeText)
+                    && !p.controls.preserving()
+                {
+                    return Err(wrap_err(
+                        EngineError::new(
+                            Code::InvalidRequest,
+                            Stage::Request,
+                            "controlsPlacement=beforeText requires controls=preserve",
+                        )
+                        .with_reason("controls_placement_requires_preserve"),
+                    ));
+                }
+                if p.insert_at.is_some()
+                    && matches!(p.controls_placement, ParamControlsPlacement::BeforeText)
+                {
+                    return Err(wrap_err(
+                        EngineError::new(
+                            Code::InvalidRequest,
+                            Stage::Request,
+                            "controlsPlacement applies only to a preserved range, not insertAt",
+                        )
+                        .with_reason("controls_placement_not_applicable"),
+                    ));
+                }
+                let range = p.range.as_ref().map(|r| r.start..r.end);
+                let edit_insert = p.insert_at.map(|a| EditTextInsertAt {
+                    control: a.control,
+                    placement: match a.placement {
+                        ParamTextPlacement::Before => EditTextPlacement::Before,
+                        ParamTextPlacement::After => EditTextPlacement::After,
+                    },
+                });
+                let verify_insert = p.insert_at.map(|a| VerifyTextInsertAt {
+                    control: a.control,
+                    placement: match a.placement {
+                        ParamTextPlacement::Before => VerifyTextPlacement::Before,
+                        ParamTextPlacement::After => VerifyTextPlacement::After,
+                    },
+                });
+                let edit_placement = match p.controls_placement {
+                    ParamControlsPlacement::AfterText => EditControlsPlacement::AfterText,
+                    ParamControlsPlacement::BeforeText => EditControlsPlacement::BeforeText,
+                };
+                let verify_placement = match p.controls_placement {
+                    ParamControlsPlacement::AfterText => VerifyControlsPlacement::AfterText,
+                    ParamControlsPlacement::BeforeText => VerifyControlsPlacement::BeforeText,
+                };
                 Ok((
                     EditOp::TextReplace {
                         target: p.target,
-                        range: p.range.start..p.range.end,
+                        range: range.clone(),
                         text: p.text.clone(),
                         preserve: p.controls.preserving(),
+                        insert_at: edit_insert,
+                        controls_placement: edit_placement,
                     },
                     VerifyOperation::TextReplace {
                         entry,
                         path,
-                        range: p.range.start..p.range.end,
+                        range,
                         replacement: p.text,
                         preserve: p.controls.preserving(),
+                        insert_at: verify_insert,
+                        controls_placement: verify_placement,
                     },
                 ))
             }

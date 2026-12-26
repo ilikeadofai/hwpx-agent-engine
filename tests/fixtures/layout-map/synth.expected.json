@@ -1,0 +1,847 @@
+{
+ "paragraphs": {
+  "0": {
+   "text8": "개요",
+   "pages": [
+    1
+   ],
+   "segments": [
+    {
+     "page": 1,
+     "startLine": 0,
+     "endLine": 1,
+     "totalLines": 1
+    }
+   ]
+  },
+  "1": {
+   "text8": "가0 이 문단은",
+   "pages": [
+    1
+   ],
+   "segments": [
+    {
+     "page": 1,
+     "startLine": 0,
+     "endLine": 8,
+     "totalLines": 8
+    }
+   ]
+  },
+  "2": {
+   "text8": "가1 이 문단은",
+   "pages": [
+    1
+   ],
+   "segments": [
+    {
+     "page": 1,
+     "startLine": 0,
+     "endLine": 8,
+     "totalLines": 8
+    }
+   ]
+  },
+  "3": {
+   "text8": "가2 이 문단은",
+   "pages": [
+    1
+   ],
+   "segments": [
+    {
+     "page": 1,
+     "startLine": 0,
+     "endLine": 8,
+     "totalLines": 8
+    }
+   ]
+  },
+  "4": {
+   "text8": "가3 이 문단은",
+   "pages": [
+    1
+   ],
+   "segments": [
+    {
+     "page": 1,
+     "startLine": 0,
+     "endLine": 8,
+     "totalLines": 8
+    }
+   ]
+  },
+  "5": {
+   "text8": "가4 이 문단은",
+   "pages": [
+    1
+   ],
+   "segments": [
+    {
+     "page": 1,
+     "startLine": 0,
+     "endLine": 8,
+     "totalLines": 8
+    }
+   ]
+  },
+  "6": {
+   "text8": "가5 이 문단은",
+   "pages": [
+    2
+   ],
+   "segments": [
+    {
+     "page": 2,
+     "startLine": 0,
+     "endLine": 8,
+     "totalLines": 8
+    }
+   ]
+  },
+  "7": {
+   "text8": "가6 이 문단은",
+   "pages": [
+    2
+   ],
+   "segments": [
+    {
+     "page": 2,
+     "startLine": 0,
+     "endLine": 8,
+     "totalLines": 8
+    }
+   ]
+  },
+  "8": {
+   "text8": "가7 이 문단은",
+   "pages": [
+    2
+   ],
+   "segments": [
+    {
+     "page": 2,
+     "startLine": 0,
+     "endLine": 8,
+     "totalLines": 8
+    }
+   ]
+  },
+  "9": {
+   "text8": "가8 이 문단은",
+   "pages": [
+    2
+   ],
+   "segments": [
+    {
+     "page": 2,
+     "startLine": 0,
+     "endLine": 8,
+     "totalLines": 8
+    }
+   ]
+  },
+  "10": {
+   "text8": "가9 이 문단은",
+   "pages": [
+    2
+   ],
+   "segments": [
+    {
+     "page": 2,
+     "startLine": 0,
+     "endLine": 8,
+     "totalLines": 8
+    }
+   ]
+  },
+  "11": {
+   "text8": "가10 이 문단",
+   "pages": [
+    2,
+    3
+   ],
+   "segments": [
+    {
+     "page": 2,
+     "startLine": 0,
+     "endLine": 1,
+     "totalLines": 8
+    },
+    {
+     "page": 3,
+     "startLine": 1,
+     "endLine": 8,
+     "totalLines": 8
+    }
+   ]
+  },
+  "12": {
+   "text8": "가11 이 문단",
+   "pages": [
+    3
+   ],
+   "segments": [
+    {
+     "page": 3,
+     "startLine": 0,
+     "endLine": 8,
+     "totalLines": 8
+    }
+   ]
+  },
+  "13": {
+   "text8": "가12 이 문단",
+   "pages": [
+    3
+   ],
+   "segments": [
+    {
+     "page": 3,
+     "startLine": 0,
+     "endLine": 8,
+     "totalLines": 8
+    }
+   ]
+  },
+  "14": {
+   "text8": "가13 이 문단",
+   "pages": [
+    3
+   ],
+   "segments": [
+    {
+     "page": 3,
+     "startLine": 0,
+     "endLine": 8,
+     "totalLines": 8
+    }
+   ]
+  },
+  "15": {
+   "text8": "가14 이 문단",
+   "pages": [
+    3
+   ],
+   "segments": [
+    {
+     "page": 3,
+     "startLine": 0,
+     "endLine": 8,
+     "totalLines": 8
+    }
+   ]
+  },
+  "16": {
+   "text8": "가15 이 문단",
+   "pages": [
+    3,
+    4
+   ],
+   "segments": [
+    {
+     "page": 3,
+     "startLine": 0,
+     "endLine": 2,
+     "totalLines": 8
+    },
+    {
+     "page": 4,
+     "startLine": 2,
+     "endLine": 8,
+     "totalLines": 8
+    }
+   ]
+  },
+  "17": {
+   "text8": "가16 이 문단",
+   "pages": [
+    4
+   ],
+   "segments": [
+    {
+     "page": 4,
+     "startLine": 0,
+     "endLine": 8,
+     "totalLines": 8
+    }
+   ]
+  },
+  "18": {
+   "text8": "가17 이 문단",
+   "pages": [
+    4
+   ],
+   "segments": [
+    {
+     "page": 4,
+     "startLine": 0,
+     "endLine": 8,
+     "totalLines": 8
+    }
+   ]
+  },
+  "19": {
+   "text8": "가18 이 문단",
+   "pages": [
+    4
+   ],
+   "segments": [
+    {
+     "page": 4,
+     "startLine": 0,
+     "endLine": 8,
+     "totalLines": 8
+    }
+   ]
+  },
+  "20": {
+   "text8": "가19 이 문단",
+   "pages": [
+    4
+   ],
+   "segments": [
+    {
+     "page": 4,
+     "startLine": 0,
+     "endLine": 8,
+     "totalLines": 8
+    }
+   ]
+  },
+  "21": {
+   "text8": "가20 이 문단",
+   "pages": [
+    4,
+    5
+   ],
+   "segments": [
+    {
+     "page": 4,
+     "startLine": 0,
+     "endLine": 3,
+     "totalLines": 8
+    },
+    {
+     "page": 5,
+     "startLine": 3,
+     "endLine": 8,
+     "totalLines": 8
+    }
+   ]
+  },
+  "22": {
+   "text8": "가21 이 문단",
+   "pages": [
+    5
+   ],
+   "segments": [
+    {
+     "page": 5,
+     "startLine": 0,
+     "endLine": 8,
+     "totalLines": 8
+    }
+   ]
+  },
+  "23": {
+   "text8": "가22 이 문단",
+   "pages": [
+    5
+   ],
+   "segments": [
+    {
+     "page": 5,
+     "startLine": 0,
+     "endLine": 8,
+     "totalLines": 8
+    }
+   ]
+  },
+  "24": {
+   "text8": "가23 이 문단",
+   "pages": [
+    5
+   ],
+   "segments": [
+    {
+     "page": 5,
+     "startLine": 0,
+     "endLine": 8,
+     "totalLines": 8
+    }
+   ]
+  },
+  "25": {
+   "text8": "가24 이 문단",
+   "pages": [
+    5
+   ],
+   "segments": [
+    {
+     "page": 5,
+     "startLine": 0,
+     "endLine": 8,
+     "totalLines": 8
+    }
+   ]
+  },
+  "26": {
+   "text8": "가25 이 문단",
+   "pages": [
+    5,
+    6
+   ],
+   "segments": [
+    {
+     "page": 5,
+     "startLine": 0,
+     "endLine": 4,
+     "totalLines": 8
+    },
+    {
+     "page": 6,
+     "startLine": 4,
+     "endLine": 8,
+     "totalLines": 8
+    }
+   ]
+  },
+  "27": {
+   "text8": "개요",
+   "pages": [
+    6
+   ],
+   "segments": [
+    {
+     "page": 6,
+     "startLine": 0,
+     "endLine": 1,
+     "totalLines": 1
+    }
+   ]
+  },
+  "28": {
+   "text8": "나0 이 문단은",
+   "pages": [
+    6
+   ],
+   "segments": [
+    {
+     "page": 6,
+     "startLine": 0,
+     "endLine": 8,
+     "totalLines": 8
+    }
+   ]
+  },
+  "29": {
+   "text8": "나1 이 문단은",
+   "pages": [
+    6
+   ],
+   "segments": [
+    {
+     "page": 6,
+     "startLine": 0,
+     "endLine": 8,
+     "totalLines": 8
+    }
+   ]
+  },
+  "30": {
+   "text8": "나2 이 문단은",
+   "pages": [
+    6
+   ],
+   "segments": [
+    {
+     "page": 6,
+     "startLine": 0,
+     "endLine": 8,
+     "totalLines": 8
+    }
+   ]
+  },
+  "31": {
+   "text8": "나3 이 문단은",
+   "pages": [
+    6
+   ],
+   "segments": [
+    {
+     "page": 6,
+     "startLine": 0,
+     "endLine": 8,
+     "totalLines": 8
+    }
+   ]
+  },
+  "32": {
+   "text8": "나4 이 문단은",
+   "pages": [
+    6,
+    7
+   ],
+   "segments": [
+    {
+     "page": 6,
+     "startLine": 0,
+     "endLine": 4,
+     "totalLines": 8
+    },
+    {
+     "page": 7,
+     "startLine": 4,
+     "endLine": 8,
+     "totalLines": 8
+    }
+   ]
+  },
+  "33": {
+   "text8": "나5 이 문단은",
+   "pages": [
+    7
+   ],
+   "segments": [
+    {
+     "page": 7,
+     "startLine": 0,
+     "endLine": 8,
+     "totalLines": 8
+    }
+   ]
+  },
+  "34": {
+   "text8": "나6 이 문단은",
+   "pages": [
+    7
+   ],
+   "segments": [
+    {
+     "page": 7,
+     "startLine": 0,
+     "endLine": 8,
+     "totalLines": 8
+    }
+   ]
+  },
+  "35": {
+   "text8": "나7 이 문단은",
+   "pages": [
+    7
+   ],
+   "segments": [
+    {
+     "page": 7,
+     "startLine": 0,
+     "endLine": 8,
+     "totalLines": 8
+    }
+   ]
+  },
+  "36": {
+   "text8": "나8 이 문단은",
+   "pages": [
+    7
+   ],
+   "segments": [
+    {
+     "page": 7,
+     "startLine": 0,
+     "endLine": 8,
+     "totalLines": 8
+    }
+   ]
+  },
+  "37": {
+   "text8": "나9 이 문단은",
+   "pages": [
+    7,
+    8
+   ],
+   "segments": [
+    {
+     "page": 7,
+     "startLine": 0,
+     "endLine": 5,
+     "totalLines": 8
+    },
+    {
+     "page": 8,
+     "startLine": 5,
+     "endLine": 8,
+     "totalLines": 8
+    }
+   ]
+  },
+  "38": {
+   "text8": "나10 이 문단",
+   "pages": [
+    8
+   ],
+   "segments": [
+    {
+     "page": 8,
+     "startLine": 0,
+     "endLine": 8,
+     "totalLines": 8
+    }
+   ]
+  },
+  "39": {
+   "text8": "나11 이 문단",
+   "pages": [
+    8
+   ],
+   "segments": [
+    {
+     "page": 8,
+     "startLine": 0,
+     "endLine": 8,
+     "totalLines": 8
+    }
+   ]
+  },
+  "40": {
+   "text8": "나12 이 문단",
+   "pages": [
+    8
+   ],
+   "segments": [
+    {
+     "page": 8,
+     "startLine": 0,
+     "endLine": 8,
+     "totalLines": 8
+    }
+   ]
+  },
+  "41": {
+   "text8": "나13 이 문단",
+   "pages": [
+    8
+   ],
+   "segments": [
+    {
+     "page": 8,
+     "startLine": 0,
+     "endLine": 8,
+     "totalLines": 8
+    }
+   ]
+  },
+  "42": {
+   "text8": "나14 이 문단",
+   "pages": [
+    8,
+    9
+   ],
+   "segments": [
+    {
+     "page": 8,
+     "startLine": 0,
+     "endLine": 6,
+     "totalLines": 8
+    },
+    {
+     "page": 9,
+     "startLine": 6,
+     "endLine": 8,
+     "totalLines": 8
+    }
+   ]
+  },
+  "43": {
+   "text8": "나15 이 문단",
+   "pages": [
+    9
+   ],
+   "segments": [
+    {
+     "page": 9,
+     "startLine": 0,
+     "endLine": 8,
+     "totalLines": 8
+    }
+   ]
+  },
+  "44": {
+   "text8": "나16 이 문단",
+   "pages": [
+    9
+   ],
+   "segments": [
+    {
+     "page": 9,
+     "startLine": 0,
+     "endLine": 8,
+     "totalLines": 8
+    }
+   ]
+  },
+  "45": {
+   "text8": "나17 이 문단",
+   "pages": [
+    9
+   ],
+   "segments": [
+    {
+     "page": 9,
+     "startLine": 0,
+     "endLine": 8,
+     "totalLines": 8
+    }
+   ]
+  },
+  "46": {
+   "text8": "나18 이 문단",
+   "pages": [
+    9
+   ],
+   "segments": [
+    {
+     "page": 9,
+     "startLine": 0,
+     "endLine": 8,
+     "totalLines": 8
+    }
+   ]
+  },
+  "47": {
+   "text8": "나19 이 문단",
+   "pages": [
+    9,
+    10
+   ],
+   "segments": [
+    {
+     "page": 9,
+     "startLine": 0,
+     "endLine": 7,
+     "totalLines": 8
+    },
+    {
+     "page": 10,
+     "startLine": 7,
+     "endLine": 8,
+     "totalLines": 8
+    }
+   ]
+  },
+  "48": {
+   "text8": "나20 이 문단",
+   "pages": [
+    10
+   ],
+   "segments": [
+    {
+     "page": 10,
+     "startLine": 0,
+     "endLine": 8,
+     "totalLines": 8
+    }
+   ]
+  },
+  "49": {
+   "text8": "나21 이 문단",
+   "pages": [
+    10
+   ],
+   "segments": [
+    {
+     "page": 10,
+     "startLine": 0,
+     "endLine": 8,
+     "totalLines": 8
+    }
+   ]
+  },
+  "50": {
+   "text8": "나22 이 문단",
+   "pages": [
+    10
+   ],
+   "segments": [
+    {
+     "page": 10,
+     "startLine": 0,
+     "endLine": 8,
+     "totalLines": 8
+    }
+   ]
+  },
+  "51": {
+   "text8": "나23 이 문단",
+   "pages": [
+    10
+   ],
+   "segments": [
+    {
+     "page": 10,
+     "startLine": 0,
+     "endLine": 8,
+     "totalLines": 8
+    }
+   ]
+  },
+  "52": {
+   "text8": "나24 이 문단",
+   "pages": [
+    10
+   ],
+   "segments": [
+    {
+     "page": 10,
+     "startLine": 0,
+     "endLine": 8,
+     "totalLines": 8
+    }
+   ]
+  },
+  "53": {
+   "text8": "나25 이 문단",
+   "pages": [
+    11
+   ],
+   "segments": [
+    {
+     "page": 11,
+     "startLine": 0,
+     "endLine": 8,
+     "totalLines": 8
+    }
+   ]
+  },
+  "54": {
+   "text8": "결론",
+   "pages": [
+    11
+   ],
+   "segments": [
+    {
+     "page": 11,
+     "startLine": 0,
+     "endLine": 1,
+     "totalLines": 1
+    }
+   ]
+  }
+ },
+ "pageCount": 11,
+ "spec": {
+  "title": "layout-map-synth",
+  "headings": [
+   "개요",
+   "개요",
+   "결론"
+  ],
+  "paragraphs": 55,
+  "fillerRepeat": 6,
+  "chunks": [
+   26,
+   26
+  ]
+ },
+ "synthHwpxSha256": "0d4bda094f606d70a93d12d7a3a8d9b7c5d8af3c4be50540b20a2713760e6b27",
+ "rhwpSha256": "e91cd25fbf5bd8045371ba3e9bdaa1b05cf7df146d04773e65ec1e99e6cd05a7"
+}

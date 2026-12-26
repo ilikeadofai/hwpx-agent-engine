@@ -69,6 +69,13 @@ HWP5(`hwp5.inspect`)의 reason은 `malformed_compound_file`(MS-CFB 헤더·FAT·
 | `SANDBOX_UNVERIFIED` | (경고) 렌더러가 검증된 격리 없이 실행됨(`HAE_ALLOW_UNSANDBOXED_PREVIEW` opt-in, Windows). 결과 metadata의 `sandbox.verified:false`·`enforcement[]`와 함께 읽는다. |
 | `PNG_UNAVAILABLE` | (경고) PNG 래스터 작업이 이 플랫폼에서 제공되지 않아 SVG만 반환함(결과 `status`는 `partial`). |
 | `NOTES_TRUNCATED` | 진단 수 한도로 추가 진단을 생략함. |
+| `LAYOUT_ESTIMATED` | (정보) `document.layoutMap`의 쪽은 렌더러 추정치이며 한컴과 대조하지 않았고, 인쇄 쪽 번호·목차 라벨을 제공하지 않음. |
+| `LAYOUT_SECTION_UNAVAILABLE` | (경고) 일부 구역의 쪽 정보를 만들지 못함. `sections[].reason`과 `unmappedGroups`를 함께 읽음. |
+| `LAYOUT_FONTS_UNVERIFIED` | (경고) 글꼴 집합을 읽지 못해 `layoutId`가 글꼴을 포함하지 못함. |
+| `LAYOUT_PAGE_NUMBER_RESTART` | (정보) `rhwpPageNumber`가 1-based 물리 쪽 번호와 다름. 인쇄 쪽 번호로 사용하지 말 것. |
+| `LAYOUT_RENDER_FLAG_IGNORED` | (경고) 이 렌더러 바이너리가 해당 문단 플래그를 무시한 사례가 있음. |
+| `LAYOUT_RENDER_FLAG_UNVERIFIED` | (경고) 이 렌더러 바이너리의 플래그 적용 여부를 측정하지 못함. |
+| `LAYOUT_LINE_COUNT_UNVERIFIED` | (정보) 표·그림·도형 호스트 문단은 쪽으로만 매핑하고 줄 수는 독립 검증하지 않음. |
 
 ## 0.4 렌더러 탐색과 플랫폼 게이트 (2026-10-19)
 

@@ -324,7 +324,18 @@ pub(crate) fn text_format(
         .with_target(target));
     }
     // Reuse the text.replace admission checks (but never its replacement plan).
-    crate::text::plan_replace(d, &para, &pt, cps.clone(), "", preserve)?;
+    crate::text::plan_replace(
+        d,
+        &para,
+        &pt,
+        &crate::text::ReplaceSpec {
+            cps: cps.clone(),
+            new: "",
+            preserve,
+            controls_placement: crate::text::ControlsPlacement::AfterText,
+        },
+        None,
+    )?;
     let section = d.doc.doc_of(&para).clone();
     let mut runs: BTreeMap<usize, Vec<(usize, Range<usize>)>> = BTreeMap::new();
     for p in &pt.pieces {

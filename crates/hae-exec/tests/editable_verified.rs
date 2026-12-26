@@ -641,7 +641,10 @@ fn v02_preserve_does_not_skip_first_empty_fragment_with_unknown_attributes() {
     let h = Harness::new();
     let mut exec = h.open(&synthetic(&body));
     let item = paragraphs(&mut exec).remove(0);
-    assert_eq!(item["edits"]["text.replace"]["modes"], json!(["insert"]));
+    assert_eq!(
+        item["edits"]["text.replace"]["modes"],
+        json!(["insert", "insertAt"])
+    );
     let r=exec.call("text.replace",json!({"target":item["nodeId"],"range":{"start":0,"end":1},"text":"X","controls":"preserve"}),Some(0),false);
     assert!(!r.ok);
     assert_eq!(
@@ -774,7 +777,10 @@ fn preserve_only_edits_advertise_required_controls() {
     let h = Harness::new();
     let mut exec = h.open(&synthetic(&p("<hp:equation/><hp:t>́</hp:t>")));
     let item = paragraphs(&mut exec).remove(0);
-    assert_eq!(item["edits"]["text.replace"]["modes"], json!(["replace"]));
+    assert_eq!(
+        item["edits"]["text.replace"]["modes"],
+        json!(["replace", "insertAt"])
+    );
     assert_eq!(
         item["edits"]["text.replace"]["requires"],
         json!({"controls":"preserve"})
@@ -790,7 +796,7 @@ fn preserve_required_for_replace_mode_with_only_insertion_spans() {
     let item = paragraphs(&mut exec).remove(0);
     assert_eq!(
         item["edits"]["text.replace"]["modes"],
-        json!(["replace", "insert"])
+        json!(["replace", "insert", "insertAt"])
     );
     assert_eq!(
         item["edits"]["text.replace"]["requires"],

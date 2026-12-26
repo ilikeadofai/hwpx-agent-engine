@@ -147,7 +147,17 @@ pub(crate) fn header_text(
         return Ok(());
     }
     let before = d.intents.len();
-    crate::text::text_replace(d, &para.id, 0..pt.grapheme_len(), text, false)?;
+    crate::text::text_replace(
+        d,
+        &para.id,
+        crate::text::TextReplaceRequest {
+            range: Some(0..pt.grapheme_len()),
+            insert_at: None,
+            new: text,
+            preserve: false,
+            controls_placement: crate::text::ControlsPlacement::AfterText,
+        },
+    )?;
     if d.intents.len() > before {
         d.intents.pop();
         d.intents.push(Intent::HeaderSetText {

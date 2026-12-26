@@ -1,5 +1,7 @@
 //! Independent scalar-source mapping for paragraph requests.
-use crate::{change, fail, hp, unsupported, Splice};
+use crate::{
+    change, fail, hp, unsupported, ControlsPlacement, Splice, TextInsertAt, TextPlacement,
+};
 use hae_diag::Result;
 use hae_package::PackageState;
 use hae_xml::{escape_text, is_xml_char, Item, XmlDoc};
@@ -21,6 +23,72 @@ struct View {
     scalars: Vec<Scalar>,
     barriers: Vec<usize>,
 }
+
+/// One replacement request. Grouping the fields keeps the independent gate's
+/// entry, paragraph, range, text and policies from being swapped by position.
+pub(crate) struct ReplaceRequest<'a> {
+    pub entry: &'a str,
+    pub p: usize,
+    pub range: Option<Range<usize>>,
+    pub replacement: &'a str,
+    pub preserve: bool,
+    pub insert_at: Option<TextInsertAt>,
+    pub controls_placement: ControlsPlacement,
+    pub tabs: TabPolicy,
+}
+
+pub(crate) struct ScalarReplace<'a> {
+    pub range: Range<usize>,
+    pub replacement: &'a str,
+    pub preserve: bool,
+    pub controls_placement: ControlsPlacement,
+}
+
+/// Whether a non-`text.replace` request may contain literal tabs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TabPolicy {
+    Allowed,
+    Refused,
+}
+
+/// Empty-tab attributes copied from an existing native tab. The independent
+/// gate derives this from the pre-edit source, never from the editor.
+#[derive(Debug, Clone)]
+struct TabShape {
+    width: String,
+    leader: String,
+    tab_type: String,
+}
+
+impl TabShape {
+    fn find(doc: &XmlDoc) -> Option<TabShape> {
+        doc.iter().find_map(|(_, e)| {
+            if !hp(e, "tab") {
+                return None;
+            }
+            Some(TabShape {
+                width: e.attr_value("width")?.to_string(),
+                leader: e.attr_value("leader")?.to_string(),
+                tab_type: e.attr_value("type")?.to_string(),
+            })
+        })
+    }
+
+    fn element(&self, qname: &str) -> String {
+        format!(
+            "<{qname} width=\"{}\" leader=\"{}\" type=\"{}\"/>",
+            hae_xml::escape_attr(&self.width),
+            hae_xml::escape_attr(&self.leader),
+            hae_xml::escape_attr(&self.tab_type)
+        )
+    }
+}
+/// Independent copy of the Unicode probe: a following combining mark/ZWJ must
+/// not migrate onto inserted text.
+fn extends_previous_grapheme(c: char) -> bool {
+    ['a', c].iter().collect::<String>().graphemes(true).count() == 1
+}
+
 fn scalar_before(s: &Scalar, at: usize) -> bool {
     s.raw.as_ref().map_or(s.position < at, |r| r.start < at)
 }
@@ -156,6 +224,62 @@ pub(crate) fn new_text(s: &str) -> Result<()> {
     Ok(())
 }
 
+fn new_text_allow_tabs(s: &str) -> Result<()> {
+    if s.chars()
+        .any(|c| !is_xml_char(c) || ['\n', '\r'].contains(&c))
+    {
+        return Err(unsupported(
+            "replacement contains a line break or non-XML character",
+        ));
+    }
+    Ok(())
+}
+
+fn key_prefix(qname: &str) -> &str {
+    match qname.split_once(':') {
+        Some((prefix, _)) => &qname[..prefix.len() + 1],
+        None => "",
+    }
+}
+
+fn child_qname(qname: &str, local: &str) -> String {
+    format!("{}{local}", key_prefix(qname))
+}
+
+/// Mixed content for an `hp:t`: escaped text plus native tab elements in the
+/// same namespace as the enclosing text element. `shape` is required exactly
+/// when `text` contains a literal tab.
+fn content_xml(text: &str, parent_qname: &str, shape: Option<&TabShape>) -> String {
+    let tab = child_qname(parent_qname, "tab");
+    let mut out = String::new();
+    for (i, part) in text.split('\t').enumerate() {
+        if i > 0 {
+            out.push_str(
+                &shape
+                    .expect("tab shape checked before planning")
+                    .element(&tab),
+            );
+        }
+        out.push_str(&escape_text(part));
+    }
+    out
+}
+
+fn text_element(run_qname: &str, text: &str, shape: Option<&TabShape>) -> String {
+    let t = child_qname(run_qname, "t");
+    format!("<{t}>{}</{t}>", content_xml(text, &t, shape))
+}
+
+fn require_tab_shape(doc: &XmlDoc, text: &str) -> Result<Option<TabShape>> {
+    if !text.contains('\t') {
+        return Ok(None);
+    }
+    TabShape::find(doc).map(Some).ok_or_else(|| {
+        unsupported("no complete native hp:tab (width/leader/type) exists as a template")
+            .with_reason("no_native_tab_template")
+    })
+}
+
 fn plain_attrs(doc: &XmlDoc, t: usize) -> Result<()> {
     for a in &doc.el(t).attrs {
         if a.qname == "xmlns" || a.qname.starts_with("xmlns:") {
@@ -170,60 +294,202 @@ fn plain_attrs(doc: &XmlDoc, t: usize) -> Result<()> {
 
 pub(crate) fn replace(
     state: &mut PackageState,
-    entry: &str,
     doc: &XmlDoc,
-    p: usize,
-    range: Range<usize>,
-    replacement: &str,
-    preserve: bool,
+    req: ReplaceRequest<'_>,
 ) -> Result<Option<(String, String)>> {
-    new_text(replacement)?;
-    let v = view(doc, p);
-    let boundaries: Vec<usize> = std::iter::once(0)
-        .chain(v.text.graphemes(true).scan(0, |cp, g| {
-            *cp += g.chars().count();
-            Some(*cp)
-        }))
-        .collect();
-    if range.start > range.end
-        || range.end >= boundaries.len()
-        || (range.start == range.end && replacement.is_empty())
-    {
-        return Err(fail("invalid original grapheme range"));
-    }
-    if range.start == range.end {
-        return insert(
-            state,
-            entry,
-            doc,
-            p,
-            v,
-            boundaries[range.start],
-            replacement,
-        );
-    }
-    replace_scalars(
-        state,
+    let ReplaceRequest {
         entry,
-        doc,
-        v,
-        boundaries[range.start]..boundaries[range.end],
+        p,
+        range,
         replacement,
         preserve,
-    )
+        insert_at,
+        controls_placement,
+        tabs,
+    } = req;
+    match tabs {
+        TabPolicy::Allowed => new_text_allow_tabs(replacement)?,
+        TabPolicy::Refused => new_text(replacement)?,
+    }
+    if controls_placement == ControlsPlacement::BeforeText && !preserve {
+        return Err(
+            fail("controlsPlacement=beforeText requires controls=preserve")
+                .with_reason("controls_placement_requires_preserve"),
+        );
+    }
+    if insert_at.is_some() && controls_placement == ControlsPlacement::BeforeText {
+        return Err(
+            fail("controlsPlacement applies only to a preserved range, not insertAt")
+                .with_reason("controls_placement_not_applicable"),
+        );
+    }
+    let shape = require_tab_shape(doc, replacement)?;
+    let v = view(doc, p);
+    match (range, insert_at) {
+        (Some(range), None) => {
+            let boundaries: Vec<usize> = std::iter::once(0)
+                .chain(v.text.graphemes(true).scan(0, |cp, g| {
+                    *cp += g.chars().count();
+                    Some(*cp)
+                }))
+                .collect();
+            if range.start > range.end
+                || range.end >= boundaries.len()
+                || (range.start == range.end && replacement.is_empty())
+            {
+                return Err(fail("invalid original grapheme range").with_reason("invalid_range"));
+            }
+            if range.start == range.end {
+                return insert(
+                    state,
+                    doc,
+                    v,
+                    InsertRequest {
+                        entry,
+                        p,
+                        cp: boundaries[range.start],
+                        text: replacement,
+                        shape: shape.as_ref(),
+                    },
+                );
+            }
+            replace_scalars(
+                state,
+                entry,
+                doc,
+                v,
+                ScalarReplace {
+                    range: boundaries[range.start]..boundaries[range.end],
+                    replacement,
+                    preserve,
+                    controls_placement,
+                },
+                shape.as_ref(),
+            )
+        }
+        (None, Some(at)) => {
+            insert_at_control(state, entry, doc, v, at, replacement, shape.as_ref())
+        }
+        _ => Err(fail("supply exactly one of range or insertAt").with_reason("range_or_insert_at")),
+    }
 }
+
+fn fragment(doc: &XmlDoc, s: &Scalar, text: &str, shape: Option<&TabShape>) -> Result<Vec<u8>> {
+    let t =
+        s.t.ok_or_else(|| unsupported("text scalar has no hp:t carrier"))?;
+    Ok(content_xml(text, doc.el(t).qname.as_str(), shape).into_bytes())
+}
+
+fn insert_at_control(
+    state: &mut PackageState,
+    entry: &str,
+    doc: &XmlDoc,
+    v: View,
+    at: TextInsertAt,
+    replacement: &str,
+    shape: Option<&TabShape>,
+) -> Result<Option<(String, String)>> {
+    if replacement.is_empty() {
+        return Err(fail("insertAt requires non-empty text").with_reason("empty_text"));
+    }
+    let controls: Vec<(usize, &Scalar)> = v
+        .scalars
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| s.control)
+        .collect();
+    let (position, s) = controls.get(at.control).copied().ok_or_else(|| {
+        fail("control index is outside the paragraph's controls")
+            .with_reason("control_index_out_of_range")
+    })?;
+    let el = s
+        .element
+        .ok_or_else(|| unsupported("control has no source element"))?;
+    if !hp(doc.el(el), doc.el(el).local.as_str()) {
+        return Err(unsupported("insertAt cannot anchor on a foreign control")
+            .with_reason("opaque_control_boundary"));
+    }
+    if std::iter::once(el)
+        .chain(doc.descendants(el))
+        .any(|i| hp(doc.el(i), "fieldBegin") || hp(doc.el(i), "fieldEnd"))
+    {
+        return Err(unsupported("insertAt cannot anchor on a field boundary")
+            .with_reason("field_boundary_at_control"));
+    }
+    if let Some(t) = s.t {
+        plain_attrs(doc, t).map_err(|_| {
+            unsupported("insertAt anchor hp:t has uninterpreted attributes")
+                .with_reason("opaque_text_attributes")
+        })?;
+    }
+    let before = at.placement == TextPlacement::Before;
+    let at_char = position + usize::from(!before);
+    if v.barriers.contains(&at_char) {
+        return Err(
+            unsupported("insertAt boundary is adjacent to opaque markup")
+                .with_reason("barrier_at_boundary"),
+        );
+    }
+    if !before
+        && v.text
+            .chars()
+            .nth(at_char)
+            .is_some_and(extends_previous_grapheme)
+    {
+        return Err(unsupported(
+            "insertAt after this control would change the following grapheme cluster",
+        )
+        .with_reason("grapheme_boundary_unsafe"));
+    }
+    let (at_byte, bytes) = if let Some(t) = s.t {
+        (
+            if before {
+                doc.el(el).outer().start
+            } else {
+                doc.el(el).outer().end
+            },
+            content_xml(replacement, doc.el(t).qname.as_str(), shape).into_bytes(),
+        )
+    } else {
+        let run = doc
+            .el(el)
+            .parent
+            .ok_or_else(|| unsupported("control has no parent"))?;
+        if !hp(doc.el(run), "run") {
+            return Err(unsupported("control is not inside a run"));
+        }
+        (
+            if before {
+                doc.el(el).outer().start
+            } else {
+                doc.el(el).outer().end
+            },
+            text_element(doc.el(run).qname.as_str(), replacement, shape).into_bytes(),
+        )
+    };
+    change(state, entry, doc, vec![(at_byte..at_byte, bytes)])?;
+    let mut wanted: String = v.text.chars().take(at_char).collect();
+    wanted.push_str(replacement);
+    wanted.extend(v.text.chars().skip(at_char));
+    Ok(Some((v.text, wanted)))
+}
+
 fn replace_scalars(
     state: &mut PackageState,
     entry: &str,
     doc: &XmlDoc,
     v: View,
-    range: Range<usize>,
-    replacement: &str,
-    preserve: bool,
+    spec: ScalarReplace<'_>,
+    shape: Option<&TabShape>,
 ) -> Result<Option<(String, String)>> {
+    let range = spec.range;
+    let replacement = spec.replacement;
+    let preserve = spec.preserve;
+    let controls_placement = spec.controls_placement;
     let covered = &v.scalars[range.clone()];
     if v.barriers.iter().any(|&b| range.start < b && b < range.end) {
-        return Err(unsupported("range crosses comments/PI/CDATA boundaries"));
+        return Err(unsupported("range crosses comments/PI/CDATA boundaries")
+            .with_reason("barrier_in_range"));
     }
     if preserve
         && covered.iter().filter_map(|s| s.element).any(|e| {
@@ -232,10 +498,34 @@ fn replace_scalars(
                 .any(|i| hp(doc.el(i), "fieldBegin") || hp(doc.el(i), "fieldEnd"))
         })
     {
-        return Err(unsupported("field_boundary_in_range"));
+        return Err(unsupported("field_boundary_in_range").with_reason("field_boundary_in_range"));
     }
+    let controls: Vec<usize> = (range.start..range.end)
+        .filter(|&i| v.scalars[i].control)
+        .collect();
+    let non_controls: Vec<usize> = (range.start..range.end)
+        .filter(|&i| !v.scalars[i].control)
+        .collect();
+    let place_text_last =
+        preserve && !controls.is_empty() && controls_placement == ControlsPlacement::BeforeText;
+    let anchor = if place_text_last {
+        let last = controls
+            .last()
+            .and_then(|&i| v.scalars[i].element)
+            .ok_or_else(|| unsupported("control has no source element"))?;
+        let end = doc.el(last).outer().end;
+        non_controls.iter().copied().find(|&i| {
+            v.scalars[i]
+                .raw
+                .as_ref()
+                .is_some_and(|raw| raw.start >= end)
+        })
+    } else {
+        non_controls.first().copied()
+    };
     let mut cuts: Vec<Splice> = Vec::new();
-    for s in covered {
+    for i in range.clone() {
+        let s = &v.scalars[i];
         if s.control && preserve {
             if let Some(t) = s.t {
                 plain_attrs(doc, t)?;
@@ -249,13 +539,50 @@ fn replace_scalars(
         }
         plain_attrs(doc, s.t.ok_or_else(|| unsupported("text outside hp:t"))?)?;
         let r = s.raw.as_ref().ok_or_else(|| unsupported("unmapped text"))?;
-        if let Some((last, _)) = cuts.last_mut() {
-            if last.end == r.start {
-                last.end = r.end;
-                continue;
-            }
+        if Some(i) == anchor {
+            cuts.push((r.clone(), fragment(doc, s, replacement, shape)?));
+        } else {
+            cuts.push((r.clone(), Vec::new()));
         }
-        cuts.push((r.clone(), Vec::new()));
+    }
+    if place_text_last {
+        if anchor.is_none() && !replacement.is_empty() {
+            let last = controls
+                .last()
+                .and_then(|&i| v.scalars[i].element)
+                .ok_or_else(|| unsupported("control has no source element"))?;
+            let (at, bytes) = match v.scalars[controls.last().copied().unwrap()].t {
+                Some(t) => (
+                    doc.el(last).outer().end,
+                    content_xml(replacement, doc.el(t).qname.as_str(), shape).into_bytes(),
+                ),
+                None => {
+                    let run = doc
+                        .el(last)
+                        .parent
+                        .ok_or_else(|| unsupported("control has no parent"))?;
+                    if !hp(doc.el(run), "run") {
+                        return Err(unsupported("control is not inside a run"));
+                    }
+                    (
+                        doc.el(last).outer().end,
+                        text_element(doc.el(run).qname.as_str(), replacement, shape).into_bytes(),
+                    )
+                }
+            };
+            cuts.push((at..at, bytes));
+        }
+        let mut wanted: String = v.text.chars().take(range.start).collect();
+        for &i in &controls {
+            wanted.push(v.scalars[i].character);
+        }
+        wanted.push_str(replacement);
+        wanted.extend(v.text.chars().skip(range.end));
+        if v.text == wanted {
+            return Ok(None);
+        }
+        change(state, entry, doc, cuts)?;
+        return Ok(Some((v.text, wanted)));
     }
     if cuts.is_empty() {
         if !preserve {
@@ -299,7 +626,10 @@ fn replace_scalars(
                 return Ok(None);
             }
             let cut = if e.end.is_some() {
-                (e.inner(), escape_text(replacement).into_bytes())
+                (
+                    e.inner(),
+                    content_xml(replacement, e.qname.as_str(), shape).into_bytes(),
+                )
             } else {
                 let tag =
                     std::str::from_utf8(doc.raw(e.start.clone())).map_err(|_| fail("invalid t"))?;
@@ -308,7 +638,7 @@ fn replace_scalars(
                     format!(
                         "{}>{}</{}>",
                         tag.trim_end_matches('>').trim_end_matches('/').trim_end(),
-                        escape_text(replacement),
+                        content_xml(replacement, e.qname.as_str(), shape),
                         e.qname
                     )
                     .into_bytes(),
@@ -319,7 +649,6 @@ fn replace_scalars(
         }
         return Err(unsupported("preserve range has no text fragment"));
     }
-    cuts[0].1 = escape_text(replacement).into_bytes();
     let mut wanted: String = v.scalars[..range.start]
         .iter()
         .map(|s| s.character)
@@ -341,15 +670,27 @@ fn replace_scalars(
     Ok(Some((v.text, wanted)))
 }
 
+struct InsertRequest<'a> {
+    entry: &'a str,
+    p: usize,
+    cp: usize,
+    text: &'a str,
+    shape: Option<&'a TabShape>,
+}
+
 fn insert(
     state: &mut PackageState,
-    entry: &str,
     doc: &XmlDoc,
-    p: usize,
     v: View,
-    cp: usize,
-    text: &str,
+    req: InsertRequest<'_>,
 ) -> Result<Option<(String, String)>> {
+    let InsertRequest {
+        entry,
+        p,
+        cp,
+        text,
+        shape,
+    } = req;
     if !v.scalars.is_empty() && v.barriers.is_empty() && v.scalars.iter().all(|s| s.control) {
         let choose = |index: usize, before: bool| -> Option<(usize, usize)> {
             let s = &v.scalars[index];
@@ -383,18 +724,13 @@ fn insert(
         }
         .or_else(|| cp.checked_sub(1).and_then(|i| choose(i, false)));
         if let Some((run, at)) = site {
-            let prefix = doc
-                .el(run)
-                .qname
-                .split_once(':')
-                .map_or(String::new(), |(p, _)| format!("{p}:"));
             change(
                 state,
                 entry,
                 doc,
                 vec![(
                     at..at,
-                    format!("<{prefix}t>{}</{prefix}t>", escape_text(text)).into_bytes(),
+                    text_element(doc.el(run).qname.as_str(), text, shape).into_bytes(),
                 )],
             )?;
             let mut wanted: String = v.text.chars().take(cp).collect();
@@ -432,20 +768,71 @@ fn insert(
         } else {
             None
         };
-        let s = right
-            .or(left)
-            .ok_or_else(|| unsupported("insertion outside safe span"))?;
-        let r = s.raw.as_ref().unwrap();
-        let at = if right.is_some() { r.start } else { r.end };
+        let (at, bytes) = match right.or(left) {
+            Some(s) => {
+                let r = s.raw.as_ref().unwrap();
+                let at = if right.is_some() { r.start } else { r.end };
+                let t =
+                    s.t.ok_or_else(|| unsupported("text scalar has no hp:t carrier"))?;
+                (
+                    at,
+                    content_xml(text, doc.el(t).qname.as_str(), shape).into_bytes(),
+                )
+            }
+            None if cp == 0 || cp == v.text.chars().count() => {
+                if v.barriers.contains(&cp) {
+                    return Err(unsupported("paragraph edge has opaque markup")
+                        .with_reason("barrier_at_boundary"));
+                }
+                let s = if cp == 0 {
+                    &v.scalars[0]
+                } else {
+                    &v.scalars[v.scalars.len() - 1]
+                };
+                if cp == 0 && s.element.is_some_and(|e| hp(doc.el(e), "ctrl")) {
+                    return Err(unsupported(
+                        "text before a leading hp:ctrl wrapper is not supported",
+                    )
+                    .with_reason("leading_ctrl_edge"));
+                }
+                let unit =
+                    s.t.or(s.element)
+                        .ok_or_else(|| unsupported("paragraph edge has no source unit"))?;
+                let run = doc
+                    .el(unit)
+                    .parent
+                    .ok_or_else(|| unsupported("paragraph edge unit has no parent"))?;
+                if !hp(doc.el(run), "run") {
+                    return Err(unsupported("paragraph edge unit is not inside a run"));
+                }
+                (
+                    if cp == 0 {
+                        doc.el(unit).outer().start
+                    } else {
+                        doc.el(unit).outer().end
+                    },
+                    text_element(doc.el(run).qname.as_str(), text, shape).into_bytes(),
+                )
+            }
+            None => {
+                let control_edge = v.scalars.get(cp).is_some_and(|s| s.control)
+                    || cp
+                        .checked_sub(1)
+                        .and_then(|i| v.scalars.get(i))
+                        .is_some_and(|s| s.control);
+                return Err(unsupported("insertion outside safe span").with_reason(
+                    if control_edge {
+                        "ambiguous_control_boundary"
+                    } else {
+                        "outside_text_span"
+                    },
+                ));
+            }
+        };
         let mut wanted: String = v.text.chars().take(cp).collect();
         wanted.push_str(text);
         wanted.extend(v.text.chars().skip(cp));
-        change(
-            state,
-            entry,
-            doc,
-            vec![(at..at, escape_text(text).into_bytes())],
-        )?;
+        change(state, entry, doc, vec![(at..at, bytes)])?;
         return Ok(Some((v.text, wanted)));
     }
     let run = doc
@@ -471,7 +858,10 @@ fn insert(
             return Err(unsupported("empty text element has non-text content"));
         }
         if e.end.is_some() {
-            vec![(e.inner(), escape_text(text).into_bytes())]
+            vec![(
+                e.inner(),
+                content_xml(text, e.qname.as_str(), shape).into_bytes(),
+            )]
         } else {
             let tag =
                 std::str::from_utf8(doc.raw(e.start.clone())).map_err(|_| fail("non-UTF-8 t"))?;
@@ -481,7 +871,13 @@ fn insert(
                 .ok_or_else(|| fail("invalid empty t"))?;
             vec![(
                 e.outer(),
-                format!("{}>{}</{}>", open.trim_end(), escape_text(text), e.qname).into_bytes(),
+                format!(
+                    "{}>{}</{}>",
+                    open.trim_end(),
+                    content_xml(text, e.qname.as_str(), shape),
+                    e.qname
+                )
+                .into_bytes(),
             )]
         }
     } else {
@@ -490,10 +886,6 @@ fn insert(
             let tag =
                 std::str::from_utf8(doc.raw(r.start.clone())).map_err(|_| fail("non-UTF-8 run"))?;
             let open = tag.trim_end_matches('>').trim_end_matches('/').trim_end();
-            let prefix = r
-                .qname
-                .split_once(':')
-                .map_or(String::new(), |(p, _)| format!("{p}:"));
             change(
                 state,
                 entry,
@@ -501,8 +893,8 @@ fn insert(
                 vec![(
                     r.start.clone(),
                     format!(
-                        "{open}><{prefix}t>{}</{prefix}t></{}>",
-                        escape_text(text),
+                        "{open}>{}</{}>",
+                        text_element(r.qname.as_str(), text, shape),
                         r.qname
                     )
                     .into_bytes(),
@@ -510,13 +902,9 @@ fn insert(
             )?;
             return Ok(Some((String::new(), text.into())));
         }
-        let prefix = r
-            .qname
-            .split_once(':')
-            .map_or(String::new(), |(p, _)| format!("{p}:"));
         vec![(
             r.inner().end..r.inner().end,
-            format!("<{prefix}t>{}</{prefix}t>", escape_text(text)).into_bytes(),
+            text_element(r.qname.as_str(), text, shape).into_bytes(),
         )]
     };
     change(state, entry, doc, cuts)?;
@@ -572,11 +960,34 @@ pub(crate) fn cell(
             if text.is_empty() {
                 None
             } else {
-                insert(state, entry, &current, now, v, 0, text)?
+                insert(
+                    state,
+                    &current,
+                    v,
+                    InsertRequest {
+                        entry,
+                        p: now,
+                        cp: 0,
+                        text,
+                        shape: None,
+                    },
+                )?
             }
         } else {
             let len = v.scalars.len();
-            replace_scalars(state, entry, &current, v, 0..len, text, preserve)?
+            replace_scalars(
+                state,
+                entry,
+                &current,
+                v,
+                ScalarReplace {
+                    range: 0..len,
+                    replacement: text,
+                    preserve,
+                    controls_placement: ControlsPlacement::AfterText,
+                },
+                None,
+            )?
         };
         changes.push((p, changed));
     }

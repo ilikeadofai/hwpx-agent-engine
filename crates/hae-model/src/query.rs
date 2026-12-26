@@ -55,6 +55,7 @@ pub struct Outline {
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct EditAvailability {
     pub available: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -64,6 +65,36 @@ pub struct EditAvailability {
     /// Additional arguments needed for the advertised edit path.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub requires: Option<BTreeMap<String, serde_json::Value>>,
+    /// For `text.replace`: the explicit `insertAt` anchors in text order.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub control_anchors: Option<Vec<ControlAnchor>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub control_anchors_truncated: Option<bool>,
+}
+
+/// Bounded response page for explicit control anchors, matching textSpans.
+pub const MAX_CONTROL_ANCHORS: usize = 64;
+
+#[derive(Debug, Clone, Serialize, PartialEq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AnchorSide {
+    pub available: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// One native control piece and the two `insertAt` sides. `ordinal` counts
+/// native control pieces only; `grapheme` is a paragraph text boundary and
+/// `codepoint` disambiguates literal tabs/U+FFFC in text from control pieces.
+#[derive(Debug, Clone, Serialize, PartialEq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ControlAnchor {
+    pub ordinal: usize,
+    pub kind: String,
+    pub grapheme: usize,
+    pub codepoint: usize,
+    pub before: AnchorSide,
+    pub after: AnchorSide,
 }
 
 impl EditAvailability {
@@ -73,6 +104,8 @@ impl EditAvailability {
             reason,
             modes: None,
             requires: None,
+            control_anchors: None,
+            control_anchors_truncated: None,
         }
     }
 }
@@ -476,6 +509,68 @@ impl Document {
             .unwrap_or_default()
     }
 
+    /// Explicit control anchors a client may name with `insertAt`. The ordinal
+    /// counts native control pieces only; literal tabs/U+FFFC in text are not
+    /// anchors. Each side carries its own refusal reason.
+    fn control_anchors(&self, n: &Node, pt: &crate::para::ParaText) -> (Vec<ControlAnchor>, bool) {
+        let doc = self.doc_of(n);
+        let mut out = Vec::new();
+        let mut ordinal = 0usize;
+        let mut truncated = false;
+        for p in &pt.pieces {
+            let PieceKind::Control { el, name } = &p.kind else {
+                continue;
+            };
+            if out.len() == MAX_CONTROL_ANCHORS {
+                truncated = true;
+                break;
+            }
+            let mut before = AnchorSide {
+                available: true,
+                reason: None,
+            };
+            let mut after = AnchorSide {
+                available: true,
+                reason: None,
+            };
+            let opaque_text = p.t.is_some_and(|t| !text_element_supported(doc, t));
+            let foreign = !is_hp(doc.el(*el).ns.as_deref());
+            let field = std::iter::once(*el).chain(doc.descendants(*el)).any(|i| {
+                is_hp(doc.el(i).ns.as_deref())
+                    && matches!(doc.el(i).local.as_str(), "fieldBegin" | "fieldEnd")
+            });
+            if opaque_text {
+                before.reason = Some("opaque_text_attributes".into());
+                after.reason = Some("opaque_text_attributes".into());
+            } else if foreign {
+                before.reason = Some("opaque_control_boundary".into());
+                after.reason = Some("opaque_control_boundary".into());
+            } else if field {
+                before.reason = Some("field_boundary_at_control".into());
+                after.reason = Some("field_boundary_at_control".into());
+            } else {
+                if pt.verification_barriers.contains(&p.cp_start) {
+                    before.reason = Some("barrier_at_boundary".into());
+                }
+                if pt.verification_barriers.contains(&(p.cp_start + p.cp_len)) {
+                    after.reason = Some("barrier_at_boundary".into());
+                }
+            }
+            before.available = before.reason.is_none();
+            after.available = after.reason.is_none();
+            out.push(ControlAnchor {
+                ordinal,
+                kind: name.clone(),
+                grapheme: pt.grapheme_at_cp(p.cp_start).unwrap_or(0),
+                codepoint: p.cp_start,
+                before,
+                after,
+            });
+            ordinal += 1;
+        }
+        (out, truncated)
+    }
+
     fn text_replace_reason(&self, n: &Node, spans: &TextSpans) -> Option<String> {
         if let Some(r) = self.verification_block_reason(n) {
             return Some(r);
@@ -485,6 +580,14 @@ impl Document {
                 .para_text(n)
                 .is_ok_and(|p| p.preserve_replaceable(self.doc_of(n)))
         {
+            return None;
+        }
+        if self.para_text(n).is_ok_and(|pt| {
+            self.control_anchors(n, &pt)
+                .0
+                .iter()
+                .any(|a| a.before.available || a.after.available)
+        }) {
             return None;
         }
         Some(
@@ -673,7 +776,18 @@ impl Document {
                 for name in OBJECT_INSERT_COMMANDS {
                     add(name, self.object_insert_block_reason(n));
                 }
+                let (anchors, anchors_truncated) = self
+                    .para_text(n)
+                    .map(|pt| self.control_anchors(n, &pt))
+                    .unwrap_or_default();
+                let any_anchor = anchors
+                    .iter()
+                    .any(|a| a.before.available || a.after.available);
                 let e = edits.get_mut("text.replace").unwrap();
+                if !e.available && any_anchor && global.is_none() {
+                    e.available = true;
+                    e.reason = None;
+                }
                 if e.available
                     && !spans.text_spans.iter().any(|span| span.start < span.end)
                     && self.para_text(n).is_ok_and(|pt| {
@@ -697,10 +811,17 @@ impl Document {
                     if !spans.text_spans.is_empty() {
                         modes.push("insert".into());
                     }
+                    if any_anchor {
+                        modes.push("insertAt".into());
+                    }
                     modes
                 } else {
                     vec![]
                 });
+                if n.kind == Kind::Paragraph {
+                    e.control_anchors = Some(anchors);
+                    e.control_anchors_truncated = Some(anchors_truncated);
+                }
             }
             Kind::Table => {
                 for name in TABLE_STRUCTURE_COMMANDS {

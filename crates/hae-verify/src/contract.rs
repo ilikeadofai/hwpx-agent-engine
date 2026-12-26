@@ -36,6 +36,32 @@ pub enum LineSpacingKind {
     Percent,
 }
 
+/// Where inserted text goes relative to an explicitly named control.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TextPlacement {
+    Before,
+    After,
+}
+
+/// Explicit zero-length insertion at a control boundary. `control` is the
+/// 0-based ordinal among the paragraph's control pieces in text order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TextInsertAt {
+    pub control: usize,
+    pub placement: TextPlacement,
+}
+
+/// Placement of surviving covered controls relative to the inserted text.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ControlsPlacement {
+    #[default]
+    AfterText,
+    BeforeText,
+}
+
 /// Table request types are owned by the verifier, independent of the editor.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -320,10 +346,16 @@ pub enum VerifyOperation {
     TextReplace {
         entry: String,
         path: Vec<usize>,
-        range: Range<usize>,
+        /// `None` when `insert_at` addresses a control boundary.
+        #[serde(default)]
+        range: Option<Range<usize>>,
         replacement: String,
         #[serde(default)]
         preserve: bool,
+        #[serde(default)]
+        insert_at: Option<TextInsertAt>,
+        #[serde(default)]
+        controls_placement: ControlsPlacement,
     },
     /// Exact codepoint search-and-replace over every paragraph of the document,
     /// or of the `scope` subtree. The gate derives the match set itself.

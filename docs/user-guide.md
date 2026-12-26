@@ -564,6 +564,49 @@ AI 에이전트에게 *"보고서 제목을 바꾸고 가운데 정렬한 다음
   - `coverage: "unknown"`: 렌더러가 문서 안의 모든 HWPX 서식·개체를 빠짐없이 지원해 그렸는지 엔진이 자동으로 판별할 수 없다는 뜻입니다(항상 `"unknown"`으로 표시됩니다). **왜 확정할 수 없나**: 렌더러(`rhwp`)의 `export-svg` JSON은 `format`·`pageCount`·`renderedCount`·`pages[].path/bytes`·`untrustedContent`(신뢰 플래그)·`overflowCellLines`만 보고하며, **그리지 못한 요소의 개수나 종류를 알려 주지 않습니다**. `render-tree` JSON은 실제로 배치된 결과이므로 "무엇을 빠뜨렸는지"를 거기서 역산할 수 없고, 엔진이 쪽별 SVG를 다시 해석해 원본 개체 수와 대조하는 것도 검증된 방법이 아닙니다. 따라서 미지원 요소 검출 수단이 생기기 전까지 `unknown`을 유지합니다(추측값으로 바꾸지 않습니다).
   - `metadata.nativeComparison: "not_checked"`: 이 미리보기 결과를 실제 Windows 한컴오피스(한글) 화면과 대조해 검증하지 않았다는 뜻입니다(항상 `"not_checked"`로 표시됩니다).
 
+### ⑥-2 문서 레이아웃 지도 (`document_layout_map`)
+`document.preview`와 같은 격리 렌더러를 쓰지만 PNG/SVG를 만들지 않고, **1부터 세는 물리 쪽 번호**와 문서가 이미 가진 `nodeId`를 서로 대응합니다. 읽기 전용이며 문서 내용·`revision`·이력·요청 번호를 바꾸지 않습니다. 렌더러가 설정되지 않았거나 격리 자가 점검이 실패하면 `document.preview`와 같은 `RENDERER_UNAVAILABLE`(reason `renderer_not_configured` 등)로 거절합니다.
+
+```json
+{
+  "documentId": "doc-1",
+  "kinds": ["paragraph", "table"],
+  "pages": [1, 2],
+  "lines": true,
+  "limit": 200
+}
+```
+
+| 인자 | 설명 |
+|---|---|
+| `kinds` | `paragraph`, `table`, `cell`, `picture` 중 포함할 종류. 기본값은 `["paragraph"]`이며 `nodeIds`를 주면 모든 종류입니다. |
+| `pages` | (선택) 1부터 세는 물리 쪽 번호 최대 100개. |
+| `nodeIds` | (선택) 기존 `nodeId` 최대 500개 역조회. 없는 ID는 `TARGET_NOT_FOUND`(reason `layout_map_unknown_node`)입니다. **텍스트로 노드를 찾지 않습니다.** |
+| `lines` | (선택, 기본 `true`) 문단 조각에 `startLine`·`endLine`·`totalLines`를 넣을지 여부. |
+| `limit` | (선택, 기본 200, 최대 500) 한 응답의 `segments` 수. |
+| `cursor` | 이전 응답의 `nextCursor`. 문서·`revision`·`layoutId`·요청 필터·**선택된 출력 digest**가 하나라도 달라지면 `VERSION_CONFLICT`로 거절합니다. |
+| `unmappedCursor` | 이전 응답의 `unmappedNextCursor`. 매핑된 `segments`와 매핑 불가 `unmapped` 목록은 커서가 따로이며, 서로 바꿔 쓰면 거절합니다. |
+| `expectLayoutId` | (선택) 계산된 `layoutId`와 다르면 `VERSION_CONFLICT`(reason `layout_id_mismatch`)입니다. |
+
+**결과에서 먼저 볼 필드**
+
+- `pageBase: 1`, `pageCount`: 쪽 번호는 항상 1부터 세는 **물리 쪽**입니다. `pages[].rhwpPageNumber`는 렌더러의 원시 번호이며 인쇄 쪽 번호나 목차 라벨이 아닙니다. 두 값이 달라지면 `LAYOUT_PAGE_NUMBER_RESTART` 안내가 붙습니다. 목차의 인쇄 쪽 번호를 이 값으로 자동 채우지 마세요.
+- `layoutId`: 문서 바이트·실제 렌더러 바이너리 SHA-256·`--version`·commit·글꼴 집합 해시로 만든 값입니다. 요청한 `pages`·`limit`·`cursor`·PNG 옵션과 무관하므로 같은 스냅샷의 `document_preview.metadata.layoutId`와 대조할 수 있습니다. 노드 ID는 `documentId`+`revision`에 묶이므로 `layoutId`만으로 재사용하지 마세요.
+- `segments`: 한 노드가 걸친 쪽마다 하나씩 있습니다. 문단 조각은 `startLine`·`endLine`(끝 제외)·`totalLines`를 가지며, 호스트 개체 때문에만 걸친 쪽은 줄 범위 없이 나옵니다. `lineCountVerified:false`는 그 문단이 표·그림·도형의 호스트라 줄 수를 독립적으로 셀 수 없다는 뜻이며, 쪽 자체는 호스트 개체의 양쪽 증거로 확인된 것입니다.
+- `byNode`: `nodeIds`를 줬을 때만 나옵니다. `status:"mapped"`면 `pages`·`segments`, `status:"unmapped"`면 `kind`·`reason`입니다.
+- `unmappedGroups`: `(kind, reason)`별 개수와 최대 20개 `sampleNodeIds`입니다. **개수는 전체를 셉니다.** 개별 `unmapped` 목록은 `unmappedNextCursor`로 200개씩 이어 읽습니다. `unmappedComplete:true`는 그룹 개수와 개별 목록 열거가 모두 끝났다는 뜻입니다. 375·296개처럼 많은 중첩 문단이 있어도 `complete`가 영원히 false가 되지 않습니다. `nodeIds`를 주면 `byNode`가 정확하며 이 목록은 페이지로 나뉘지 않습니다.
+- `nextCursor`가 있으면 `segmentsComplete:false`, `complete:false`입니다. `complete`는 **쪽 세그먼트 열거와 매핑 불가 집계가 모두 끝났다**는 뜻이지, 모든 노드가 매핑됐다는 뜻이 아닙니다. 전체 매핑 여부는 별도 필드 `allNodesMapped`로 확인하세요. 두 스트림을 모두 끝까지 읽어 `complete:true`가 되어도 중첩 문단처럼 정당하게 매핑되지 않는 노드가 있으면 `allNodesMapped:false`입니다.
+
+**매핑 규칙(실패 시 닫힘)**
+
+- 문단은 렌더 트리의 `TextRun`을 문단별로 이어 붙인 텍스트가 노드 텍스트와 같고(자동 번호가 있으면 문서의 `hh:paraPr/hh:heading`·`hh:numbering` 정의의 `start`·level·format·counter로 설명되는 접두어만 허용), 렌더 쪽 페이지 집합과 `dump-pages` 쪽 페이지 집합이 **양방향으로 같으며**, 줄 범위가 `[0,total)`을 빈틈·겹침 없이 덮을 때만 매핑됩니다. 아니면 `text-evidence-mismatch`, `dump-render-disagree`, `line-count-disagree`, `line-ranges-not-contiguous`, `bad-line-range` 등으로 `unmapped`에 남습니다.
+- `TextLine` 소유권은 그 줄의 `TextRun.pi`가 정확히 하나이고 줄 `pi`와 일치할 때만 인정합니다. `TextRun`이 없거나 모두 `pi`가 없는 줄은 줄 `pi`만으로 소유권을 만들지 않으며, 페이지·텍스트·줄 수에 기여하지 않습니다. 같은 이유로 다른 문단 소유의 빈 `TextLine`이 페이지를 덧붙이지 않습니다.
+- 표·그림은 `dump-pages` 개체와 렌더 트리 개체의 쪽 집합이 같아야 하고, 셀은 확인된 부모 표의 쪽 안에 있어야 합니다. `dump-pages`가 셀을 열거하지 않는 문서에서는 렌더 트리의 셀 주소·쪽을 쓰되 부모 표의 양쪽 검증을 요구합니다. 문단이 없는 표/도형 호스트 문단은 양쪽 호스트 쪽이 정확히 같을 때만 쪽 전용 세그먼트를 얻습니다.
+- 한 문단의 증명 실패는 strict `document.layoutMap`에서 **그 문단만** 거절합니다. 기존 `page_info`/R7의 구역 단위 `Unavailable` 의미는 그대로 보존되므로 `sections[].available:false`와 `layoutMap`의 개별 `unmapped`가 함께 보일 수 있습니다.
+- `nativeComparison:"not_checked"`: 한컴 실제 조판과 대조하지 않았습니다. `source:"renderer-estimated"`와 함께 읽으세요.
+
+**비용과 한도**: 호출마다 렌더러를 한 번 실행해 `dump-pages`와 `export-render-tree`를 다시 받습니다. 커서로 나눠 읽어도 **호출마다 다시 계산**하며, 교차 호출 캐시를 약속하지 않습니다. 렌더러 60초 벽시계·출력·메모리 한도가 그대로 적용되고, 글꼴 스캔은 실제 상한을 세션 예산에 선예약한 뒤 성공 시 보유분·실패 시 해제합니다. 응답이 한도를 넘으면 `RESOURCE_LIMIT`(`layout_map_response_limit`)으로 거절합니다. 작은 `limit`으로 잘게 나누기보다 한 번에 필요한 만큼 요청하세요. 요청별 취소 토큰은 아직 세션에 연결되어 있지 않으며, 이 사실을 캐시나 취소가 구현된 것처럼 표현하지 않습니다.
+
 ### ⑦ 프로젝트 저장 (`project_save`) 및 새 HWPX 내보내기 (`document_export`)
 - **작업 이어하기용 프로젝트 저장 (`project_save`)**: 나중에 같은 요소 ID(`nodeId`)를 유지한 채 작업을 이어가고 싶다면 `--output-root` 안에 `.hwpwork` 프로젝트 파일로 저장합니다.
   ```json
@@ -1155,9 +1198,9 @@ external은 null로 남기되 ZIP payload가 있으면 해시는 제공합니다
 
 지도교사 이름·실험 수치 등 누락된 사실은 입력으로 받아야 합니다. 객체 생성은 내용의 정확성이나 실제 연구 수행을 확인하는 기능이 아닙니다. 검증 계획·구현 경계는 [보고서 객체 생성 계획](decisions/report-object-creation-plan.md), 이전 스크립트 출처는 [워크벤치 참고 기록](decisions/new-node-prior-art.md)에 있습니다.
 
-## 부록. 명령 66개 색인
+## 부록. 명령 67개 색인
 
-`hae run --command command.list --params '{}'`로 얻은 66개 명령 전체입니다. 「문서를 바꿈」이 「예」인 명령만 현재 상태를 편집합니다(이력 명령 `history.undo`·`history.redo`도 문서 상태를 복원하므로 「예」). 「아니오」인 명령 중 `document.exportText`, `document.export`, `document.create`, `project.save`는 문서가 아니라 새 파일을 만듭니다. 「문서를 바꿈」이 「아니오」여도 `document.validate`는 문서를 읽고 아무것도 쓰지 않습니다. 분류는 `command.list`의 `category`를 풀어 쓴 것이며, 같은 이름의 내부 정책과 인자는 `command.describe`로 확인합니다.
+`hae run --command command.list --params '{}'`로 얻은 67개 명령 전체입니다. 「문서를 바꿈」이 「예」인 명령만 현재 상태를 편집합니다(이력 명령 `history.undo`·`history.redo`도 문서 상태를 복원하므로 「예」). 「아니오」인 명령 중 `document.exportText`, `document.export`, `document.create`, `project.save`는 문서가 아니라 새 파일을 만듭니다. 「문서를 바꿈」이 「아니오」여도 `document.validate`는 문서를 읽고 아무것도 쓰지 않습니다. 분류는 `command.list`의 `category`를 풀어 쓴 것이며, 같은 이름의 내부 정책과 인자는 `command.describe`로 확인합니다.
 
 | 명령 | MCP 도구 | 분류 | 문서를 바꿈 | 설명 위치 |
 |---|---|---|---|---|
@@ -1223,6 +1266,7 @@ external은 null로 남기되 ZIP payload가 있으면 해시는 제공합니다
 | `snapshot.release` | `snapshot_release` | 스냅샷·비교 | 아니오 | ⑤-2 |
 | `document.diff` | `document_diff` | 스냅샷·비교 | 아니오 | ⑤-2 |
 | `document.preview` | `document_preview` | 미리보기 | 아니오 | ⑥ |
+| `document.layoutMap` | `document_layout_map` | 조회 | 아니오 | ⑥-2 |
 | `project.save` | `project_save` | 저장·내보내기 | 아니오 | ⑦ |
 | `document.create` | `document_create` | 저장·내보내기 | 아니오 | ⑨ |
 | `document.export` | `document_export` | 저장·내보내기 | 아니오 | ⑦ |

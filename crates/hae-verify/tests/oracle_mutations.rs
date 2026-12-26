@@ -146,9 +146,11 @@ fn parse_oracle_op(op: &Value, candidate: &Archive) -> VerifyOperation {
             VerifyOperation::TextReplace {
                 entry,
                 path,
-                range: start..end,
+                range: Some(start..end),
                 replacement,
                 preserve: op["controls"] == "preserve",
+                insert_at: None,
+                controls_placement: Default::default(),
             }
         }
         "cell.setText" if op.get("paragraphs").is_some() => VerifyOperation::CellSetParagraphs {

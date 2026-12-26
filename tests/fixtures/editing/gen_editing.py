@@ -864,7 +864,7 @@ case(
 # ===== 6. 탭/컨트롤 =====
 def c_tabs_control():
     # 실제 HWPX 처럼 hp:tab·hp:lineBreak·hp:fwSpace 를 hp:t 안에 둔다(코퍼스 관찰).
-    p0 = P(R(T("a<hp:tab/>b<hp:lineBreak/>c")))
+    p0 = P(R(T('a<hp:tab width="17283" leader="3" type="2"/>b<hp:lineBreak/>c')))
     p1 = P(R(T("z") + '<hp:fieldBegin id="1"/>' + T("w")))
     p2 = P(R(T("m<hp:fwSpace/>n")))
     return build(SEC(p0 + p1 + p2))
@@ -876,7 +876,7 @@ def k_tabs_control(b):
     ds = para_descs(sec)
     eq([d["text"] for d in ds], ["a\tb\nc", "z" + OBJ + "w", "m\u3000n"], "탭/컨트롤 텍스트")
     eq([d["graphemes"] for d in ds], [5, 3, 3], "탭/컨트롤 자소")
-    for frag in [b"<hp:tab/>", b"<hp:lineBreak/>", b"<hp:fieldBegin", b"<hp:fwSpace/>"]:
+    for frag in [b'<hp:tab width="17283" leader="3" type="2"/>', b"<hp:lineBreak/>", b"<hp:fieldBegin", b"<hp:fwSpace/>"]:
         in_bytes(f, "Contents/section0.xml", frag, "컨트롤 요소")
     return {"entry": "Contents/section0.xml",
             "paragraphs": [{"index": i, "text": d["text"], "graphemes": d["graphemes"]}
@@ -886,7 +886,7 @@ def k_tabs_control(b):
 
 case(
     "tabs_control.hwpx", "text",
-    "탭·줄바꿈(hp:tab·hp:lineBreak), 필드(hp:fieldBegin), 공백(hp:fwSpace)이 텍스트 사이에 있다. 범위가 탭·줄바꿈·필드를 지나면 RANGE_CROSSES_CONTROL, hp:t 안의 fwSpace 같은 다른 자식을 지나면 UNSUPPORTED_CONTENT_IN_RANGE, 새 텍스트에 탭·줄바꿈이 있으면 INVALID_REQUEST.",
+    "탭·줄바꿈(hp:tab·hp:lineBreak), 필드(hp:fieldBegin), 공백(hp:fwSpace)이 텍스트 사이에 있다. 범위가 탭·줄바꿈·필드를 지나면 RANGE_CROSSES_CONTROL, hp:t 안의 fwSpace 같은 다른 자식을 지나면 UNSUPPORTED_CONTENT_IN_RANGE, 새 텍스트의 탭은 네이티브 hp:tab이 되고 줄바꿈은 INVALID_REQUEST.",
     c_tabs_control, k_tabs_control,
     [
         {"op": "text.replace", "target": {"entry": "Contents/section0.xml", "paragraph": 0},
@@ -896,8 +896,9 @@ case(
          "args": {"range": [0, 3], "text": "X"}, "expect": "reject",
          "code": "RANGE_CROSSES_CONTROL", "reason": None, "note": "범위가 탭을 지난다."},
         {"op": "text.replace", "target": {"entry": "Contents/section0.xml", "paragraph": 0},
-         "args": {"range": [0, 1], "text": "X\ty"}, "expect": "reject",
-         "code": "INVALID_REQUEST", "reason": None, "note": "새 텍스트에 탭."},
+         "args": {"range": [0, 1], "text": "X\ty"}, "expect": "applied",
+         "sourceText": "a\tb\nc", "resultText": "X\ty\tb\nc", "diagnostics": [],
+         "note": "새 텍스트의 탭은 네이티브 hp:tab이 된다."},
         {"op": "text.replace", "target": {"entry": "Contents/section0.xml", "paragraph": 1},
          "args": {"range": [0, 3], "text": "Q"}, "expect": "reject",
          "code": "RANGE_CROSSES_CONTROL", "reason": None, "note": "hp:fieldBegin 컨트롤을 지난다."},
@@ -1512,7 +1513,7 @@ def run(outdir, expected_path):
         "codes": {
             "applied": "변경 적용(revision +1)",
             "UNSUPPORTED": "지원하지 않는 변경·문서 조건. reason 참조",
-            "INVALID_REQUEST": "요청 형식 오류(새 텍스트의 탭·줄바꿈 등)",
+            "INVALID_REQUEST": "요청 형식 오류(새 텍스트의 줄바꿈, beforeText without preserve 등)",
             "INVALID_RANGE": "길이 0 이거나 문단 밖 범위",
             "RANGE_CROSSES_CONTROL": "범위가 탭·줄바꿈·필드·개체 경계를 지남",
             "UNSUPPORTED_CONTENT_IN_RANGE": "범위 안 텍스트 외 자식·해석 불가 속성",

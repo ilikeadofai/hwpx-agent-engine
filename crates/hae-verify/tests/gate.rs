@@ -63,9 +63,11 @@ fn text_op(path: Vec<usize>, range: std::ops::Range<usize>, replacement: &str) -
     VerifyOperation::TextReplace {
         entry: SECTION.into(),
         path,
-        range,
+        range: Some(range),
         replacement: replacement.into(),
         preserve: false,
+        insert_at: None,
+        controls_placement: Default::default(),
     }
 }
 fn gate(

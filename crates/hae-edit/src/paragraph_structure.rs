@@ -10,7 +10,7 @@ use crate::table::{gate, hp, unsupported};
 use crate::{CreatedNode, Draft, Intent, ParagraphReport};
 use hae_diag::{Code, EngineError, Result, Stage};
 use hae_model::{structural_children, Kind, Node, NodeRemap, ParagraphRemap, StructureDelta};
-use hae_xml::{escape_text, XmlDoc};
+use hae_xml::XmlDoc;
 use serde_json::json;
 use std::ops::Range;
 
@@ -88,6 +88,7 @@ fn text_qname(d: &XmlDoc, run: usize) -> String {
 /// run's start tag (attributes verbatim) and either nothing or one `t` in the
 /// run's namespace (design §5.2).
 fn blank_paragraph(d: &XmlDoc, para: usize, text: &str) -> Result<Vec<u8>> {
+    let tabs = crate::text::require_tab_template(d, text)?;
     let tpl = |m: &str| unsupported("paragraph_template_unsupported", m);
     if d.el(para).end.is_none() {
         return Err(tpl("template paragraph is self-closing"));
@@ -125,13 +126,24 @@ fn blank_paragraph(d: &XmlDoc, para: usize, text: &str) -> Result<Vec<u8>> {
             out.extend_from_slice(b"/>");
         } else {
             out.extend_from_slice(
-                format!("><{tq}>{}</{tq}></{}>", escape_text(text), d.el(run).qname).as_bytes(),
+                format!(
+                    "><{tq}>{}</{tq}></{}>",
+                    crate::text::content_xml(text, &tq, tabs.as_ref()),
+                    d.el(run).qname
+                )
+                .as_bytes(),
             );
         }
     } else {
         out.extend_from_slice(&run_start);
         if !text.is_empty() {
-            out.extend_from_slice(format!("<{tq}>{}</{tq}>", escape_text(text)).as_bytes());
+            out.extend_from_slice(
+                format!(
+                    "<{tq}>{}</{tq}>",
+                    crate::text::content_xml(text, &tq, tabs.as_ref())
+                )
+                .as_bytes(),
+            );
         }
         out.extend_from_slice(format!("</{}>", d.el(run).qname).as_bytes());
     }
@@ -264,7 +276,7 @@ pub(crate) fn insert(
     }
     let position = Position::parse(position)?;
     let text = text.unwrap_or("");
-    crate::text::check_new_text(text)?;
+    crate::text::check_new_text_allow_tabs(text)?;
     let node = d.node(target, Some(Kind::Paragraph))?;
     gate(d.doc.paragraph_command_block_reason(command, &node))?;
     let xml = d.doc.doc_of(&node).clone();

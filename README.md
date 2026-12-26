@@ -18,9 +18,9 @@ AI 에이전트와 사람이 같은 명령으로 기존 `.hwpx` 문서를 안전
 - **한컴오피스 없이 동작**:
   한컴오피스·SDK·COM 설치 없이 전 경로가 독립 실행됩니다.
 
-## 2. 할 수 있는 것 (0.4 명령 66개)
+## 2. 할 수 있는 것 (0.4 명령 67개)
 
-단일 레지스트리에 등록된 66개 명령을 모든 인터페이스가 공유합니다([0.3 설계서 §2·§3](docs/superpowers/specs/2026-10-18-hwpx-engine-0.3-design.md)).
+단일 레지스트리에 등록된 67개 명령을 모든 인터페이스가 공유합니다([0.3 설계서 §2·§3](docs/superpowers/specs/2026-10-18-hwpx-engine-0.3-design.md)).
 
 - **조회 (12개)**:
   `document.inspect`(구조 개요·편집 가능 여부), `document.stats`(요소·글자 수 통계), `document.validate`(공개 OWPML 사전 대조 — 알 수 없는 요소·속성, 미해결 참조, 카운트 불일치를 오류·경고·정보로 보고), `element.query`, `element.get`, `section.list`, `style.list`(`header.xml` 스타일·글자/문단 모양·테두리 조회), `note.list`(각주·미주), `link.list`(하이퍼링크), `trackchange.list`(변경 추적 표식·작성자), `bookmark.list`(책갈피), `memo.list`(메모), `document.validate`(OWPML 사전 대조 문서 검사)
@@ -43,7 +43,8 @@ AI 에이전트와 사람이 같은 명령으로 기존 `.hwpx` 문서를 안전
 - **내보내기·저장 (3개)**:
   `document.export`(새 `.hwpx` 저장), `document.exportText`(새 Markdown `.md`·HTML `.html` 파일로 읽기 전용 변환), `project.save`(nodeId·상태를 유지하는 `.hwpwork` 저장)
 - **미리보기 (1개)**:
-  `document.preview`(격리된 외부 `rhwp`로 SVG·PNG 렌더링)
+  `document.preview`(격리된 외부 `rhwp`로 SVG·PNG 렌더링), `document.layoutMap`
+  (같은 렌더러 추정으로 1-based 물리 쪽 ↔ 기존 `nodeId`를 읽기 전용으로 대응)
 - **HWP5 읽기 (1개)**:
   `hwp5.inspect`(구형 `.hwp` 5.0 바이너리의 파일 헤더·구역·문단 텍스트를 열린 문서 없이 읽기 전용 조회)
 - **세션·이력·배치·스키마 제어 (11개)**:
@@ -125,7 +126,7 @@ codex mcp add hwpx-engine \
   표준 입출력 한 줄 JSON 요청·응답 서버입니다.
   단일 요청 1 MiB·응답 4 MiB 상한과 `writerId`·`requestSequence` 순서·재전송 검사를 적용합니다.
 - **MCP (`hae-mcp`)**:
-  stdio JSON-RPC 2.0 서버입니다. 66개 명령을 개별 도구(`text_replace` 등)와 `outputSchema`·4종 annotations로 노출합니다.
+  stdio JSON-RPC 2.0 서버입니다. 67개 명령을 개별 도구(`text_replace` 등)와 `outputSchema`·4종 annotations로 노출합니다.
   세션형 리비전(`2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`)과 요청별 `_meta`·`server/discover`를 사용하는 `2026-07-28` 리비전을 지원합니다.
 
 ## 6. 검증 상태

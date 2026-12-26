@@ -18,6 +18,15 @@ pub const OBJECT_CHAR: char = '\u{FFFC}';
 pub const TEXT_ATTRS: &[&str] = &["charPrIDRef"];
 pub const MAX_TEXT_SPANS: usize = 64;
 
+/// True when `c` extends whatever grapheme precedes it (combining mark, ZWJ,
+/// variation selector, emoji modifier, ...). Inserting text immediately before
+/// such a character would move it onto the inserted text, changing the
+/// paragraph's grapheme clusters even though the codepoint boundary was valid.
+pub fn extends_previous_grapheme(c: char) -> bool {
+    let probe = ['a', c];
+    probe.iter().collect::<String>().graphemes(true).count() == 1
+}
+
 pub fn text_element_supported(doc: &XmlDoc, t: usize) -> bool {
     doc.el(t).attrs.iter().all(|a| {
         a.qname == "xmlns"

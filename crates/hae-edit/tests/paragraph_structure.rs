@@ -159,8 +159,12 @@ fn insert_arguments_are_validated() {
     assert_eq!(e.reason(), Some("count_out_of_range"));
     let e = apply(&d, &[insert(&target, "middle", None, None)]).unwrap_err();
     assert_eq!(e.code(), Code::InvalidRequest);
+    // Literal tabs are supported when the source has a complete native tab
+    // template; this synthetic document has none, so the request fails closed
+    // instead of inventing tab geometry.
     let e = apply(&d, &[insert(&target, "after", Some("a\tb"), None)]).unwrap_err();
-    assert_eq!(e.code(), Code::InvalidRequest);
+    assert_eq!(e.code(), Code::Unsupported);
+    assert_eq!(e.reason(), Some("no_native_tab_template"));
     let e = apply(&d, &[insert(&target, "after", Some("a\u{0}b"), None)]).unwrap_err();
     assert_eq!(e.code(), Code::InvalidRequest);
 }

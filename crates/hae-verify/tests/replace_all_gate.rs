@@ -270,9 +270,11 @@ fn replace_all_composes_with_other_steps_in_order() {
         VerifyOperation::TextReplace {
             entry: SECTION.into(),
             path: vec![0],
-            range: 0..4,
+            range: Some(0..4),
             replacement: "L".into(),
             preserve: false,
+            insert_at: None,
+            controls_placement: Default::default(),
         },
     ];
     gate(&old, &new, &ops).unwrap();

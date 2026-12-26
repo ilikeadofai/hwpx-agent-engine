@@ -7,7 +7,7 @@
 //! planned against the unmodified document and applied in one step, so the
 //! command is atomic by construction (the candidate is dropped on any error).
 
-use crate::text::{check_new_text, plan_replace, Splice};
+use crate::text::{check_new_text, plan_replace, ControlsPlacement, ReplaceSpec, Splice};
 use crate::{Draft, Intent};
 use hae_diag::{Code, Diagnostic, EngineError, Result, Stage};
 use hae_model::para::TextSpan;
@@ -339,7 +339,18 @@ pub(crate) fn text_replace_all(
         let chars: Vec<char> = pl.pt.text.chars().collect();
         let (mut text, mut at) = (String::new(), 0);
         for (m, _) in &pl.chosen {
-            let (splices, diag) = plan_replace(d, &pl.node, &pl.pt, m.clone(), new, false)?;
+            let (splices, diag) = plan_replace(
+                d,
+                &pl.node,
+                &pl.pt,
+                &ReplaceSpec {
+                    cps: m.clone(),
+                    new,
+                    preserve: false,
+                    controls_placement: ControlsPlacement::AfterText,
+                },
+                None,
+            )?;
             by_entry
                 .entry(pl.node.entry.clone())
                 .or_default()

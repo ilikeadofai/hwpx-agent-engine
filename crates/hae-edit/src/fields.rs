@@ -51,9 +51,13 @@ pub(crate) fn set_text(
             d,
             &para,
             &pt,
-            first.cp_start..last.cp_start + last.cp_len,
-            text,
-            false,
+            &crate::text::ReplaceSpec {
+                cps: first.cp_start..last.cp_start + last.cp_len,
+                new: text,
+                preserve: false,
+                controls_placement: crate::text::ControlsPlacement::AfterText,
+            },
+            None,
         )?
     } else if f.text_elements.is_empty() {
         let (run, at) = f.insertion.expect("admitted insertion site");

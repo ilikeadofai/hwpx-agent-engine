@@ -48,6 +48,7 @@ pub use replace_all::{
 };
 pub use section::{resolve_section, Margins, PageNumbering, PageSettings, Visibility};
 pub use table::{CellFormat, CellMargin};
+pub use text::{ControlsPlacement, TextInsertAt, TextPlacement};
 
 /// One edit command (spec §6). Ranges are grapheme-cluster indices.
 #[derive(Debug, Clone)]
@@ -143,9 +144,12 @@ pub enum EditOp {
     },
     TextReplace {
         target: String,
-        range: Range<usize>,
+        /// `None` when `insert_at` addresses a control boundary.
+        range: Option<Range<usize>>,
         text: String,
         preserve: bool,
+        insert_at: Option<TextInsertAt>,
+        controls_placement: ControlsPlacement,
     },
     /// Exact-match replacement over the document or a `scope` subtree.
     TextReplaceAll {
@@ -809,7 +813,19 @@ pub fn apply(doc: &Document, ops: &[EditOp]) -> Result<Applied> {
                 range,
                 text,
                 preserve,
-            } => text::text_replace(&mut d, target, range.clone(), text, *preserve),
+                insert_at,
+                controls_placement,
+            } => text::text_replace(
+                &mut d,
+                target,
+                text::TextReplaceRequest {
+                    range: range.clone(),
+                    insert_at: *insert_at,
+                    new: text,
+                    preserve: *preserve,
+                    controls_placement: *controls_placement,
+                },
+            ),
             EditOp::TextReplaceAll {
                 find,
                 text,

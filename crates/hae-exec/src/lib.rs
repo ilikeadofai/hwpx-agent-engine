@@ -1,11 +1,13 @@
 //! hae-exec: Command registry, session executor, revisions, request ordering, batch, dryRun and history.
 
+mod layout_map;
 mod preview;
 mod queries;
 pub mod registry;
 mod section;
 pub mod session;
 
+pub use layout_map::DocumentLayoutMapParams;
 pub use registry::{
     command_describe, command_list, BatchStepParam, BookmarkListParams, CellSetTextParams,
     CommandBatchParams, CommandCategory, CommandDescribeParams, CommandDescriptor,

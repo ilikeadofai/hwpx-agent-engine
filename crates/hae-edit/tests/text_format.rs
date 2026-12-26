@@ -48,9 +48,11 @@ fn split_run_range_keeps_unselected_bytes_and_first_shape() {
         &d,
         &[EditOp::TextReplace {
             target: id.clone(),
-            range: 1..5,
+            range: Some(1..5),
             text: "X".into(),
             preserve: false,
+            insert_at: None,
+            controls_placement: hae_edit::ControlsPlacement::AfterText,
         }],
     )
     .unwrap();
@@ -70,9 +72,11 @@ fn cdata_text_can_be_partially_replaced_without_losing_neighbors() {
         &d,
         &[EditOp::TextReplace {
             target: id.clone(),
-            range: 4..7,
+            range: Some(4..7),
             text: "]]> &".into(),
             preserve: false,
+            insert_at: None,
+            controls_placement: hae_edit::ControlsPlacement::AfterText,
         }],
     )
     .unwrap();
@@ -88,9 +92,11 @@ fn cache_policy_clears_only_edited_tail_and_preserves_node_ids() {
         &d,
         &[EditOp::TextReplace {
             target: id,
-            range: 0..6,
+            range: Some(0..6),
             text: "changed".into(),
             preserve: false,
+            insert_at: None,
+            controls_placement: hae_edit::ControlsPlacement::AfterText,
         }],
     )
     .unwrap();
@@ -109,15 +115,19 @@ fn invalid_second_batch_step_preserves_original_document() {
         &[
             EditOp::TextReplace {
                 target: id.clone(),
-                range: 0..1,
+                range: Some(0..1),
                 text: "ok".into(),
                 preserve: false,
+                insert_at: None,
+                controls_placement: hae_edit::ControlsPlacement::AfterText,
             },
             EditOp::TextReplace {
                 target: id,
-                range: 0..4,
+                range: Some(0..4),
                 text: "bad".into(),
                 preserve: false,
+                insert_at: None,
+                controls_placement: hae_edit::ControlsPlacement::AfterText,
             },
         ],
     )
@@ -208,7 +218,19 @@ fn object_only_paragraph_can_format_and_insert_at_control_boundaries() {
     let v = serde_json::to_value(d.outline(d.node(&id).unwrap())).unwrap();
     assert_eq!(
         v["edits"]["text.replace"],
-        serde_json::json!({"available":true,"modes":["insert"]})
+        serde_json::json!({
+            "available": true,
+            "modes": ["insert", "insertAt"],
+            "controlAnchors": [
+                {"ordinal":0,"kind":"equation","grapheme":0,"codepoint":0,
+                 "before":{"available":true},"after":{"available":true}},
+                {"ordinal":1,"kind":"equation","grapheme":1,"codepoint":1,
+                 "before":{"available":true},"after":{"available":true}},
+                {"ordinal":2,"kind":"equation","grapheme":2,"codepoint":2,
+                 "before":{"available":true},"after":{"available":true}}
+            ],
+            "controlAnchorsTruncated": false
+        })
     );
     assert_eq!(
         v["edits"]["paragraph.format"],
@@ -259,9 +281,11 @@ fn outline_capabilities_describe_existing_text_and_cell_boundaries() {
         &d,
         &[EditOp::TextReplace {
             target: para(&d, 0),
-            range: 0..4,
+            range: Some(0..4),
             text: "X".into(),
             preserve: false,
+            insert_at: None,
+            controls_placement: hae_edit::ControlsPlacement::AfterText,
         }],
     )
     .unwrap_err();
@@ -289,9 +313,11 @@ fn unsupported_text_attributes_and_grapheme_edges_are_not_advertised() {
             &d,
             &[EditOp::TextReplace {
                 target: id.clone(),
-                range,
+                range: Some(range),
                 text: "X".into(),
                 preserve: false,
+                insert_at: None,
+                controls_placement: hae_edit::ControlsPlacement::AfterText,
             }],
         )
         .unwrap();
@@ -324,7 +350,13 @@ fn readonly_and_locked_nodes_disable_every_advertised_edit() {
         assert_eq!(
             v["edits"][command],
             if command == "text.replace" {
-                serde_json::json!({"available":false,"reason":"document_readonly","modes":[]})
+                serde_json::json!({
+                    "available": false,
+                    "reason": "document_readonly",
+                    "modes": [],
+                    "controlAnchors": [],
+                    "controlAnchorsTruncated": false
+                })
             } else {
                 serde_json::json!({"available":false,"reason":"document_readonly"})
             }
@@ -348,9 +380,11 @@ fn spans_are_bounded_and_diagnostics_use_the_same_bound() {
         &d,
         &[EditOp::TextReplace {
             target: id,
-            range: 0..2,
+            range: Some(0..2),
             text: "X".into(),
             preserve: false,
+            insert_at: None,
+            controls_placement: hae_edit::ControlsPlacement::AfterText,
         }],
     )
     .unwrap_err();
@@ -435,9 +469,11 @@ fn every_advertised_grapheme_subrange_is_supported_by_planner() {
                     &d,
                     &[EditOp::TextReplace {
                         target: id.clone(),
-                        range: start..end,
+                        range: Some(start..end),
                         text: "X".into(),
                         preserve: false,
+                        insert_at: None,
+                        controls_placement: hae_edit::ControlsPlacement::AfterText,
                     }],
                 );
                 if advertised {

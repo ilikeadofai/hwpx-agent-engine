@@ -20,7 +20,7 @@
   "codes": {
     "applied": "변경 적용(revision +1)",
     "UNSUPPORTED": "지원하지 않는 변경·문서 조건. reason 참조",
-    "INVALID_REQUEST": "요청 형식 오류(새 텍스트의 탭·줄바꿈 등)",
+    "INVALID_REQUEST": "요청 형식 오류(새 텍스트의 줄바꿈, beforeText without preserve 등)",
     "INVALID_RANGE": "길이 0 이거나 문단 밖 범위",
     "RANGE_CROSSES_CONTROL": "범위가 탭·줄바꿈·필드·개체 경계를 지남",
     "UNSUPPORTED_CONTENT_IN_RANGE": "범위 안 텍스트 외 자식·해석 불가 속성",
@@ -439,8 +439,8 @@
     "tabs_control.hwpx": {
       "category": "text",
       "expect": "accept",
-      "notes": "탭·줄바꿈(hp:tab·hp:lineBreak), 필드(hp:fieldBegin), 공백(hp:fwSpace)이 텍스트 사이에 있다. 범위가 탭·줄바꿈·필드를 지나면 RANGE_CROSSES_CONTROL, hp:t 안의 fwSpace 같은 다른 자식을 지나면 UNSUPPORTED_CONTENT_IN_RANGE, 새 텍스트에 탭·줄바꿈이 있으면 INVALID_REQUEST.",
-      "bytes": 2389,
+      "notes": "탭·줄바꿈(hp:tab·hp:lineBreak), 필드(hp:fieldBegin), 공백(hp:fwSpace)이 텍스트 사이에 있다. 범위가 탭·줄바꿈·필드를 지나면 RANGE_CROSSES_CONTROL, hp:t 안의 fwSpace 같은 다른 자식을 지나면 UNSUPPORTED_CONTENT_IN_RANGE, 새 텍스트의 탭은 네이티브 hp:tab이 되고 줄바꿈은 INVALID_REQUEST.",
+      "bytes": 2414,
       "structure": {
         "entry": "Contents/section0.xml",
         "paragraphs": [
@@ -523,10 +523,11 @@
             ],
             "text": "X\ty"
           },
-          "expect": "reject",
-          "code": "INVALID_REQUEST",
-          "reason": null,
-          "note": "새 텍스트에 탭."
+          "expect": "applied",
+          "sourceText": "a\tb\nc",
+          "resultText": "X\ty\tb\nc",
+          "diagnostics": [],
+          "note": "새 텍스트의 탭은 네이티브 hp:tab이 된다."
         },
         {
           "op": "text.replace",
@@ -971,9 +972,9 @@
             ]
           },
           "expect": "applied",
+          "sourceText": "문단1\n문단2",
           "resultText": "첫째 변경\n둘째 변경",
-          "diagnostics": [],
-          "sourceText": "문단1\n문단2"
+          "diagnostics": []
         }
       ]
     },

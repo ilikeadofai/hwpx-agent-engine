@@ -1,0 +1,45 @@
+{
+  "base": {
+    "path": "tests/fixtures/adversarial/valid_base.hwpx",
+    "sha256": "dae21f6a4e7cc7a78954e056f671bd245f6f7c5d3e6898ff3687ec62732d34d2"
+  },
+  "entries": {
+    "Contents/content.hpf": {
+      "bytes": 561,
+      "sha256": "8658f7939c702c246d332d713c77a09ced9165c94af864432abee19194a73750"
+    },
+    "Contents/header.xml": {
+      "bytes": 5965,
+      "sha256": "783cb167d150eae837a7d44cd3c69bb1143e64d67d1e8b07affdecafbfd2e5ba"
+    },
+    "Contents/section0.xml": {
+      "bytes": 2689,
+      "sha256": "10dbf660a34dfd6dc727870bb56507694dc04f06a76d50169ba38a61a9391868"
+    },
+    "META-INF/container.xml": {
+      "bytes": 321,
+      "sha256": "4cab4397decfaafdd048365a6155852f97aaa1623407d00dde0150bf135dcada"
+    },
+    "mimetype": {
+      "bytes": 19,
+      "sha256": "5ab5230b5af04f78947736bf8dd1a269aa684e234f7f4a392efb85289d1655c2"
+    }
+  },
+  "generator": "gen_tab_controls.py",
+  "header_source": {
+    "edit": "inserted hh:tabProperties itemCnt=1 with hh:tabPr id=0",
+    "header_entry_sha256": "df8bbd381d3bbecfc8dcdac50ef93df565ef6255790613593e2c39c6b5281135",
+    "path": "tests/fixtures/editing/fields.hwpx",
+    "sha256": "054206f541f390e0301261934adf2734c8768f13d448b2226d9579fc28a94495"
+  },
+  "package": {
+    "bytes": 2672,
+    "sha256": "4c7fae16e44572d3876ae4743e76a928588725add9a98a4a2371318d8b32d11d"
+  },
+  "tab_attributes": {
+    "leader": "3",
+    "provenance": "public corpus sample shape cited in tab-control-independent-review-r1; copied, not synthesized",
+    "type": "2",
+    "width": "17283"
+  }
+}

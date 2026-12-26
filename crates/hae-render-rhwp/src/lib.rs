@@ -36,6 +36,7 @@
 pub mod discovery;
 pub mod equation_measure;
 pub mod fonts;
+pub mod layout_map;
 pub mod pages;
 pub mod png;
 pub mod sandbox;
@@ -52,7 +53,9 @@ use fonts::{referenced_families, FontFile, FontSet};
 use hae_diag::{Code, Diagnostic, EngineError, Limits, Result, Stage};
 use hae_model::Document;
 use hae_package::sha256_hex;
-pub use pages::{join_pages, PageInfo, PageStatus};
+pub use pages::{
+    join_pages, NodeEvidence, PageInfo, PageStatus, ParagraphEvidence, RenderEvidence,
+};
 use png::PngOptions;
 pub use sandbox::CancelToken;
 use sandbox::{ProcOutput, RunError, RunLimits, Sandbox, TempDir};
@@ -409,6 +412,39 @@ pub struct PreviewOutput {
     pub render_millis: u128,
 }
 
+/// [`RhwpAdapter::layout_snapshot`] result: the validated page join plus the
+/// raw `dump-pages` document and the identity that binds both to their inputs.
+#[derive(Debug, Clone)]
+pub struct LayoutSnapshot {
+    pub info: PageInfo,
+    /// The parsed `dump-pages --json` output `info` was joined with.
+    pub dump: Value,
+    pub identity: layout_map::LayoutIdentity,
+}
+
+/// Source of a layout snapshot. Production uses [`RhwpAdapter`]; the executor
+/// accepts this narrow interface so command/cursor/paging tests can run
+/// without bwrap or a renderer binary.
+pub trait LayoutSnapshotSource: Send + Sync {
+    fn layout_snapshot_with_budget(
+        &self,
+        doc: &Document,
+        cancel: Option<&CancelToken>,
+        remaining_memory: u64,
+    ) -> Result<LayoutSnapshot>;
+}
+
+impl LayoutSnapshotSource for RhwpAdapter {
+    fn layout_snapshot_with_budget(
+        &self,
+        doc: &Document,
+        cancel: Option<&CancelToken>,
+        remaining_memory: u64,
+    ) -> Result<LayoutSnapshot> {
+        RhwpAdapter::layout_snapshot_with_budget(self, doc, cancel, remaining_memory)
+    }
+}
+
 /// Explicit allocation accounting. Parser multipliers reserve workspace before
 /// parsing; they are deliberately not advertised as a process RSS guarantee.
 struct MemoryBudget {
@@ -521,18 +557,30 @@ impl RhwpAdapter {
             }
         }
         st.fonts = None;
-        // Reserve before hashing/loading, then retain the actual bounded charge.
-        let allowance = budget.remaining;
-        budget.reserve(allowance)?;
-        let f = Arc::new(
-            FontSet::scan_with_budget(
-                &self.cfg.font_dir,
-                allowance.saturating_sub(1024 * 1024) / 4,
+        // Charge the scan's real upper bound to the caller's budget before
+        // reading any font payload. The payload limit is one quarter of that
+        // reservation because the retained `FontSet` accounts four times the
+        // bytes (payload + database/parser/workspace). The reservation is
+        // released on every failure path, so a failed scan cannot consume the
+        // layout budget or leave a fake fixed 1 MiB charge behind.
+        let scan_limit = budget
+            .remaining
+            .saturating_sub(1024 * 1024)
+            .saturating_div(4)
+            .min(fonts::MAX_FONT_BYTES);
+        if scan_limit == 0 {
+            return Err(EngineError::new(
+                Code::ResourceLimit,
+                Stage::Render,
+                "no memory remains for the bounded font scan",
             )
-            .map_err(|e| self.font_scan_error(&e))?,
-        );
+            .with_reason("font_scan_memory_limit"));
+        }
+        budget.reserve(scan_limit)?;
+        let scanned = FontSet::scan_with_budget(&self.cfg.font_dir, scan_limit);
+        budget.release(scan_limit);
+        let f = Arc::new(scanned.map_err(|e| self.font_scan_error(&e))?);
         let charge = f.memory_reservation();
-        budget.release(allowance);
         budget.reserve(charge)?;
         st.fonts = Some(f.clone());
         Ok(f)
@@ -1203,14 +1251,68 @@ impl RhwpAdapter {
     /// Page numbers for the document's nodes (spec §7), computed from the
     /// document's current snapshot. Pages are `renderer-estimated`.
     pub fn page_info(&self, doc: &Document, cancel: Option<&CancelToken>) -> Result<PageInfo> {
+        Ok(self.layout_snapshot(doc, cancel)?.info)
+    }
+
+    /// [`Self::page_info`] plus the `dump-pages` document and the
+    /// [`layout_map::LayoutIdentity`] of exactly this run (input bytes, staged
+    /// renderer hash, `--version`, commit, font-set hash). Read-only; the same
+    /// sandbox, budget and tree-inventory rules as `page_info`.
+    pub fn layout_snapshot(
+        &self,
+        doc: &Document,
+        cancel: Option<&CancelToken>,
+    ) -> Result<LayoutSnapshot> {
+        self.layout_snapshot_with_budget(doc, cancel, self.cfg.limits.max_session_memory)
+    }
+
+    /// [`Self::layout_snapshot`] with an explicit remaining session allowance.
+    /// The executor passes what is left after the open document, history and
+    /// snapshots are charged, so a layout-only query cannot spend more than a
+    /// preview may. It also reuses this adapter's verified sandbox and retained
+    /// font snapshot instead of constructing a fresh scoped adapter per call.
+    pub fn layout_snapshot_with_budget(
+        &self,
+        doc: &Document,
+        cancel: Option<&CancelToken>,
+        remaining_memory: u64,
+    ) -> Result<LayoutSnapshot> {
         let runner = self.runner()?;
         let deadline = Instant::now() + Duration::from_secs(self.cfg.limits.renderer_timeout_secs);
         let mut budget = MemoryBudget {
-            remaining: self.cfg.limits.max_session_memory,
+            remaining: remaining_memory,
         };
         budget.reserve(1024 * 1024 + doc.state.total_bytes().saturating_mul(2))?;
         let hwpx = doc.to_hwpx()?;
         let st = self.stage(&hwpx)?;
+        let version_out = self.preview_run(
+            &runner,
+            &st,
+            &["/in/rhwp", "--version"],
+            cancel,
+            &budget,
+            deadline,
+        )?;
+        let version = String::from_utf8_lossy(&version_out.stdout)
+            .trim()
+            .to_string();
+        if !version.starts_with("rhwp") || version.len() > 200 || version.contains('\n') {
+            return Err(unavailable(
+                "invalid_output",
+                "unrecognised renderer version output",
+            ));
+        }
+        drop(version_out);
+        // The retained font set is charged to the real layout budget, not a
+        // separate pretend allowance. `fonts_with_budget` reserves the bounded
+        // scan upper bound before reading payloads and releases it on every
+        // exit; `FontSet::memory_reservation` then charges the retained copy.
+        // An unreadable font directory leaves `fonts_hash` empty (identity
+        // says so) but does not make a layout-only query impossible.
+        let fonts_hash = match self.fonts_with_budget(&mut budget) {
+            Ok(f) => Some(f.hash.clone()),
+            Err(_) => None,
+        };
         let dump_out = self.preview_run(
             &runner,
             &st,
@@ -1262,11 +1364,27 @@ impl RhwpAdapter {
                     .map_err(|e| unavailable("invalid_output", format!("{name}: {e}")))?,
             );
         }
-        budget.reserve(doc.nodes.len() as u64 * 512 + doc.state.total_bytes().saturating_mul(2))?;
+        budget.reserve(
+            doc.nodes.len() as u64 * 1024
+                + doc.state.total_bytes().saturating_mul(2)
+                + dump.as_object().map_or(0, |_| 64 * 1024),
+        )?;
         if cancel.is_some_and(CancelToken::is_cancelled) {
             return Err(run_error(RunError::Cancelled));
         }
-        Ok(join_pages(doc, &trees, &dump))
+        let info = join_pages(doc, &trees, &dump);
+        Ok(LayoutSnapshot {
+            info,
+            dump,
+            identity: layout_map::LayoutIdentity {
+                map_version: layout_map::MAP_VERSION,
+                input_sha256: st.input_sha256.clone(),
+                renderer_sha256: st.rhwp_sha256.clone(),
+                renderer_version: version,
+                renderer_commit: self.cfg.renderer_commit.clone(),
+                fonts_hash,
+            },
+        })
     }
 
     /// Measure the renderer-natural HWPUNIT box of one bounded equation script
@@ -1771,6 +1889,23 @@ fn layout_notes(stderr: &str) -> Vec<RenderNote> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_font_scan_releases_the_charged_workspace() {
+        let adapter = RhwpAdapter::new(AdapterConfig::new(
+            "/nonexistent/rhwp",
+            "/nonexistent/fonts",
+        ));
+        let mut budget = MemoryBudget {
+            remaining: 8 * 1024 * 1024,
+        };
+        let before = budget.remaining;
+        assert!(adapter.fonts_with_budget(&mut budget).is_err());
+        assert_eq!(
+            budget.remaining, before,
+            "failed scan must release its charge"
+        );
+    }
 
     #[test]
     fn layout_lines_become_notes_with_one_based_pages() {

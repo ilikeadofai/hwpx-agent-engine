@@ -92,9 +92,75 @@ fn text_tag(d: &XmlDoc, run: usize) -> String {
     }
 }
 
+/// Complete native tab attributes copied from the pre-edit source.
+#[derive(Debug, Clone)]
+struct TabShape {
+    width: String,
+    leader: String,
+    tab_type: String,
+}
+
+impl TabShape {
+    fn find(doc: &XmlDoc) -> Option<TabShape> {
+        doc.iter().find_map(|(_, e)| {
+            if !hp(e, "tab") {
+                return None;
+            }
+            Some(TabShape {
+                width: e.attr_value("width")?.to_string(),
+                leader: e.attr_value("leader")?.to_string(),
+                tab_type: e.attr_value("type")?.to_string(),
+            })
+        })
+    }
+
+    fn element(&self, qname: &str) -> String {
+        format!(
+            "<{qname} width=\"{}\" leader=\"{}\" type=\"{}\"/>",
+            hae_xml::escape_attr(&self.width),
+            hae_xml::escape_attr(&self.leader),
+            hae_xml::escape_attr(&self.tab_type)
+        )
+    }
+}
+
+fn require_tab_shape(doc: &XmlDoc, text: &str) -> Result<Option<TabShape>> {
+    if !text.contains('\t') {
+        return Ok(None);
+    }
+    TabShape::find(doc).map(Some).ok_or_else(|| {
+        unsupported("no complete native hp:tab (width/leader/type) exists as a template")
+            .with_reason("no_native_tab_template")
+    })
+}
+
+/// Mixed content for a new paragraph text element: literal tabs become native
+/// tab elements in the same namespace as the text element.
+fn mixed(tag: &str, text: &str, shape: Option<&TabShape>) -> String {
+    let prefix = tag.split_once(':').map_or("", |(p, _)| p);
+    let tab = if prefix.is_empty() {
+        "tab".to_string()
+    } else {
+        format!("{prefix}:tab")
+    };
+    let mut out = String::new();
+    for (i, part) in text.split('\t').enumerate() {
+        if i > 0 {
+            out.push_str(
+                &shape
+                    .expect("tab shape checked before planning")
+                    .element(&tab),
+            );
+        }
+        out.push_str(&escape_text(part));
+    }
+    out
+}
+
 /// New paragraph bytes: target start tag without `id`, first run start tag
 /// verbatim, and nothing or one `t` in the run's namespace (design §5.2).
 fn blank(d: &XmlDoc, p: usize, text: &str) -> Result<Vec<u8>> {
+    let shape = require_tab_shape(d, text)?;
     if d.el(p).end.is_none() {
         return Err(unsupported("template paragraph is self-closing"));
     }
@@ -132,7 +198,7 @@ fn blank(d: &XmlDoc, p: usize, text: &str) -> Result<Vec<u8>> {
             out.extend_from_slice(
                 format!(
                     "><{tag}>{}</{tag}></{}>",
-                    escape_text(text),
+                    mixed(&tag, text, shape.as_ref()),
                     d.el(run).qname
                 )
                 .as_bytes(),
@@ -141,7 +207,9 @@ fn blank(d: &XmlDoc, p: usize, text: &str) -> Result<Vec<u8>> {
     } else {
         out.extend_from_slice(&run_start);
         if !text.is_empty() {
-            out.extend_from_slice(format!("<{tag}>{}</{tag}>", escape_text(text)).as_bytes());
+            out.extend_from_slice(
+                format!("<{tag}>{}</{tag}>", mixed(&tag, text, shape.as_ref())).as_bytes(),
+            );
         }
         out.extend_from_slice(format!("</{}>", d.el(run).qname).as_bytes());
     }
@@ -150,8 +218,8 @@ fn blank(d: &XmlDoc, p: usize, text: &str) -> Result<Vec<u8>> {
 }
 
 fn check_text(text: &str) -> Result<()> {
-    if text.contains(['\t', '\n', '\r']) {
-        return Err(fail("new paragraph text must not contain tabs or breaks"));
+    if text.contains(['\n', '\r']) {
+        return Err(fail("new paragraph text must not contain line breaks"));
     }
     if let Some(c) = text.chars().find(|&c| !is_xml_char(c)) {
         return Err(fail(format!(
