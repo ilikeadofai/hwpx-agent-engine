@@ -1,10 +1,10 @@
 //! Source-addressed fields. Markers remain opaque, paired within one paragraph flow.
-use crate::{is_hp, Document, Kind};
+use crate::{is_hp, Document, Kind, Node};
 use hae_diag::{Code, EngineError, Result, Stage};
 use hae_xml::{Item, XmlDoc};
 use schemars::JsonSchema;
 use serde::Serialize;
-use std::ops::Range;
+use std::{collections::HashMap, ops::Range};
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -48,6 +48,57 @@ fn flow(x: &XmlDoc, i: usize) -> Option<usize> {
     paragraph(x, i).and_then(|p| x.el(p).parent)
 }
 
+/// The field markers of one section, grouped by the paragraph sequence they
+/// are in, so that listing many fields does not compare each with all others.
+struct Markers<'a> {
+    /// Per begin marker, in document order.
+    flows: Vec<Option<usize>>,
+    /// Per begin marker: how far the fields that begin before it reach.
+    reach: Vec<Option<usize>>,
+    /// How many markers of a sequence begin a field with this id.
+    begins: HashMap<(Option<usize>, Option<&'a str>), usize>,
+    /// End markers by the id they close, in document order.
+    ends: HashMap<(Option<usize>, Option<&'a str>), Vec<usize>>,
+    /// Begin and end markers of a sequence, in document order.
+    all: HashMap<Option<usize>, [Vec<usize>; 2]>,
+}
+impl<'a> Markers<'a> {
+    fn new(x: &'a XmlDoc, begins: &[usize], ends: &[usize]) -> Self {
+        let mut m = Self {
+            flows: begins.iter().map(|&i| flow(x, i)).collect(),
+            reach: Vec::new(),
+            begins: HashMap::new(),
+            ends: HashMap::new(),
+            all: HashMap::new(),
+        };
+        for &i in ends {
+            let stream = flow(x, i);
+            let key = (stream, x.el(i).attr_value("beginIDRef"));
+            m.ends.entry(key).or_default().push(i);
+            m.all.entry(stream).or_default()[1].push(i);
+        }
+        let mut furthest: HashMap<Option<usize>, Option<usize>> = HashMap::new();
+        for (&i, &stream) in begins.iter().zip(&m.flows) {
+            let key = (stream, x.el(i).attr_value("id"));
+            *m.begins.entry(key).or_default() += 1;
+            m.all.entry(stream).or_default()[0].push(i);
+            let reach = furthest.entry(stream).or_default();
+            m.reach.push(*reach);
+            let last = m.ends.get(&key).and_then(|e| e.last());
+            *reach = (*reach).max(last.map(|&e| x.el(e).start.start));
+        }
+        m
+    }
+    /// Whether a begin (or end) marker of the sequence starts inside `value`.
+    fn within(&self, x: &XmlDoc, stream: Option<usize>, value: &Range<usize>, begin: bool) -> bool {
+        let marks = &self.all[&stream][usize::from(!begin)];
+        let next = marks.partition_point(|&i| x.el(i).start.start < value.start);
+        marks
+            .get(next)
+            .is_some_and(|&i| x.el(i).start.start < value.end)
+    }
+}
+
 impl Document {
     pub fn fields(&self, scope: Option<&str>) -> Result<Vec<FieldInfo>> {
         if let Some(id) = scope {
@@ -76,53 +127,46 @@ impl Document {
                 .filter(|(i, _)| hp(x, *i, "fieldEnd"))
                 .map(|(i, _)| i)
                 .collect();
-            for &begin in &begins {
+            let marks = Markers::new(x, &begins, &ends);
+            let mut by_flow: HashMap<Option<usize>, Vec<&Node>> = HashMap::new();
+            let mut nodes: HashMap<usize, &Node> = HashMap::new();
+            for n in self.nodes.iter().filter(|n| n.entry == *entry) {
+                nodes.insert(n.el, n);
+                if n.kind == Kind::Paragraph {
+                    by_flow.entry(x.el(n.el).parent).or_default().push(n);
+                }
+            }
+            for (order, &begin) in begins.iter().enumerate() {
                 let Some(p) = paragraph(x, begin) else {
                     continue;
                 };
-                let Some(node) = self.nodes.iter().find(|n| n.entry == *entry && n.el == p) else {
+                let Some(&node) = nodes.get(&p) else {
                     continue;
                 };
                 let e = x.el(begin);
                 let id = e.attr_value("id");
-                let matching: Vec<_> = ends
-                    .iter()
-                    .copied()
-                    .filter(|&i| {
-                        id.is_some()
-                            && x.el(i).attr_value("beginIDRef") == id
-                            && flow(x, i) == flow(x, begin)
-                    })
-                    .collect();
+                let stream = marks.flows[order];
+                let none = Vec::new();
+                let matching = match id {
+                    Some(_) => marks.ends.get(&(stream, id)).unwrap_or(&none),
+                    None => &none,
+                };
                 let end = matching.first().copied();
                 let paired = matching.len() == 1
                     && end.is_some_and(|i| x.el(i).start.start >= e.outer().end)
-                    && begins
-                        .iter()
-                        .filter(|&&i| {
-                            flow(x, i) == flow(x, begin) && x.el(i).attr_value("id") == id
-                        })
-                        .count()
-                        == 1;
+                    && marks.begins[&(stream, id)] == 1;
                 let value = e.outer().end
                     ..end
                         .filter(|_| paired)
                         .map_or(e.outer().end, |i| x.el(i).start.start);
-                let mut paras: Vec<_> = self
-                    .nodes
-                    .iter()
-                    .filter(|n| {
-                        n.entry == *entry
-                            && n.kind == Kind::Paragraph
-                            && x.el(n.el).parent == flow(x, begin)
-                            && x.el(n.el).outer().end > e.start.start
-                            && x.el(n.el).start.start
-                                <= end
-                                    .filter(|_| paired)
-                                    .map_or(e.start.start, |i| x.el(i).start.start)
-                    })
-                    .collect();
-                paras.sort_by_key(|n| x.el(n.el).start.start);
+                // Paragraphs of one flow follow each other without overlap.
+                let siblings = by_flow.get(&stream).map_or(&[][..], Vec::as_slice);
+                let last = end
+                    .filter(|_| paired)
+                    .map_or(e.start.start, |i| x.el(i).start.start);
+                let from = siblings.partition_point(|n| x.el(n.el).outer().end <= e.start.start);
+                let to = siblings.partition_point(|n| x.el(n.el).start.start <= last);
+                let paras = &siblings[from..to.max(from)];
                 if let Some(s) = scope {
                     if !paras.iter().any(|n| n.id == s || self.is_descendant(n, s)) {
                         continue;
@@ -130,67 +174,68 @@ impl Document {
                 }
                 let multi = paras.len() > 1;
                 let nested = paired
-                    && begins.iter().copied().any(|b| {
-                        b != begin && flow(x, b) == flow(x, begin) && {
-                            let pos = x.el(b).start.start;
-                            let within = value.contains(&pos);
-                            let enclosing = pos < e.start.start
-                                && ends.iter().any(|&en| {
-                                    x.el(en).attr_value("beginIDRef") == x.el(b).attr_value("id")
-                                        && flow(x, en) == flow(x, b)
-                                        && x.el(en).start.start > e.start.start
-                                });
-                            within || enclosing
-                        }
-                    });
-                let crossing = paired
-                    && ends.iter().any(|&i| {
-                        flow(x, i) == flow(x, begin) && value.contains(&x.el(i).start.start)
-                    });
+                    && (marks.within(x, stream, &value, true)
+                        || marks.reach[order] > Some(e.start.start));
+                let crossing = paired && marks.within(x, stream, &value, false);
+                // Elements that start inside the value; only ancestors of the
+                // marker reach into it from before.
+                let start_of = |i: usize| x.el(i).start.start;
+                let first = x
+                    .elements()
+                    .partition_point(|el| el.start.start < value.start);
+                let inside =
+                    || (first..x.elements().len()).take_while(|&i| start_of(i) < value.end);
                 let mut texts = vec![];
                 let mut text = String::new();
-                for (j, para) in paras.iter().enumerate() {
-                    if j > 0 {
-                        text.push('\n');
-                    }
-                    for (i, t) in x.iter().filter(|(i, t)| {
-                        hp(x, *i, "t")
-                            && paragraph(x, *i) == Some(para.el)
-                            && value.start <= t.start.start
-                            && t.outer().end <= value.end
-                    }) {
-                        texts.push(i);
-                        for item in &t.items {
-                            if let Some(v) = item.text() {
-                                text.push_str(v)
-                            } else if let Item::Element(c) = item {
-                                match x.el(*c).local.as_str() {
-                                    "tab" => text.push('\t'),
-                                    "lineBreak" => text.push('\n'),
-                                    _ => text.push('\u{fffc}'),
-                                }
+                let mut line = 0;
+                for i in inside().filter(|&i| hp(x, i, "t") && x.el(i).outer().end <= value.end) {
+                    let Some(owner) = paragraph(x, i) else {
+                        continue;
+                    };
+                    let Ok(at) = paras.binary_search_by_key(&owner, |n| n.el) else {
+                        continue;
+                    };
+                    text.extend(std::iter::repeat_n('\n', at - line));
+                    line = at;
+                    texts.push(i);
+                    for item in &x.el(i).items {
+                        if let Some(v) = item.text() {
+                            text.push_str(v)
+                        } else if let Item::Element(c) = item {
+                            match x.el(*c).local.as_str() {
+                                "tab" => text.push('\t'),
+                                "lineBreak" => text.push('\n'),
+                                _ => text.push('\u{fffc}'),
                             }
                         }
                     }
                 }
-                let lexical = x.iter().any(|(_, el)| {
-                    el.items.iter().any(|item| {
-                        item.raw()
-                            .is_some_and(|r| r.start >= value.start && r.end <= value.end)
-                            && matches!(item, Item::CData { .. } | Item::Comment(_) | Item::Pi(_))
+                text.extend(std::iter::repeat_n('\n', paras.len().max(1) - 1 - line));
+                // Character data of the value and the element it belongs to.
+                let data = || {
+                    x.ancestors(begin).chain(inside()).flat_map(|i| {
+                        let items = &x.el(i).items;
+                        let start = |item: &Item| match item {
+                            Item::Element(c) => start_of(*c),
+                            other => other.raw().map_or(0, |r| r.start),
+                        };
+                        let from = items.partition_point(|item| start(item) < value.start);
+                        items[from..]
+                            .iter()
+                            .take_while(move |item| start(item) < value.end)
+                            .filter(|item| item.raw().is_some_and(|r| r.end <= value.end))
+                            .map(move |item| (i, item))
                     })
+                };
+                let lexical = data().any(|(_, item)| {
+                    matches!(item, Item::CData { .. } | Item::Comment(_) | Item::Pi(_))
                 });
-                let direct_payload = x.iter().any(|(i, el)| {
-                    !hp(x, i, "t")
-                        && el.items.iter().any(|v| {
-                            v.raw()
-                                .is_some_and(|r| r.start >= value.start && r.end <= value.end)
-                                && v.text().is_some_and(|s| !s.trim().is_empty())
-                        })
+                let direct_payload = data().any(|(i, item)| {
+                    !hp(x, i, "t") && item.text().is_some_and(|s| !s.trim().is_empty())
                 });
-                let opaque = x.iter().any(|(i, el)| {
-                    value.start <= el.start.start
-                        && el.outer().end <= value.end
+                let opaque = inside().any(|i| {
+                    let el = x.el(i);
+                    el.outer().end <= value.end
                         && !(is_hp(el.ns.as_deref())
                             && matches!(el.local.as_str(), "p" | "run" | "t"))
                         && !hp(x, i, "linesegarray")
