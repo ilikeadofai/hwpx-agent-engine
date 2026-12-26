@@ -22,6 +22,9 @@ pub enum ResourceKind {
     ParaPr,
     #[serde(rename = "borderFill")]
     BorderFill,
+    /// Font faces, one item per face name; listed only when asked for.
+    #[serde(rename = "fontFace")]
+    FontFace,
 }
 impl ResourceKind {
     fn from_local(local: &str) -> Option<Self> {
@@ -86,7 +89,7 @@ pub struct UnresolvedReference {
 #[serde(rename_all = "camelCase")]
 pub struct StyleInventory {
     pub items: Vec<StyleResource>,
-    /// Across all four kinds, regardless of the page/kind filter.
+    /// Across the four kinds referenced by ID attributes, regardless of the page/kind filter.
     pub unresolved_reference_count: usize,
     pub unresolved_body_reference_count: usize,
     /// First 20 occurrences, body sections first (spine order), then other XML.
@@ -184,6 +187,83 @@ pub struct PictureView {
 pub struct EffectElement {
     pub element: String,
     pub attributes: Attributes,
+}
+
+/// One face name and every language list that defines it, in header order.
+#[derive(Debug, Clone)]
+pub struct FontFace {
+    pub face: String,
+    pub definitions: Vec<FontReference>,
+}
+
+/// Faces of the seven OWPML language lists. A language repeated in
+/// `definitions` means that list defines the face more than once.
+pub fn font_faces(header: &XmlDoc) -> Vec<FontFace> {
+    let mut faces: Vec<FontFace> = Vec::new();
+    let mut index: BTreeMap<String, usize> = BTreeMap::new();
+    for (_, list) in header.iter().filter(|(_, e)| e.is(NS_HH, "fontface")) {
+        let Some(lang @ ("HANGUL" | "LATIN" | "HANJA" | "JAPANESE" | "OTHER" | "SYMBOL" | "USER")) =
+            list.attr_value("lang")
+        else {
+            continue;
+        };
+        for font in list.children.iter().map(|&c| header.el(c)) {
+            let (true, Some(id), Some(face)) = (
+                font.is(NS_HH, "font"),
+                font.attr_value("id"),
+                font.attr_value("face").filter(|f| !f.is_empty()),
+            ) else {
+                continue;
+            };
+            let at = *index.entry(face.into()).or_insert_with(|| {
+                faces.push(FontFace {
+                    face: face.into(),
+                    definitions: Vec::new(),
+                });
+                faces.len() - 1
+            });
+            faces[at].definitions.push(FontReference {
+                language: lang.to_ascii_lowercase(),
+                id: id.into(),
+                face: Some(face.into()),
+            });
+        }
+    }
+    faces
+}
+
+/// `useCount` is the number of `fontRef` language attributes naming the face.
+fn font_items(header: &XmlDoc) -> Vec<StyleResource> {
+    let mut uses: BTreeMap<(&str, &str), usize> = BTreeMap::new();
+    for (_, e) in header.iter().filter(|(_, e)| e.is(NS_HH, "fontRef")) {
+        for a in e.attrs.iter().filter(|a| a.ns.is_none()) {
+            *uses.entry((&a.local, &a.value)).or_default() += 1;
+        }
+    }
+    font_faces(header)
+        .into_iter()
+        .map(|f| {
+            let use_count = f
+                .definitions
+                .iter()
+                .filter_map(|r| uses.get(&(r.language.as_str(), r.id.as_str())))
+                .sum();
+            StyleResource {
+                kind: ResourceKind::FontFace,
+                id: None,
+                use_count,
+                body_reference_count: 0,
+                other_reference_count: use_count,
+                attributes: BTreeMap::from([("face".to_string(), f.face)]),
+                fonts: f.definitions,
+                bold: None,
+                italic: None,
+                alignments: Vec::new(),
+                line_spacings: Vec::new(),
+                borders: BTreeMap::new(),
+            }
+        })
+        .collect()
 }
 
 fn attrs(e: &Element) -> Attributes {
@@ -331,7 +411,7 @@ impl Document {
                 }
             }
         }
-        let items = definitions
+        let mut items: Vec<_> = definitions
             .into_iter()
             .filter(|(k, _, _)| kind.is_none_or(|filter| filter == *k))
             .map(|(k, index, e)| {
@@ -397,6 +477,9 @@ impl Document {
                 }
             })
             .collect();
+        if let (Some(ResourceKind::FontFace), Some(h)) = (kind, header) {
+            items = font_items(h);
+        }
         StyleInventory {
             items,
             unresolved_reference_count,
