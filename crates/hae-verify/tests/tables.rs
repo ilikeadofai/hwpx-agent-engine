@@ -325,3 +325,51 @@ fn native_layout_height_independent_candidates_and_tampering() {
         }
     }
 }
+
+#[test]
+fn format_changes_the_vertical_position_only_as_requested() {
+    let (archive, state, op) = candidate("cell.setFormat");
+    let with = |align: Option<&str>| -> VerifyOperation {
+        let mut op = serde_json::to_value(&op).unwrap();
+        if let Some(align) = align {
+            op["format"]["verticalAlign"] = json!(align);
+        }
+        serde_json::from_value(op).unwrap()
+    };
+    let d = parse(state.get(SECTION).unwrap());
+    let tables: Vec<_> = d.iter().filter(|(_, e)| e.is(NS_HP, "tbl")).collect();
+    let list = |cell: usize| {
+        let cells = d.descendants(tables[1].0).filter(|&i| hp(&d, i, "tc"));
+        children(&d, cells.collect::<Vec<_>>()[cell], "subList")[0]
+    };
+    let before = d.el(list(0)).attr_value("vertAlign").unwrap();
+    let (asked, other) = match before {
+        "BOTTOM" => ("CENTER", "TOP"),
+        "CENTER" => ("BOTTOM", "TOP"),
+        _ => ("CENTER", "BOTTOM"),
+    };
+    let check = |changes: &[(usize, &str)], op: VerifyOperation| {
+        let mut cuts = vec![];
+        for &(cell, align) in changes {
+            attr(&d, list(cell), "vertAlign", align, &mut cuts);
+        }
+        let mut state = state.clone();
+        let new = d.splice(cuts, Default::default()).unwrap();
+        state.set(SECTION, new.bytes().clone());
+        verify_archive(&archive, &zip(&archive, &state), &[op], &Limits::default()).map(|_| ())
+    };
+    check(&[(0, asked)], with(Some(asked))).unwrap();
+    for (changes, op, why) in [
+        (vec![], with(Some(asked)), "not written"),
+        (vec![(0, other)], with(Some(asked)), "another position"),
+        (vec![(0, asked)], with(None), "not asked for"),
+        (
+            vec![(0, asked), (1, asked)],
+            with(Some(asked)),
+            "second cell",
+        ),
+    ] {
+        let e = check(&changes, op).expect_err(why);
+        assert_eq!(e.code(), Code::VerifyFailed, "{why}");
+    }
+}

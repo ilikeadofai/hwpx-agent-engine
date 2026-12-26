@@ -306,3 +306,34 @@ fn table_insert_out_of_target_or_foreign_element_is_rejected() {
     );
     reject(&bytes, &extra, table_op(a.path));
 }
+
+#[test]
+fn table_insert_writes_the_requested_vertical_position_only() {
+    let bytes = alternate(&base());
+    let section = section_of(&bytes);
+    let a = anchor(&section);
+    let table = one_cell_table("hpx", "", 1, 3);
+    let place = |table: &str| {
+        let carrier = a.without_id.replace(&a.text_el, table);
+        insert_at(&section, a.outer_end, &carrier)
+    };
+    // The cell's list, not the table's own position.
+    let cell = |align: &str| {
+        let list = "lineWrap=\"BREAK\" vertAlign=";
+        table.replace(&format!("{list}\"TOP\""), &format!("{list}\"{align}\""))
+    };
+    let op = |align: Option<hae_verify::VerticalAlign>| {
+        let mut op = table_op(a.path.clone());
+        if let VerifyOperation::TableInsert { style, .. } = &mut op {
+            style.vertical_align = align;
+        }
+        op
+    };
+    let center = Some(hae_verify::VerticalAlign::Center);
+    accept(&bytes, &place(&cell("CENTER")), op(center));
+    accept(&bytes, &place(&table), op(None));
+    for wrong in ["TOP", "BOTTOM"] {
+        reject(&bytes, &place(&cell(wrong)), op(center));
+    }
+    reject(&bytes, &place(&cell("CENTER")), op(None));
+}
