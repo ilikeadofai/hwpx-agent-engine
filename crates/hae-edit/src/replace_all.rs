@@ -339,7 +339,7 @@ pub(crate) fn text_replace_all(
         let chars: Vec<char> = pl.pt.text.chars().collect();
         let (mut text, mut at) = (String::new(), 0);
         for (m, _) in &pl.chosen {
-            let (splices, diag) = plan_replace(
+            let (splices, diag, _) = plan_replace(
                 d,
                 &pl.node,
                 &pl.pt,
@@ -349,7 +349,6 @@ pub(crate) fn text_replace_all(
                     preserve: false,
                     controls_placement: ControlsPlacement::AfterText,
                 },
-                None,
             )?;
             by_entry
                 .entry(pl.node.entry.clone())

@@ -803,6 +803,61 @@ fn controls_placement_requires_preserve_and_leading_ctrl_and_grapheme_edges_are_
     assert_eq!(err.code(), Code::Unsupported);
     assert_eq!(err.reason(), Some("leading_ctrl_edge"));
 
+    // N2: insertAt before the same leading ctrl must hit the same guard.
+    let err = apply(
+        &d,
+        &[replace(
+            &leading.id,
+            None,
+            "X",
+            false,
+            Some(TextInsertAt {
+                control: 0,
+                placement: TextPlacement::Before,
+            }),
+            ControlsPlacement::AfterText,
+        )],
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), Code::Unsupported);
+    assert_eq!(err.reason(), Some("leading_ctrl_edge"));
+
+    // The allowed side of the same control still works.
+    assert!(apply(
+        &d,
+        &[replace(
+            &leading.id,
+            None,
+            "X",
+            false,
+            Some(TextInsertAt {
+                control: 0,
+                placement: TextPlacement::After,
+            }),
+            ControlsPlacement::AfterText,
+        )],
+    )
+    .is_ok());
+
+    // A leading native tab is not an hp:ctrl wrapper: before remains allowed.
+    let leading_tab = top_paragraph(&d, 3);
+    let a = apply(
+        &d,
+        &[replace(
+            &leading_tab.id,
+            None,
+            "X",
+            false,
+            Some(TextInsertAt {
+                control: 0,
+                placement: TextPlacement::Before,
+            }),
+            ControlsPlacement::AfterText,
+        )],
+    )
+    .unwrap();
+    assert_eq!(text(&a.doc, &leading_tab.id), "X\t");
+
     let joined = top_paragraph(&d, 17);
     let err = apply(
         &d,
@@ -821,6 +876,55 @@ fn controls_placement_requires_preserve_and_leading_ctrl_and_grapheme_edges_are_
     .unwrap_err();
     assert_eq!(err.code(), Code::UnsupportedContentInRange);
     assert_eq!(err.reason(), Some("grapheme_boundary_unsafe"));
+}
+
+#[test]
+fn encoded_tab_replacement_and_cdata_span_are_allowed_with_exact_bytes() {
+    let d = fixture();
+    let encoded = top_paragraph(&d, 4);
+    assert_eq!(text(&d, &encoded.id), "A\tB");
+    let a = apply(
+        &d,
+        &[replace(
+            &encoded.id,
+            Some(1..2),
+            "X",
+            false,
+            None,
+            ControlsPlacement::AfterText,
+        )],
+    )
+    .unwrap();
+    assert_eq!(text(&a.doc, &encoded.id), "AXB");
+    assert!(xml(&a.doc).contains("<hp:t>AXB</hp:t>"));
+
+    // A non-preserve range over CDATA now has an exact span proof: untouched
+    // prefix/suffix stay CDATA and the replacement is escaped character data.
+    let cdata = paragraph(&d, "CD");
+    assert_eq!(text(&d, &cdata.id), "CD\t");
+    let original = d.to_hwpx().unwrap();
+    let c = apply(
+        &d,
+        &[replace(
+            &cdata.id,
+            Some(0..1),
+            "]]> &",
+            false,
+            None,
+            ControlsPlacement::AfterText,
+        )],
+    )
+    .unwrap();
+    assert_eq!(text(&c.doc, &cdata.id), "]]> &D\t");
+    assert!(
+        xml(&c.doc).contains(
+            "<hp:t>]]&gt; &amp;<![CDATA[D]]><hp:tab width=\"17283\" leader=\"3\" type=\"2\"/></hp:t>"
+        ),
+        "{}",
+        xml(&c.doc)
+    );
+    assert_ne!(c.doc.to_hwpx().unwrap(), original);
+    Document::open(c.doc.to_hwpx().unwrap(), &Limits::default()).unwrap();
 }
 
 #[test]
@@ -890,4 +994,235 @@ fn literal_tabs_refuse_without_a_complete_native_tab_template() {
     )
     .unwrap();
     assert_eq!(text(&a.doc, &first.id), "Xbc");
+}
+
+#[test]
+fn control_only_leading_ctrl_refuses_before_but_allows_after() {
+    let d = fixture();
+    let only = top_paragraph(&d, 20);
+    assert_eq!(text(&d, &only.id), "\u{fffc}");
+    let original = d.to_hwpx().unwrap();
+
+    for op in [
+        replace(
+            &only.id,
+            Some(0..0),
+            "X",
+            false,
+            None,
+            ControlsPlacement::AfterText,
+        ),
+        replace(
+            &only.id,
+            None,
+            "X",
+            false,
+            Some(TextInsertAt {
+                control: 0,
+                placement: TextPlacement::Before,
+            }),
+            ControlsPlacement::AfterText,
+        ),
+    ] {
+        let err = apply(&d, &[op]).unwrap_err();
+        assert_eq!(err.code(), Code::Unsupported);
+        assert_eq!(err.reason(), Some("leading_ctrl_edge"));
+    }
+    assert_eq!(d.to_hwpx().unwrap(), original);
+
+    let after = apply(
+        &d,
+        &[replace(
+            &only.id,
+            None,
+            "X",
+            false,
+            Some(TextInsertAt {
+                control: 0,
+                placement: TextPlacement::After,
+            }),
+            ControlsPlacement::AfterText,
+        )],
+    )
+    .unwrap();
+    assert_eq!(text(&after.doc, &only.id), "\u{fffc}X");
+}
+
+#[test]
+fn nested_ctrl_inside_hp_t_is_refused_by_the_same_owned_grammar_rule() {
+    let d = fixture();
+    let nested = top_paragraph(&d, 21);
+    assert_eq!(text(&d, &nested.id), "\u{fffc}N");
+    let original = d.to_hwpx().unwrap();
+    for op in [
+        replace(
+            &nested.id,
+            Some(0..0),
+            "X",
+            false,
+            None,
+            ControlsPlacement::AfterText,
+        ),
+        replace(
+            &nested.id,
+            Some(0..1),
+            "Y",
+            false,
+            None,
+            ControlsPlacement::AfterText,
+        ),
+    ] {
+        let err = apply(&d, &[op]).unwrap_err();
+        assert_eq!(err.code(), Code::UnsupportedContentInRange);
+        assert_eq!(err.reason(), Some("nested_ctrl_in_text"));
+    }
+    assert_eq!(d.to_hwpx().unwrap(), original);
+}
+
+#[test]
+fn literal_tab_text_has_an_exact_span_and_new_tabs_stay_native_elements() {
+    let d = fixture();
+    let raw = top_paragraph(&d, 22);
+    assert_eq!(text(&d, &raw.id), "RAW\tTAB");
+    let a = apply(
+        &d,
+        &[replace(
+            &raw.id,
+            Some(3..4),
+            "X",
+            false,
+            None,
+            ControlsPlacement::AfterText,
+        )],
+    )
+    .unwrap();
+    assert_eq!(text(&a.doc, &raw.id), "RAWXTAB");
+    assert!(xml(&a.doc).contains("<hp:t>RAWXTAB</hp:t>"));
+
+    let b = apply(
+        &d,
+        &[replace(
+            &raw.id,
+            Some(3..4),
+            "A\tB",
+            false,
+            None,
+            ControlsPlacement::AfterText,
+        )],
+    )
+    .unwrap();
+    assert_eq!(text(&b.doc, &raw.id), "RAWA\tBTAB");
+    assert!(
+        xml(&b.doc)
+            .contains("<hp:t>RAWA<hp:tab width=\"17283\" leader=\"3\" type=\"2\"/>BTAB</hp:t>"),
+        "{}",
+        xml(&b.doc)
+    );
+    assert!(b
+        .diagnostics
+        .iter()
+        .any(|d| d.code == Code::TabGeometryCopied));
+}
+
+#[test]
+fn mixed_refs_cdata_and_native_tab_preserve_neighbour_bytes() {
+    let d = fixture();
+    let mixed = top_paragraph(&d, 23);
+    assert_eq!(text(&d, &mixed.id), "가&< <raw> & \t\tT\u{fffc}\u{fffc}");
+
+    let encoded = apply(
+        &d,
+        &[replace(
+            &mixed.id,
+            Some(12..13),
+            "X",
+            false,
+            None,
+            ControlsPlacement::AfterText,
+        )],
+    )
+    .unwrap();
+    assert_eq!(
+        text(&encoded.doc, &mixed.id),
+        "가&< <raw> & X\tT\u{fffc}\u{fffc}"
+    );
+    let x = xml(&encoded.doc);
+    assert!(x.contains("&#xAC00;&amp;&lt;"), "{x}");
+    assert!(x.contains("<![CDATA[ <raw> & ]]>"), "{x}");
+    assert!(!x.contains("]]>&#9;"), "{x}");
+    assert!(
+        x.contains("<hp:tab width=\"17283\" leader=\"3\" type=\"2\"/>T"),
+        "{x}"
+    );
+
+    let cdata = apply(
+        &d,
+        &[replace(
+            &mixed.id,
+            Some(5..8),
+            "Y",
+            false,
+            None,
+            ControlsPlacement::AfterText,
+        )],
+    )
+    .unwrap();
+    assert_eq!(
+        text(&cdata.doc, &mixed.id),
+        "가&< <Y> & \t\tT\u{fffc}\u{fffc}"
+    );
+    let x = xml(&cdata.doc);
+    assert!(x.contains("<![CDATA[ <]]>Y<![CDATA[> & ]]>"), "{x}");
+    assert!(x.contains("&#xAC00;&amp;&lt;"), "{x}");
+    assert!(x.contains("&#9;"), "{x}");
+}
+
+#[test]
+fn tab_bearing_invalid_requests_report_the_scope_reason_not_a_missing_donor() {
+    let d = fixture();
+    let only = top_paragraph(&d, 20);
+    let err = apply(
+        &d,
+        &[replace(
+            &only.id,
+            Some(0..0),
+            "X\tY",
+            false,
+            None,
+            ControlsPlacement::AfterText,
+        )],
+    )
+    .unwrap_err();
+    assert_eq!(err.reason(), Some("leading_ctrl_edge"));
+
+    let cdata = paragraph(&d, "CD");
+    let err = apply(
+        &d,
+        &[replace(
+            &cdata.id,
+            Some(0..2),
+            "A\tB",
+            false,
+            None,
+            ControlsPlacement::AfterText,
+        )],
+    )
+    .unwrap_err();
+    assert_eq!(err.reason(), Some("tab_in_cdata"));
+
+    let leading = top_paragraph(&d, 16);
+    let err = apply(
+        &d,
+        &[replace(
+            &leading.id,
+            Some(0..1),
+            "A\tB",
+            false,
+            None,
+            ControlsPlacement::AfterText,
+        )],
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), Code::RangeCrossesControl);
+    assert_eq!(err.reason(), Some("range_crosses_control"));
 }

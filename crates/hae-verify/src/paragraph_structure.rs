@@ -99,51 +99,10 @@ fn text_tag(d: &XmlDoc, run: usize) -> String {
     }
 }
 
-/// Complete native tab attributes copied from the pre-edit source.
-#[derive(Debug, Clone)]
-struct TabShape {
-    width: String,
-    leader: String,
-    tab_type: String,
-}
-
-impl TabShape {
-    fn find(doc: &XmlDoc) -> Option<TabShape> {
-        doc.iter().find_map(|(_, e)| {
-            if !hp(e, "tab") {
-                return None;
-            }
-            Some(TabShape {
-                width: e.attr_value("width")?.to_string(),
-                leader: e.attr_value("leader")?.to_string(),
-                tab_type: e.attr_value("type")?.to_string(),
-            })
-        })
-    }
-
-    fn element(&self, qname: &str) -> String {
-        format!(
-            "<{qname} width=\"{}\" leader=\"{}\" type=\"{}\"/>",
-            hae_xml::escape_attr(&self.width),
-            hae_xml::escape_attr(&self.leader),
-            hae_xml::escape_attr(&self.tab_type)
-        )
-    }
-}
-
-fn require_tab_shape(doc: &XmlDoc, text: &str) -> Result<Option<TabShape>> {
-    if !text.contains('\t') {
-        return Ok(None);
-    }
-    TabShape::find(doc).map(Some).ok_or_else(|| {
-        unsupported("no complete native hp:tab (width/leader/type) exists as a template")
-            .with_reason("no_native_tab_template")
-    })
-}
-
 /// Mixed content for a new paragraph text element: literal tabs become native
-/// tab elements in the same namespace as the text element.
-fn mixed(tag: &str, text: &str, shape: Option<&TabShape>) -> String {
+/// tab elements in the same namespace as the text element. A missing shape is
+/// an explicit refusal, never a panic.
+fn mixed(tag: &str, text: &str, plan: Option<&crate::text::TabPlan>) -> Result<String> {
     let prefix = tag.split_once(':').map_or("", |(p, _)| p);
     let tab = if prefix.is_empty() {
         "tab".to_string()
@@ -153,21 +112,20 @@ fn mixed(tag: &str, text: &str, shape: Option<&TabShape>) -> String {
     let mut out = String::new();
     for (i, part) in text.split('\t').enumerate() {
         if i > 0 {
-            out.push_str(
-                &shape
-                    .expect("tab shape checked before planning")
-                    .element(&tab),
-            );
+            let plan = plan.ok_or_else(|| {
+                unsupported("literal tab has no derived native tab shape")
+                    .with_reason("no_native_tab_template")
+            })?;
+            out.push_str(&plan.element(&tab, i - 1)?);
         }
         out.push_str(&escape_text(part));
     }
-    out
+    Ok(out)
 }
 
 /// New paragraph bytes: target start tag without `id`, first run start tag
 /// verbatim, and nothing or one `t` in the run's namespace (design §5.2).
-fn blank(d: &XmlDoc, p: usize, text: &str) -> Result<Vec<u8>> {
-    let shape = require_tab_shape(d, text)?;
+fn blank(d: &XmlDoc, header: Option<&XmlDoc>, p: usize, text: &str) -> Result<Vec<u8>> {
     if d.el(p).end.is_none() {
         return Err(unsupported("template paragraph is self-closing"));
     }
@@ -181,6 +139,7 @@ fn blank(d: &XmlDoc, p: usize, text: &str) -> Result<Vec<u8>> {
     if d.el(run).attr("charPrIDRef").is_none() {
         return Err(unsupported("template run has no charPrIDRef"));
     }
+    let plan = crate::text::tab_plan_at(d, header, p, 0, text)?;
     let start = d.el(p).start.clone();
     let mut open = d.raw(start.clone()).to_vec();
     if let Some(a) = d.el(p).attr("id") {
@@ -205,7 +164,7 @@ fn blank(d: &XmlDoc, p: usize, text: &str) -> Result<Vec<u8>> {
             out.extend_from_slice(
                 format!(
                     "><{tag}>{}</{tag}></{}>",
-                    mixed(&tag, text, shape.as_ref()),
+                    mixed(&tag, text, plan.as_ref())?,
                     d.el(run).qname
                 )
                 .as_bytes(),
@@ -215,7 +174,7 @@ fn blank(d: &XmlDoc, p: usize, text: &str) -> Result<Vec<u8>> {
         out.extend_from_slice(&run_start);
         if !text.is_empty() {
             out.extend_from_slice(
-                format!("<{tag}>{}</{tag}>", mixed(&tag, text, shape.as_ref())).as_bytes(),
+                format!("<{tag}>{}</{tag}>", mixed(&tag, text, plan.as_ref())?).as_bytes(),
             );
         }
         out.extend_from_slice(format!("</{}>", d.el(run).qname).as_bytes());
@@ -283,6 +242,7 @@ pub(crate) fn check(
     state: &mut PackageState,
     entry: &str,
     d: &XmlDoc,
+    header: Option<&XmlDoc>,
     target: usize,
     op: &crate::VerifyOperation,
 ) -> Result<Outcome> {
@@ -331,7 +291,7 @@ pub(crate) fn check(
                     "inserting before the paragraph that owns the section properties",
                 ));
             }
-            let blob = blank(d, target, text)?;
+            let blob = blank(d, header, target, text)?;
             let mut repeated = Vec::with_capacity(blob.len() * count);
             for _ in 0..count {
                 repeated.extend_from_slice(&blob);

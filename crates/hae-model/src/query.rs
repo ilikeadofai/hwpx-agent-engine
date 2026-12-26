@@ -1,6 +1,6 @@
 //! document.inspect / element.query / element.get views (spec §7).
 
-use crate::para::{text_element_supported, TextSpan, TextSpans};
+use crate::para::{extends_previous_grapheme, text_element_supported, TextSpan, TextSpans};
 use crate::{is_hp, Document, Kind, Node, PieceKind};
 use hae_diag::{Code, EngineError, Result, Stage};
 use hae_package::{NS_HC, NS_HH};
@@ -760,6 +760,26 @@ impl Document {
                 }
                 if pt.verification_barriers.contains(&(p.cp_start + p.cp_len)) {
                     after.reason = Some("barrier_at_boundary".into());
+                }
+                // The runtime refuses insertAt before a leading hp:ctrl
+                // wrapper; discovery must not advertise that anchor.
+                if before.reason.is_none()
+                    && p.cp_start == 0
+                    && name.as_str() == "ctrl"
+                    && is_hp(doc.el(*el).ns.as_deref())
+                {
+                    before.reason = Some("leading_ctrl_edge".into());
+                }
+                // The runtime refuses insertAt after a control followed by a
+                // combining mark/ZWJ because the new text would absorb it.
+                if after.reason.is_none()
+                    && pt
+                        .text
+                        .chars()
+                        .nth(p.cp_start + p.cp_len)
+                        .is_some_and(extends_previous_grapheme)
+                {
+                    after.reason = Some("grapheme_boundary_unsafe".into());
                 }
             }
             before.available = before.reason.is_none();

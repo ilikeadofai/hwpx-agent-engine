@@ -13,8 +13,8 @@
       "sha256": "783cb167d150eae837a7d44cd3c69bb1143e64d67d1e8b07affdecafbfd2e5ba"
     },
     "Contents/section0.xml": {
-      "bytes": 2689,
-      "sha256": "10dbf660a34dfd6dc727870bb56507694dc04f06a76d50169ba38a61a9391868"
+      "bytes": 14874,
+      "sha256": "85b9d2ff8386354f8ee2e0257360a41671a236bbf2a7a9921b79b532d63cfd10"
     },
     "META-INF/container.xml": {
       "bytes": 321,
@@ -33,8 +33,8 @@
     "sha256": "054206f541f390e0301261934adf2734c8768f13d448b2226d9579fc28a94495"
   },
   "package": {
-    "bytes": 2672,
-    "sha256": "4c7fae16e44572d3876ae4743e76a928588725add9a98a4a2371318d8b32d11d"
+    "bytes": 2845,
+    "sha256": "d403a60c8d7c5f3979fe47671c8579022282726d56f81e03cf9bc6bf27e91968"
   },
   "tab_attributes": {
     "leader": "3",

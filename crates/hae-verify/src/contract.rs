@@ -177,12 +177,6 @@ pub struct Visibility {
 /// an independently derived state, never to editor-produced text. A range is
 /// measured in extended graphemes of that step's pre-edit paragraph.
 /// Cache removal happens only after all requests, so source paths stay stable.
-/// Keep serialized verify operations unchanged when the resize opt-in is
-/// absent.
-fn is_false(v: &bool) -> bool {
-    !*v
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "op", deny_unknown_fields)]
 pub enum VerifyOperation {

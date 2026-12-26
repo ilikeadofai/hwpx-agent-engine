@@ -8,7 +8,7 @@
 //! that the model's commit gate checks against the result.
 use crate::table::{gate, hp, unsupported};
 use crate::{CreatedNode, Draft, Intent, ParagraphReport};
-use hae_diag::{Code, EngineError, Result, Stage};
+use hae_diag::{Code, Diagnostic, EngineError, Result, Stage};
 use hae_model::{structural_children, Kind, Node, NodeRemap, ParagraphRemap, StructureDelta};
 use hae_xml::XmlDoc;
 use serde_json::json;
@@ -87,8 +87,12 @@ fn text_qname(d: &XmlDoc, run: usize) -> String {
 /// New paragraph bytes: the target's start tag without its `id`, plus its first
 /// run's start tag (attributes verbatim) and either nothing or one `t` in the
 /// run's namespace (design §5.2).
-fn blank_paragraph(d: &XmlDoc, para: usize, text: &str) -> Result<Vec<u8>> {
-    let tabs = crate::text::require_tab_template(d, text)?;
+fn blank_paragraph(
+    d: &XmlDoc,
+    tabs: Option<&crate::text::TabPlan>,
+    para: usize,
+    text: &str,
+) -> Result<Vec<u8>> {
     let tpl = |m: &str| unsupported("paragraph_template_unsupported", m);
     if d.el(para).end.is_none() {
         return Err(tpl("template paragraph is self-closing"));
@@ -128,7 +132,7 @@ fn blank_paragraph(d: &XmlDoc, para: usize, text: &str) -> Result<Vec<u8>> {
             out.extend_from_slice(
                 format!(
                     "><{tq}>{}</{tq}></{}>",
-                    crate::text::content_xml(text, &tq, tabs.as_ref()),
+                    crate::text::content_xml(text, &tq, tabs)?,
                     d.el(run).qname
                 )
                 .as_bytes(),
@@ -140,7 +144,7 @@ fn blank_paragraph(d: &XmlDoc, para: usize, text: &str) -> Result<Vec<u8>> {
             out.extend_from_slice(
                 format!(
                     "<{tq}>{}</{tq}>",
-                    crate::text::content_xml(text, &tq, tabs.as_ref())
+                    crate::text::content_xml(text, &tq, tabs)?
                 )
                 .as_bytes(),
             );
@@ -299,7 +303,49 @@ pub(crate) fn insert(
             "inserting before the paragraph that owns the section properties is unsupported",
         ));
     }
-    let blob = blank_paragraph(&xml, node.el, text)?;
+    let tabs = crate::text::select_tab_plan(&xml, d.doc.header().map(|h| &**h), node.el, 0, text)?;
+    let blob = blank_paragraph(&xml, tabs.as_ref(), node.el, text)?;
+    if let Some(plan) = &tabs {
+        let copied: Vec<_> = plan
+            .shapes()
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.source == crate::text::TabTemplateSource::SameTabPr)
+            .collect();
+        if !copied.is_empty() {
+            let details: Vec<_> = copied
+                .iter()
+                .map(|(i, t)| {
+                    json!({
+                        "tabOrdinal": i,
+                        "targetTabPrIDRef": t.target_tab_pr,
+                        "sourceTabPrIDRef": t.source_tab_pr,
+                        "sourceParagraphElement": t.source_paragraph,
+                        "selectedCodepoint": t.selected_cp,
+                        "width": t.width,
+                        "leader": t.leader,
+                        "type": t.tab_type,
+                        "widthComputed": false
+                    })
+                })
+                .collect();
+            d.diags.push(
+                Diagnostic::error(
+                    Code::TabGeometryCopied,
+                    Stage::Apply,
+                    "new paragraph tab(s) copy width/leader/type from another paragraph with the same tabPrIDRef; the width is copied, not recomputed",
+                )
+                .with_target(&node.id)
+                .with_detail(json!({
+                    "source": "same_tab_pr",
+                    "tabCount": plan.shapes().len(),
+                    "copiedCount": copied.len(),
+                    "tabs": details,
+                    "widthComputed": false
+                })),
+            );
+        }
+    }
     let mut repeated = Vec::with_capacity(blob.len() * count);
     for _ in 0..count {
         repeated.extend_from_slice(&blob);

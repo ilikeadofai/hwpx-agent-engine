@@ -413,12 +413,12 @@ fn reordered_and_duplicate_remaps_verify_directly() {
 
 #[test]
 fn hp10_default_prefix_xid_and_blank_donors_verify() {
-    let base = section(&fixture().to_vec());
+    let base = section(fixture());
     let hp10 = base.replace(
         "http://www.hancom.co.kr/hwpml/2011/paragraph",
         "http://www.hancom.co.kr/hwpml/2016/paragraph",
     );
-    let hp10_source = with_section(&fixture().to_vec(), &hp10);
+    let hp10_source = with_section(fixture(), &hp10);
     let (candidate, path, paragraphs) = candidate_from(&hp10_source, 0, 1, &["A"], None);
     verify(&hp10_source, &candidate, &path, &paragraphs, true, None).unwrap();
 
@@ -428,7 +428,7 @@ fn hp10_default_prefix_xid_and_blank_donors_verify() {
         one,
         r#"<p xmlns="http://www.hancom.co.kr/hwpml/2011/paragraph" paraPrIDRef="30"><run charPrIDRef="130"><t>하나</t></run></p>"#,
     );
-    let default_source = with_section(&fixture().to_vec(), &default_ns);
+    let default_source = with_section(fixture(), &default_ns);
     let (candidate, path, paragraphs) = candidate_from(&default_source, 0, 1, &["A", "B"], None);
     verify(&default_source, &candidate, &path, &paragraphs, true, None).unwrap();
 
@@ -436,7 +436,7 @@ fn hp10_default_prefix_xid_and_blank_donors_verify() {
         r#"<hp:p paraPrIDRef="17" id="native-p7" x:keep="p7">"#,
         r#"<hp:p paraPrIDRef="17" x:id="foreign-id" id="native-p7" x:keep="p7">"#,
     );
-    let xid_source = with_section(&fixture().to_vec(), &xid);
+    let xid_source = with_section(fixture(), &xid);
     let (candidate, path, paragraphs) =
         candidate_from(&xid_source, 0, 0, &["초록", "주제어"], Some(vec![7, 8]));
     verify(
@@ -496,11 +496,11 @@ fn source_ownership_without_a_body_carrier_is_rejected_before_change() {
 
 #[test]
 fn nonselected_run_metadata_is_a_specific_source_reason() {
-    let xml = section(&fixture().to_vec()).replace(
+    let xml = section(fixture()).replace(
         r#"<hp:run charPrIDRef="200"><hp:t/></hp:run>"#,
         r#"<hp:run charPrIDRef="200" x:keep="drop"><hp:t/></hp:run>"#,
     );
-    let source = with_section(&fixture().to_vec(), &xml);
+    let source = with_section(fixture(), &xml);
     let d = Document::open(source.clone(), &Limits::default()).unwrap();
     let (_c, path) = cell_path(&d, 0, 0);
     let (_valid_source, changed_candidate, _p, valid_paragraphs) = correct_candidate();
@@ -613,7 +613,7 @@ fn unchanged_candidate_is_rejected_for_a_real_resize() {
 
 #[test]
 fn source_comments_pis_cdata_direct_text_nested_p_and_encoded_tabs_are_rejected() {
-    let base = section(&fixture().to_vec());
+    let base = section(fixture());
     let donor = "<hp:t>초록</hp:t>";
     let donor7 = r#"<hp:p paraPrIDRef="17" id="native-p7" x:keep="p7"><hp:run charPrIDRef="200"><hp:t/></hp:run><hp:run charPrIDRef="107" x:r="visible"><hp:t>초록</hp:t></hp:run></hp:p>"#;
     let cases = [
@@ -649,7 +649,7 @@ fn source_comments_pis_cdata_direct_text_nested_p_and_encoded_tabs_are_rejected(
     let (_valid_source, changed_candidate, valid_path, valid_paragraphs) = correct_candidate();
     for (i, xml) in cases.iter().enumerate() {
         assert_ne!(xml, &base, "case {i} mutation not applied");
-        let source = with_section(&fixture().to_vec(), xml);
+        let source = with_section(fixture(), xml);
         let d = Document::open(source.clone(), &Limits::default()).unwrap();
         let (_c, path) = cell_path(&d, 0, 0);
         assert_eq!(path, valid_path, "case {i} path changed");
@@ -674,12 +674,12 @@ fn source_comments_pis_cdata_direct_text_nested_p_and_encoded_tabs_are_rejected(
 
 #[test]
 fn self_closing_run_and_empty_result_string_verify() {
-    let base = section(&fixture().to_vec());
+    let base = section(fixture());
     let xml = base.replace(
         "<hp:p paraPrIDRef=\"30\"><hp:run charPrIDRef=\"130\"><hp:t>하나</hp:t></hp:run></hp:p>",
         "<hp:p paraPrIDRef=\"30\"><hp:run charPrIDRef=\"130\"/></hp:p>",
     );
-    let source = with_section(&fixture().to_vec(), &xml);
+    let source = with_section(fixture(), &xml);
     let (candidate, path, paragraphs) = candidate_from(&source, 0, 1, &["A"], None);
     verify(&source, &candidate, &path, &paragraphs, true, None).unwrap();
 

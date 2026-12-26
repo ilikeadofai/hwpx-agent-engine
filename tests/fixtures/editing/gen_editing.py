@@ -843,7 +843,7 @@ def k_char_refs(b):
 
 case(
     "char_refs_cdata.hwpx", "text",
-    "한 run 에 16진 문자 참조(&#xAC00;), &amp;, &lt;, CDATA(<![CDATA[ <raw> & ]]>), 일반 텍스트가 섞여 있다. 텍스트는 해석해 보여 주되 원문 표기는 보관한다. 참조 한 글자를 범위로 덮으면 참조 전체를, CDATA 안을 덮으면 CDATA 경계를 쪼개고 새 텍스트만 이스케이프한다.",
+    "한 run 에 16진 문자 참조(&#xAC00;), &amp;, &lt;, CDATA(<![CDATA[ <raw> & ]]>), 일반 텍스트가 섞여 있다. 텍스트는 해석해 보여 주되 원문 표기는 보관한다. 참조 한 글자를 범위로 덮으면 참조 전체를 바꾼다. CDATA 안을 덮는 비보존 범위는 접두/접미 CDATA를 보존하고 치환문만 escape한 문자 데이터로 넣는 바이트 단위 증명으로 적용한다.",
     c_char_refs, k_char_refs,
     [
         {"op": "text.replace", "target": {"entry": "Contents/section0.xml", "paragraph": 0},
@@ -855,7 +855,8 @@ case(
          "args": {"range": [6, 9], "text": "Y"}, "expect": "applied",
          "sourceText": "가가&< <raw> & 끝", "resultText": "가가&< <Y> & 끝",
          "diagnostics": [],
-         "note": "CDATA 안 'raw' 만 바꾼다. 앞뒤 CDATA 조각은 남고 새 텍스트는 &gt; 로 이스케이프된다."},
+         "preservedRaw": ["<![CDATA[ <]]>", "<![CDATA[> & ]]>"],
+         "note": "CDATA 접두/접미는 CDATA로, 치환문 Y만 escape한 문자 데이터로 들어가며 주변 참조/탭 바이트는 보존된다."},
         {"op": "element.query", "args": {"kind": "paragraph", "textContains": "가"},
          "expect": "ok", "matches": [{"paragraph": 0}], "unalignedMatches": 0},
     ])

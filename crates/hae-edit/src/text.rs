@@ -3,8 +3,9 @@
 use crate::{Draft, Intent};
 use hae_diag::{Code, Diagnostic, EngineError, Result, Stage};
 use hae_model::{is_hp, Kind, Node, ParaText, Piece, PieceKind};
+use hae_package::NS_HH;
 use hae_xml::{escape_attr, escape_text, is_xml_char, XmlDoc};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 /// Where the inserted text goes relative to an explicitly named control.
@@ -54,29 +55,33 @@ pub(crate) struct TextReplaceRequest<'a> {
     pub controls_placement: ControlsPlacement,
 }
 
+/// Where a copied native tab geometry came from. A same-paragraph tab is the
+/// closest available evidence; a same-`tabPrIDRef` tab is a deliberate fallback
+/// that is reported to the caller and is never silent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TabTemplateSource {
+    SameParagraph,
+    SameTabPr,
+}
+
 /// The complete `width`/`leader`/`type` set copied from one existing native
 /// `hp:tab`. New tabs reuse native attributes instead of inventing geometry.
+/// `width` is a cached advance copied from the donor position; it is not
+/// recomputed from font metrics or the current cursor.
 #[derive(Debug, Clone)]
 pub(crate) struct TabTemplate {
-    width: String,
-    leader: String,
-    tab_type: String,
+    pub(crate) width: String,
+    pub(crate) leader: String,
+    pub(crate) tab_type: String,
+    pub(crate) source: TabTemplateSource,
+    pub(crate) source_tab_pr: Option<String>,
+    pub(crate) target_tab_pr: Option<String>,
+    pub(crate) source_paragraph: Option<usize>,
+    /// Codepoint position in the pre-edit paragraph that selected this donor.
+    pub(crate) selected_cp: usize,
 }
 
 impl TabTemplate {
-    pub(crate) fn find(doc: &XmlDoc) -> Option<TabTemplate> {
-        doc.iter().find_map(|(_, e)| {
-            if !(is_hp(e.ns.as_deref()) && e.local == "tab") {
-                return None;
-            }
-            Some(TabTemplate {
-                width: e.attr_value("width")?.to_string(),
-                leader: e.attr_value("leader")?.to_string(),
-                tab_type: e.attr_value("type")?.to_string(),
-            })
-        })
-    }
-
     fn element(&self, qname: &str) -> String {
         format!(
             "<{qname} width=\"{}\" leader=\"{}\" type=\"{}\"/>",
@@ -87,20 +92,427 @@ impl TabTemplate {
     }
 }
 
-/// Refuse to synthesize native tab geometry when the source has no complete
-/// native tab to copy. Plain text insertion is unaffected.
-pub(crate) fn require_tab_template(doc: &XmlDoc, text: &str) -> Result<Option<TabTemplate>> {
+/// One plan for every literal tab in the replacement, in request order. Each
+/// inserted tab gets its own contextual donor selection; a multi-tab request is
+/// never flattened to one width/type guess.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct TabPlan {
+    shapes: Vec<TabTemplate>,
+}
+
+impl TabPlan {
+    fn element(&self, qname: &str, ordinal: usize) -> Result<String> {
+        let shape = self.shapes.get(ordinal).ok_or_else(|| {
+            EngineError::new(
+                Code::Unsupported,
+                Stage::Validate,
+                "literal tab has no contextual native tab template",
+            )
+            .with_reason("no_native_tab_template")
+        })?;
+        Ok(shape.element(qname))
+    }
+
+    pub(crate) fn shapes(&self) -> &[TabTemplate] {
+        &self.shapes
+    }
+}
+
+/// Numeric `hp:tab@type` to the `hh:tabItem@type` literal. The corpus in
+/// `tests/fixtures/corpus` witnesses 1=LEFT, 2=RIGHT and 4=DECIMAL; 3=CENTER is
+/// the remaining enum value and is accepted but not corpus-witnessed.
+fn tab_type_name(v: &str) -> Option<&'static str> {
+    match v {
+        "1" => Some("LEFT"),
+        "2" => Some("RIGHT"),
+        "3" => Some("CENTER"),
+        "4" => Some("DECIMAL"),
+        _ => None,
+    }
+}
+
+/// Numeric `hp:tab@leader` to the `hh:tabItem@leader` literal (the HWP
+/// fill-type numbering; the vendored rhwp parser documents the same mapping).
+fn tab_leader_name(v: &str) -> Option<&'static str> {
+    match v {
+        "0" => Some("NONE"),
+        "1" => Some("SOLID"),
+        "2" => Some("DOT"),
+        "3" => Some("DASH"),
+        "4" => Some("DASH_DOT"),
+        "5" => Some("DASH_DOT_DOT"),
+        "6" => Some("LONG_DASH"),
+        "7" => Some("CIRCLE"),
+        "8" => Some("DOUBLE_SLIM"),
+        "9" => Some("SLIM_THICK"),
+        "10" => Some("THICK_SLIM"),
+        "11" => Some("SLIM_THICK_SLIM"),
+        _ => None,
+    }
+}
+
+fn is_hh(e: &hae_xml::Element) -> bool {
+    e.ns.as_deref() == Some(NS_HH)
+}
+
+#[derive(Clone)]
+struct TabAttrs {
+    width: String,
+    leader: String,
+    tab_type: String,
+}
+
+/// Complete native tab attributes, or `None` for bare/partial/unknown shapes.
+fn complete_tab(doc: &XmlDoc, el: usize) -> Option<TabAttrs> {
+    let e = doc.el(el);
+    if !(is_hp(e.ns.as_deref()) && e.local == "tab") {
+        return None;
+    }
+    let width = e.attr_value("width")?;
+    let leader = e.attr_value("leader")?;
+    let tab_type = e.attr_value("type")?;
+    tab_type_name(tab_type)?;
+    tab_leader_name(leader)?;
+    Some(TabAttrs {
+        width: width.to_string(),
+        leader: leader.to_string(),
+        tab_type: tab_type.to_string(),
+    })
+}
+
+/// `hh:paraPr` id -> `tabPrIDRef`, built once per request. The OWPML model
+/// defaults `CParaShapeType::m_uTabPrIDRef` to 0, so an absent attribute means
+/// tabPr 0. A missing paragraph `paraPrIDRef` or an unresolved `paraPr` id is
+/// not defaulted; nothing is inferred.
+fn para_pr_tab_index(header: Option<&XmlDoc>) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    let Some(header) = header else {
+        return out;
+    };
+    for (_, e) in header.iter() {
+        if is_hh(e) && e.local == "paraPr" {
+            if let Some(id) = e.attr_value("id") {
+                out.insert(
+                    id.to_string(),
+                    e.attr_value("tabPrIDRef").unwrap_or("0").to_string(),
+                );
+            }
+        }
+    }
+    out
+}
+
+fn target_tab_pr(
+    section: &XmlDoc,
+    para_prs: &BTreeMap<String, String>,
+    para_el: usize,
+) -> Option<String> {
+    let para_pr = section.el(para_el).attr_value("paraPrIDRef")?;
+    para_prs.get(para_pr).cloned()
+}
+
+/// Namespace URIs declared anywhere in the header/section roots. OWPML
+/// `hp:switch` selects a `hp:case` only when its `hp:required-namespace` is
+/// available; otherwise the `hp:default` branch applies.
+fn declared_namespaces(header: Option<&XmlDoc>, section: &XmlDoc) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    let mut add = |doc: &XmlDoc| {
+        for (_, e) in doc.iter() {
+            for a in &e.attrs {
+                if a.qname == "xmlns" || a.qname.starts_with("xmlns:") {
+                    out.insert(a.value.clone());
+                }
+            }
+        }
+    };
+    if let Some(header) = header {
+        add(header);
+    }
+    add(section);
+    out
+}
+
+fn required_namespace(e: &hae_xml::Element) -> Option<&str> {
+    e.attrs
+        .iter()
+        .find(|a| a.local == "required-namespace")
+        .map(|a| a.value.as_str())
+}
+
+fn tab_items_under(doc: &XmlDoc, root: usize, out: &mut Vec<(String, String)>) {
+    for i in std::iter::once(root).chain(doc.descendants(root)) {
+        let e = doc.el(i);
+        if is_hh(e) && e.local == "tabItem" {
+            if let (Some(t), Some(l)) = (e.attr_value("type"), e.attr_value("leader")) {
+                out.push((t.to_string(), l.to_string()));
+            }
+        }
+    }
+}
+
+/// Tab stops of one `hh:tabPr`, as `(type, leader)` pairs. `Some(empty)` means
+/// the definition exists but declares no stops; `None` means no definition.
+/// Each `hp:switch` contributes only its applicable case/default branch, so
+/// HWPUNIT and default stops are not flattened into one union.
+fn tab_stops(
+    header: Option<&XmlDoc>,
+    tab_pr: &str,
+    namespaces: &BTreeSet<String>,
+) -> Option<Vec<(String, String)>> {
+    let header = header?;
+    let (tp, _) = header
+        .iter()
+        .find(|(_, e)| is_hh(e) && e.local == "tabPr" && e.attr_value("id") == Some(tab_pr))?;
+    let mut out = Vec::new();
+    for &child in &header.el(tp).children {
+        let e = header.el(child);
+        if is_hh(e) && e.local == "tabItem" {
+            if let (Some(t), Some(l)) = (e.attr_value("type"), e.attr_value("leader")) {
+                out.push((t.to_string(), l.to_string()));
+            }
+        } else if is_hp(e.ns.as_deref()) && e.local == "switch" {
+            let mut chosen = None;
+            let mut default = None;
+            for &branch in &e.children {
+                let b = header.el(branch);
+                if is_hp(b.ns.as_deref()) && b.local == "case" {
+                    if required_namespace(b).is_some_and(|ns| namespaces.contains(ns))
+                        && chosen.is_none()
+                    {
+                        chosen = Some(branch);
+                    }
+                } else if is_hp(b.ns.as_deref()) && b.local == "default" && default.is_none() {
+                    default = Some(branch);
+                }
+            }
+            if let Some(branch) = chosen.or(default) {
+                tab_items_under(header, branch, &mut out);
+            }
+        }
+    }
+    Some(out)
+}
+
+/// Native tab elements owned by this paragraph's runs (not nested table cells).
+fn own_tab_elements(section: &XmlDoc, para_el: usize) -> Vec<usize> {
+    let mut out = Vec::new();
+    for &run in &section.el(para_el).children {
+        let r = section.el(run);
+        if !(is_hp(r.ns.as_deref()) && r.local == "run") {
+            continue;
+        }
+        for &c in &r.children {
+            let e = section.el(c);
+            if is_hp(e.ns.as_deref()) && e.local == "t" {
+                for &g in &e.children {
+                    if is_hp(section.el(g).ns.as_deref()) && section.el(g).local == "tab" {
+                        out.push(g);
+                    }
+                }
+            } else if is_hp(e.ns.as_deref()) && e.local == "tab" {
+                out.push(c);
+            }
+        }
+    }
+    out
+}
+
+fn tab_positions(section: &XmlDoc, para_el: usize) -> Vec<(usize, usize)> {
+    let pt = ParaText::build(section, para_el);
+    pt.pieces
+        .iter()
+        .filter_map(|p| match &p.kind {
+            PieceKind::Control { el, name } if name == "tab" => Some((*el, p.cp_start)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn eligible(attrs: &TabAttrs, stops: &Option<Vec<(String, String)>>) -> bool {
+    let (Some(t), Some(l)) = (
+        tab_type_name(&attrs.tab_type),
+        tab_leader_name(&attrs.leader),
+    ) else {
+        return false;
+    };
+    match stops {
+        Some(v) if !v.is_empty() => v.iter().any(|(st, sl)| st == t && sl == l),
+        // No declared stops: the donor tab itself is the only evidence.
+        _ => true,
+    }
+}
+
+/// Bounded donor index. The paragraph scan stops after this many candidate
+/// paragraphs; an incomplete search is reported, never silently widened.
+const MAX_TAB_DONOR_PARAGRAPHS: usize = 4096;
+
+struct TabCatalog {
+    target_pr: Option<String>,
+    stops: Option<Vec<(String, String)>>,
+    same: Vec<(usize, TabAttrs)>,
+    before: Option<(usize, Vec<(usize, TabAttrs)>)>,
+    after: Option<(usize, Vec<(usize, TabAttrs)>)>,
+    truncated: bool,
+    same_paragraph_complete: usize,
+    target_paragraph: usize,
+}
+
+impl TabCatalog {
+    fn build(section: &XmlDoc, header: Option<&XmlDoc>, para_el: usize) -> TabCatalog {
+        let namespaces = declared_namespaces(header, section);
+        let para_prs = para_pr_tab_index(header);
+        let target_pr = target_tab_pr(section, &para_prs, para_el);
+        let stops = target_pr
+            .as_deref()
+            .and_then(|id| tab_stops(header, id, &namespaces));
+        let same: Vec<(usize, TabAttrs)> = tab_positions(section, para_el)
+            .into_iter()
+            .filter_map(|(el, cp)| complete_tab(section, el).map(|attrs| (cp, attrs)))
+            .filter(|(_, attrs)| eligible(attrs, &stops))
+            .collect();
+        let same_paragraph_complete = tab_positions(section, para_el)
+            .into_iter()
+            .filter(|&(el, _)| complete_tab(section, el).is_some())
+            .count();
+        let mut before = None;
+        let mut after = None;
+        let mut truncated = false;
+        if let Some(want) = target_pr.as_deref() {
+            let mut paragraphs = 0usize;
+            for (i, e) in section.iter() {
+                if !(is_hp(e.ns.as_deref()) && e.local == "p") {
+                    continue;
+                }
+                paragraphs += 1;
+                if paragraphs > MAX_TAB_DONOR_PARAGRAPHS {
+                    truncated = true;
+                    break;
+                }
+                if i == para_el {
+                    continue;
+                }
+                if target_tab_pr(section, &para_prs, i).as_deref() != Some(want) {
+                    continue;
+                }
+                if own_tab_elements(section, i).is_empty() {
+                    continue;
+                }
+                let tabs: Vec<(usize, TabAttrs)> = tab_positions(section, i)
+                    .into_iter()
+                    .filter_map(|(el, cp)| complete_tab(section, el).map(|attrs| (cp, attrs)))
+                    .filter(|(_, attrs)| eligible(attrs, &stops))
+                    .collect();
+                if tabs.is_empty() {
+                    continue;
+                }
+                if i < para_el {
+                    before = Some((i, tabs));
+                } else {
+                    // Document order: the first later matching paragraph is the
+                    // nearest following one; later paragraphs cannot be closer.
+                    after = Some((i, tabs));
+                    break;
+                }
+            }
+        }
+        TabCatalog {
+            target_pr,
+            stops,
+            same,
+            before,
+            after,
+            truncated,
+            same_paragraph_complete,
+            target_paragraph: para_el,
+        }
+    }
+
+    fn closest(tabs: &[(usize, TabAttrs)], cp: usize) -> Option<&TabAttrs> {
+        tabs.iter()
+            .min_by_key(|(tab_cp, _)| (tab_cp.abs_diff(cp), *tab_cp))
+            .map(|(_, attrs)| attrs)
+    }
+
+    fn shape(
+        &self,
+        attrs: &TabAttrs,
+        source: TabTemplateSource,
+        source_paragraph: usize,
+        cp: usize,
+    ) -> TabTemplate {
+        TabTemplate {
+            width: attrs.width.clone(),
+            leader: attrs.leader.clone(),
+            tab_type: attrs.tab_type.clone(),
+            source,
+            source_tab_pr: self.target_pr.clone(),
+            target_tab_pr: self.target_pr.clone(),
+            source_paragraph: Some(source_paragraph),
+            selected_cp: cp,
+        }
+    }
+
+    fn select(&self, cp: usize) -> Result<TabTemplate> {
+        if let Some(attrs) = Self::closest(&self.same, cp) {
+            return Ok(self.shape(
+                attrs,
+                TabTemplateSource::SameParagraph,
+                self.target_paragraph,
+                cp,
+            ));
+        }
+        if let Some((p, tabs)) = &self.before {
+            if let Some(attrs) = Self::closest(tabs, cp) {
+                return Ok(self.shape(attrs, TabTemplateSource::SameTabPr, *p, cp));
+            }
+        }
+        if let Some((p, tabs)) = &self.after {
+            if let Some(attrs) = Self::closest(tabs, cp) {
+                return Ok(self.shape(attrs, TabTemplateSource::SameTabPr, *p, cp));
+            }
+        }
+        Err(EngineError::new(
+            Code::Unsupported,
+            Stage::Validate,
+            "no complete native hp:tab exists in the target paragraph or a paragraph with the same tabPrIDRef",
+        )
+        .with_reason("no_native_tab_template")
+        .with_detail(serde_json::json!({
+            "targetTabPrIDRef": self.target_pr,
+            "tabStopCount": self.stops.as_ref().map(|s| s.len()),
+            "sameParagraphCompleteTabs": self.same_paragraph_complete,
+            "donorSearchTruncated": self.truncated,
+            "maxDonorParagraphs": MAX_TAB_DONOR_PARAGRAPHS,
+            "hint": "new tabs copy a native tab in the same paragraph or the same tabPrIDRef; width is copied, not computed"
+        })))
+    }
+}
+
+/// Select one contextual donor for each literal tab in `text`. The projected
+/// codepoint advances through the replacement, so two tabs in one request are
+/// not forced onto one donor. `anchor_cp` is the actual splice position, not a
+/// range start that a covered control may precede.
+pub(crate) fn select_tab_plan(
+    section: &XmlDoc,
+    header: Option<&XmlDoc>,
+    para_el: usize,
+    anchor_cp: usize,
+    text: &str,
+) -> Result<Option<TabPlan>> {
     if !text.contains('\t') {
         return Ok(None);
     }
-    TabTemplate::find(doc).map(Some).ok_or_else(|| {
-        EngineError::new(
-            Code::Unsupported,
-            Stage::Validate,
-            "no complete native hp:tab (width/leader/type) exists to use as a template",
-        )
-        .with_reason("no_native_tab_template")
-    })
+    let catalog = TabCatalog::build(section, header, para_el);
+    let mut shapes = Vec::new();
+    let mut cp = anchor_cp;
+    for (i, part) in text.split('\t').enumerate() {
+        if i > 0 {
+            shapes.push(catalog.select(cp)?);
+            cp += 1;
+        }
+        cp += part.chars().count();
+    }
+    Ok(Some(TabPlan { shapes }))
 }
 
 /// Strict text check for commands that do not create native tabs.
@@ -110,7 +522,8 @@ pub(crate) fn check_new_text(text: &str) -> Result<()> {
             Code::InvalidRequest,
             Stage::Validate,
             "replacement text must not contain tabs or line breaks",
-        ));
+        )
+        .with_reason("tab_or_line_break_in_text"));
     }
     check_xml_text(text)
 }
@@ -125,7 +538,8 @@ pub(crate) fn check_new_text_allow_tabs(text: &str) -> Result<()> {
             Code::InvalidRequest,
             Stage::Validate,
             "replacement text must not contain line breaks",
-        ));
+        )
+        .with_reason("line_break_in_text"));
     }
     check_xml_text(text)
 }
@@ -139,7 +553,8 @@ fn check_xml_text(text: &str) -> Result<()> {
                 "replacement contains forbidden character U+{:04X}",
                 c as u32
             ),
-        ));
+        )
+        .with_reason("forbidden_xml_character"));
     }
     Ok(())
 }
@@ -157,27 +572,37 @@ pub(crate) fn child_qname(qname: &str, local: &str) -> String {
 
 /// Mixed content for an `hp:t`: escaped character data with each literal tab
 /// replaced by a native tab element bound to the same namespace as its parent.
-/// `tabs` is required exactly when `text` contains a literal tab.
-pub(crate) fn content_xml(text: &str, parent_qname: &str, tabs: Option<&TabTemplate>) -> String {
+/// `tabs` is required exactly when `text` contains a literal tab; each tab uses
+/// its own contextual donor. A missing template is an explicit refusal, never a
+/// panic.
+pub(crate) fn content_xml(
+    text: &str,
+    parent_qname: &str,
+    tabs: Option<&TabPlan>,
+) -> Result<String> {
     let tab = child_qname(parent_qname, "tab");
     let mut out = String::new();
     for (i, part) in text.split('\t').enumerate() {
         if i > 0 {
-            out.push_str(
-                &tabs
-                    .expect("tab template checked before planning")
-                    .element(&tab),
-            );
+            let plan = tabs.ok_or_else(|| {
+                EngineError::new(
+                    Code::Unsupported,
+                    Stage::Validate,
+                    "literal tab has no contextual native tab template",
+                )
+                .with_reason("no_native_tab_template")
+            })?;
+            out.push_str(&plan.element(&tab, i - 1)?);
         }
         out.push_str(&escape_text(part));
     }
-    out
+    Ok(out)
 }
 
 /// One new `hp:t` sibling in the run's namespace.
-fn text_element(run_qname: &str, text: &str, tabs: Option<&TabTemplate>) -> String {
+fn text_element(run_qname: &str, text: &str, tabs: Option<&TabPlan>) -> Result<String> {
     let t = child_qname(run_qname, "t");
-    format!("<{t}>{}</{t}>", content_xml(text, &t, tabs))
+    Ok(format!("<{t}>{}</{t}>", content_xml(text, &t, tabs)?))
 }
 
 /// Exact source bytes of the selected codepoints inside one text/ref piece.
@@ -212,8 +637,7 @@ pub(crate) fn plan_replace(
     para: &Node,
     pt: &ParaText,
     spec: &ReplaceSpec<'_>,
-    tabs: Option<&TabTemplate>,
-) -> Result<(Vec<Splice>, Option<Diagnostic>)> {
+) -> Result<(Vec<Splice>, Option<Diagnostic>, Option<TabPlan>)> {
     let cps = spec.cps.clone();
     let new = spec.new;
     let preserve = spec.preserve;
@@ -243,13 +667,23 @@ pub(crate) fn plan_replace(
                     Stage::Validate,
                     format!("range crosses a {name} control"),
                 )
+                .with_reason("range_crosses_control")
                 .with_target(&para.id)
                 .with_detail(
                     serde_json::to_value(d.doc.paragraph_text_spans(para))
                         .expect("text spans serialize"),
                 ));
             }
-            PieceKind::Other { name, .. } => {
+            PieceKind::Other { name, el } => {
+                if is_hp(doc.el(*el).ns.as_deref()) && doc.el(*el).local == "ctrl" {
+                    return Err(EngineError::new(
+                        Code::UnsupportedContentInRange,
+                        Stage::Validate,
+                        "range covers an hp:ctrl nested inside hp:t, which is not valid owned grammar",
+                    )
+                    .with_target(&para.id)
+                    .with_reason("nested_ctrl_in_text"));
+                }
                 return Err(EngineError::new(
                     Code::UnsupportedContentInRange,
                     Stage::Validate,
@@ -261,19 +695,31 @@ pub(crate) fn plan_replace(
         }
     }
     if preserve
+        && covered
+            .iter()
+            .any(|(_, p)| matches!(p.kind, PieceKind::CData { .. }))
+    {
+        return Err(EngineError::new(
+            Code::UnsupportedContentInRange,
+            Stage::Validate,
+            "preserve range covers CDATA; only a non-preserve range has an exact CDATA span proof",
+        )
+        .with_target(&para.id)
+        .with_reason("cdata_preserve_unsupported"));
+    }
+    if preserve
         && (pt
             .verification_barriers
             .iter()
             .any(|&b| cps.start < b && b < cps.end)
             || covered.iter().any(|(_, p)| {
-                matches!(p.kind, PieceKind::CData { .. })
-                    || (matches!(p.kind, PieceKind::Text { .. } | PieceKind::Ref { .. })
-                        && pt
-                            .text
-                            .chars()
-                            .skip(p.cp_start.max(cps.start))
-                            .take((p.cp_start + p.cp_len).min(cps.end) - p.cp_start.max(cps.start))
-                            .any(|c| ['\t', '\n', '\r'].contains(&c)))
+                matches!(p.kind, PieceKind::Text { .. } | PieceKind::Ref { .. })
+                    && pt
+                        .text
+                        .chars()
+                        .skip(p.cp_start.max(cps.start))
+                        .take((p.cp_start + p.cp_len).min(cps.end) - p.cp_start.max(cps.start))
+                        .any(|c| ['\t', '\n', '\r'].contains(&c))
             }))
     {
         return Err(EngineError::new(
@@ -283,8 +729,31 @@ pub(crate) fn plan_replace(
         )
         .with_target(&para.id));
     }
+    // A literal carriage return/line feed in text is not the encoded-tab case
+    // this contract advertises. Native lineBreak controls stay range-crossing
+    // controls; literal CR/LF are refused precisely instead of being rewritten
+    // through a byte span the gate cannot classify identically.
+    if !preserve
+        && covered.iter().any(|(_, p)| {
+            matches!(p.kind, PieceKind::Text { .. } | PieceKind::Ref { .. })
+                && pt
+                    .text
+                    .chars()
+                    .skip(p.cp_start.max(cps.start))
+                    .take((p.cp_start + p.cp_len).min(cps.end) - p.cp_start.max(cps.start))
+                    .any(|c| ['\n', '\r'].contains(&c))
+        })
+    {
+        return Err(EngineError::new(
+            Code::UnsupportedContentInRange,
+            Stage::Validate,
+            "non-preserve range covers a literal line break in text",
+        )
+        .with_target(&para.id)
+        .with_reason("line_break_in_text_range"));
+    }
     // A native tab is an element and must not be spliced into CDATA text.
-    // CDATA replacement without tabs keeps the existing escaped-text contract.
+    // CDATA replacement without tabs keeps the escaped-text contract below.
     if !preserve
         && new.contains('\t')
         && covered
@@ -340,6 +809,20 @@ pub(crate) fn plan_replace(
     } else {
         non_controls.first().map(|(i, _)| *i)
     };
+    // Template lookup happens only after the range/anchor/CDATA/field/attribute
+    // guards above. The donor position is the actual splice anchor, not the
+    // range start that a covered control may precede.
+    let anchor_cp = if let Some(i) = anchor {
+        pt.pieces[i].cp_start
+    } else if place_text_last {
+        controls
+            .last()
+            .map(|p| p.cp_start + p.cp_len)
+            .unwrap_or(cps.start)
+    } else {
+        cps.start
+    };
+    let tabs = select_tab_plan(doc, d.doc.header().map(|h| &**h), para.el, anchor_cp, new)?;
     let mut out = Vec::new();
     for (idx, p) in &covered {
         if matches!(p.kind, PieceKind::Control { .. }) {
@@ -360,8 +843,9 @@ pub(crate) fn plan_replace(
                 replacement.extend_from_slice(format!("<![CDATA[{before}]]>").as_bytes());
             }
             if anchor == Some(*idx) {
-                replacement
-                    .extend_from_slice(content_xml(new, piece_qname(doc, p), tabs).as_bytes());
+                replacement.extend_from_slice(
+                    content_xml(new, piece_qname(doc, p), tabs.as_ref())?.as_bytes(),
+                );
             }
             if !after.is_empty() {
                 replacement.extend_from_slice(format!("<![CDATA[{after}]]>").as_bytes());
@@ -369,7 +853,7 @@ pub(crate) fn plan_replace(
             out.push((raw.clone(), replacement));
         } else {
             let replacement = if anchor == Some(*idx) {
-                content_xml(new, piece_qname(doc, p), tabs).into_bytes()
+                content_xml(new, piece_qname(doc, p), tabs.as_ref())?.into_bytes()
             } else {
                 Vec::new()
             };
@@ -384,10 +868,12 @@ pub(crate) fn plan_replace(
             let at = doc.el(el).outer().end;
             if !new.is_empty() {
                 let value = match last.t {
-                    Some(t) => content_xml(new, doc.el(t).qname.as_str(), tabs).into_bytes(),
+                    Some(t) => {
+                        content_xml(new, doc.el(t).qname.as_str(), tabs.as_ref())?.into_bytes()
+                    }
                     None => {
                         let run = doc.el(el).parent.expect("control has a parent");
-                        text_element(doc.el(run).qname.as_str(), new, tabs).into_bytes()
+                        text_element(doc.el(run).qname.as_str(), new, tabs.as_ref())?.into_bytes()
                     }
                 };
                 out.push((at..at, value));
@@ -434,7 +920,7 @@ pub(crate) fn plan_replace(
                 let cut = if el.end.is_some() {
                     (
                         el.inner(),
-                        content_xml(new, el.qname.as_str(), tabs).into_bytes(),
+                        content_xml(new, el.qname.as_str(), tabs.as_ref())?.into_bytes(),
                     )
                 } else {
                     let tag = std::str::from_utf8(&doc.bytes()[el.start.clone()]).unwrap();
@@ -443,7 +929,7 @@ pub(crate) fn plan_replace(
                         format!(
                             "{}>{}</{}>",
                             tag.trim_end_matches('>').trim_end_matches('/').trim_end(),
-                            content_xml(new, el.qname.as_str(), tabs),
+                            content_xml(new, el.qname.as_str(), tabs.as_ref())?,
                             el.qname
                         )
                         .into_bytes(),
@@ -490,7 +976,7 @@ pub(crate) fn plan_replace(
         };
         Diagnostic::error(Code::FormatCollapsed, Stage::Apply, message).with_target(&para.id)
     });
-    Ok((out, diag))
+    Ok((out, diag, tabs))
 }
 
 fn control_element(p: &Piece) -> Option<usize> {
@@ -517,12 +1003,7 @@ fn piece_qname<'a>(doc: &'a XmlDoc, p: &Piece) -> &'a str {
     }
 }
 
-fn empty_insert(
-    d: &Draft,
-    para: &Node,
-    new: &str,
-    tabs: Option<&TabTemplate>,
-) -> Result<Vec<Splice>> {
+fn empty_insert(d: &Draft, para: &Node, new: &str) -> Result<(Vec<Splice>, Option<TabPlan>)> {
     let pt = d.doc.para_text(para)?;
     if let Some(reason) = pt.empty_insert_reason(d.doc.doc_of(para)) {
         return Err(EngineError::new(
@@ -539,6 +1020,7 @@ fn empty_insert(
     }
     let target = &para.id;
     let doc = d.doc.doc_of(para);
+    let tabs = select_tab_plan(doc, d.doc.header().map(|h| &**h), para.el, 0, new)?;
     Ok({
         let run = doc
             .el(para.el)
@@ -561,61 +1043,67 @@ fn empty_insert(
             .iter()
             .copied()
             .find(|&c| is_hp(doc.el(c).ns.as_deref()) && doc.el(c).local == "t");
-        match t {
-            Some(t) => {
-                let te = doc.el(t);
-                if te.attrs.iter().any(|a| {
-                    !(a.qname == "xmlns" || a.qname.starts_with("xmlns:"))
-                        && (a.ns.is_some() || !T_ATTRS.contains(&a.local.as_str()))
-                }) {
-                    return Err(EngineError::new(
-                        Code::UnsupportedContentInRange,
-                        Stage::Validate,
-                        "empty hp:t has uninterpreted attributes",
-                    )
-                    .with_target(target));
-                }
-                if te.end.is_none() {
-                    // <hp:t/> → <hp:t ...>text</hp:t>
-                    let tag = std::str::from_utf8(&doc.bytes()[te.start.clone()]).unwrap_or("");
-                    let open = tag.trim_end_matches('>').trim_end_matches('/').trim_end();
-                    vec![(
-                        te.start.clone(),
-                        format!(
-                            "{open}>{}</{}>",
-                            content_xml(new, te.qname.as_str(), tabs),
-                            te.qname
+        (
+            match t {
+                Some(t) => {
+                    let te = doc.el(t);
+                    if te.attrs.iter().any(|a| {
+                        !(a.qname == "xmlns" || a.qname.starts_with("xmlns:"))
+                            && (a.ns.is_some() || !T_ATTRS.contains(&a.local.as_str()))
+                    }) {
+                        return Err(EngineError::new(
+                            Code::UnsupportedContentInRange,
+                            Stage::Validate,
+                            "empty hp:t has uninterpreted attributes",
                         )
-                        .into_bytes(),
-                    )]
-                } else {
+                        .with_target(target));
+                    }
+                    if te.end.is_none() {
+                        // <hp:t/> → <hp:t ...>text</hp:t>
+                        let tag = std::str::from_utf8(&doc.bytes()[te.start.clone()]).unwrap_or("");
+                        let open = tag.trim_end_matches('>').trim_end_matches('/').trim_end();
+                        vec![(
+                            te.start.clone(),
+                            format!(
+                                "{open}>{}</{}>",
+                                content_xml(new, te.qname.as_str(), tabs.as_ref())?,
+                                te.qname
+                            )
+                            .into_bytes(),
+                        )]
+                    } else {
+                        vec![(
+                            te.inner(),
+                            content_xml(new, te.qname.as_str(), tabs.as_ref())?.into_bytes(),
+                        )]
+                    }
+                }
+                None => {
+                    if r.end.is_none() {
+                        let tag = std::str::from_utf8(&doc.bytes()[r.start.clone()]).unwrap();
+                        let open = tag.trim_end_matches('>').trim_end_matches('/').trim_end();
+                        return Ok((
+                            vec![(
+                                r.start.clone(),
+                                format!(
+                                    "{open}>{}</{}>",
+                                    text_element(r.qname.as_str(), new, tabs.as_ref())?,
+                                    r.qname
+                                )
+                                .into_bytes(),
+                            )],
+                            tabs,
+                        ));
+                    }
+                    let at = r.inner().end;
                     vec![(
-                        te.inner(),
-                        content_xml(new, te.qname.as_str(), tabs).into_bytes(),
+                        at..at,
+                        text_element(r.qname.as_str(), new, tabs.as_ref())?.into_bytes(),
                     )]
                 }
-            }
-            None => {
-                if r.end.is_none() {
-                    let tag = std::str::from_utf8(&doc.bytes()[r.start.clone()]).unwrap();
-                    let open = tag.trim_end_matches('>').trim_end_matches('/').trim_end();
-                    return Ok(vec![(
-                        r.start.clone(),
-                        format!(
-                            "{open}>{}</{}>",
-                            text_element(r.qname.as_str(), new, tabs),
-                            r.qname
-                        )
-                        .into_bytes(),
-                    )]);
-                }
-                let at = r.inner().end;
-                vec![(
-                    at..at,
-                    text_element(r.qname.as_str(), new, tabs).into_bytes(),
-                )]
-            }
-        }
+            },
+            tabs,
+        )
     })
 }
 
@@ -625,10 +1113,9 @@ fn plan_insert(
     pt: &ParaText,
     pos: usize,
     new: &str,
-    tabs: Option<&TabTemplate>,
-) -> Result<Vec<Splice>> {
+) -> Result<(Vec<Splice>, Option<TabPlan>)> {
     if pt.text.is_empty() {
-        return empty_insert(d, para, new, tabs);
+        return empty_insert(d, para, new);
     }
     // Use the complete span set, not the public 64-span response page.
     if let Some((_, run, at)) = pt
@@ -636,11 +1123,22 @@ fn plan_insert(
         .into_iter()
         .find(|(g, _, _)| *g == pos)
     {
-        let q = &d.doc.doc_of(para).el(run).qname;
-        return Ok(vec![(
-            at..at,
-            text_element(q.as_str(), new, tabs).into_bytes(),
-        )]);
+        let doc = d.doc.doc_of(para);
+        let q = &doc.el(run).qname;
+        let tabs = select_tab_plan(
+            doc,
+            d.doc.header().map(|h| &**h),
+            para.el,
+            pt.grapheme_cps[pos],
+            new,
+        )?;
+        return Ok((
+            vec![(
+                at..at,
+                text_element(q.as_str(), new, tabs.as_ref())?.into_bytes(),
+            )],
+            tabs,
+        ));
     }
     let cp = pt.grapheme_cps[pos];
     let doc = d.doc.doc_of(para);
@@ -673,7 +1171,7 @@ fn plan_insert(
         // position 0 or after position grapheme_len, including a trailing tab
         // that is not inside any textSpans interval.
         if pos == 0 || pos == pt.grapheme_len() {
-            return plan_edge_insert(d, para, pt, pos, new, tabs);
+            return plan_edge_insert(d, para, pt, pos, new);
         }
         if pt.verification_barriers.contains(&cp) {
             return Err(EngineError::new(
@@ -698,6 +1196,21 @@ fn plan_insert(
             )
             .with_target(&para.id)
             .with_reason("opaque_text_at_boundary"));
+        }
+        if pt.pieces.iter().any(|p| {
+            matches!(&p.kind, PieceKind::Other { el, .. }
+                if p.cp_start <= cp
+                    && cp <= p.cp_start + p.cp_len
+                    && is_hp(doc.el(*el).ns.as_deref())
+                    && doc.el(*el).local == "ctrl")
+        }) {
+            return Err(EngineError::new(
+                Code::UnsupportedContentInRange,
+                Stage::Validate,
+                "insertion is adjacent to an hp:ctrl nested inside hp:t",
+            )
+            .with_target(&para.id)
+            .with_reason("nested_ctrl_in_text"));
         }
         let control_edge = pt.pieces.iter().any(|p| {
             matches!(p.kind, PieceKind::Control { .. })
@@ -739,10 +1252,14 @@ fn plan_insert(
         }
         _ => unreachable!(),
     };
-    Ok(vec![(
-        at..at,
-        content_xml(new, piece_qname(doc, piece), tabs).into_bytes(),
-    )])
+    let tabs = select_tab_plan(doc, d.doc.header().map(|h| &**h), para.el, cp, new)?;
+    Ok((
+        vec![(
+            at..at,
+            content_xml(new, piece_qname(doc, piece), tabs.as_ref())?.into_bytes(),
+        )],
+        tabs,
+    ))
 }
 
 fn piece_unit(p: &Piece) -> Option<usize> {
@@ -755,14 +1272,13 @@ fn piece_unit(p: &Piece) -> Option<usize> {
 /// A new sibling `hp:t` immediately before/after the paragraph's first/last
 /// content unit. Used only for a zero-length boundary at 0 or grapheme_len.
 fn plan_edge_insert(
-    _d: &Draft,
+    d: &Draft,
     para: &Node,
     pt: &ParaText,
     pos: usize,
     new: &str,
-    tabs: Option<&TabTemplate>,
-) -> Result<Vec<Splice>> {
-    let doc = _d.doc.doc_of(para);
+) -> Result<(Vec<Splice>, Option<TabPlan>)> {
+    let doc = d.doc.doc_of(para);
     // Barriers are keyed by codepoint, while `pos` is a grapheme index.
     let cp = pt.grapheme_cps[pos];
     if pt.verification_barriers.contains(&cp) {
@@ -788,8 +1304,8 @@ fn plan_edge_insert(
         .with_target(&para.id)
     })?;
     if pos == 0 {
-        if let PieceKind::Control { name, .. } = &piece.kind {
-            if name == "ctrl" {
+        match &piece.kind {
+            PieceKind::Control { name, .. } if name == "ctrl" => {
                 return Err(EngineError::new(
                     Code::Unsupported,
                     Stage::Validate,
@@ -798,6 +1314,18 @@ fn plan_edge_insert(
                 .with_target(&para.id)
                 .with_reason("leading_ctrl_edge"));
             }
+            PieceKind::Other { el, .. }
+                if is_hp(doc.el(*el).ns.as_deref()) && doc.el(*el).local == "ctrl" =>
+            {
+                return Err(EngineError::new(
+                    Code::UnsupportedContentInRange,
+                    Stage::Validate,
+                    "text before an hp:ctrl nested inside hp:t is not valid owned grammar",
+                )
+                .with_target(&para.id)
+                .with_reason("nested_ctrl_in_text"));
+            }
+            _ => {}
         }
     }
     let unit = piece_unit(piece).ok_or_else(|| {
@@ -829,10 +1357,14 @@ fn plan_edge_insert(
     } else {
         doc.el(unit).outer().end
     };
-    Ok(vec![(
-        at..at,
-        text_element(doc.el(run).qname.as_str(), new, tabs).into_bytes(),
-    )])
+    let tabs = select_tab_plan(doc, d.doc.header().map(|h| &**h), para.el, cp, new)?;
+    Ok((
+        vec![(
+            at..at,
+            text_element(doc.el(run).qname.as_str(), new, tabs.as_ref())?.into_bytes(),
+        )],
+        tabs,
+    ))
 }
 
 fn plan_insert_at(
@@ -841,8 +1373,7 @@ fn plan_insert_at(
     pt: &ParaText,
     at: TextInsertAt,
     new: &str,
-    tabs: Option<&TabTemplate>,
-) -> Result<(Vec<Splice>, usize)> {
+) -> Result<(Vec<Splice>, usize, Option<TabPlan>)> {
     if new.is_empty() {
         return Err(EngineError::new(
             Code::InvalidRequest,
@@ -911,6 +1442,21 @@ fn plan_insert_at(
         .with_target(&para.id)
         .with_reason("barrier_at_boundary"));
     }
+    // A range request at 0..0 already refuses text before a leading hp:ctrl
+    // wrapper (`leading_ctrl_edge`). insertAt must not bypass that guard.
+    if at.placement == TextPlacement::Before
+        && target.cp_start == 0
+        && is_hp(doc.el(el).ns.as_deref())
+        && doc.el(el).local == "ctrl"
+    {
+        return Err(EngineError::new(
+            Code::Unsupported,
+            Stage::Validate,
+            "text before a leading hp:ctrl wrapper is not supported",
+        )
+        .with_target(&para.id)
+        .with_reason("leading_ctrl_edge"));
+    }
     if at.placement == TextPlacement::After
         && pt
             .text
@@ -932,8 +1478,9 @@ fn plan_insert_at(
     } else {
         outer.end
     };
+    let tabs = select_tab_plan(doc, d.doc.header().map(|h| &**h), para.el, cp, new)?;
     let value = match target.t {
-        Some(t) => content_xml(new, doc.el(t).qname.as_str(), tabs),
+        Some(t) => content_xml(new, doc.el(t).qname.as_str(), tabs.as_ref())?,
         None => {
             let run = doc.el(el).parent.ok_or_else(|| {
                 EngineError::new(
@@ -951,10 +1498,10 @@ fn plan_insert_at(
                 )
                 .with_target(&para.id));
             }
-            text_element(doc.el(run).qname.as_str(), new, tabs)
+            text_element(doc.el(run).qname.as_str(), new, tabs.as_ref())?
         }
     };
-    Ok((vec![(byte..byte, value.into_bytes())], cp))
+    Ok((vec![(byte..byte, value.into_bytes())], cp, tabs))
 }
 
 fn field_marker(doc: &XmlDoc, el: usize) -> bool {
@@ -1097,10 +1644,9 @@ pub(crate) fn text_replace(
         .with_target(target)
         .with_reason("controls_placement_not_applicable"));
     }
-    let tabs = require_tab_template(d.doc.doc_of(&para), new)?;
     let pt = d.doc.para_text(&para)?;
     let old_text = pt.text.clone();
-    let (splices, diag, expected, selected_controls) = match (range, insert_at) {
+    let (splices, diag, expected, selected_controls, tabs) = match (range, insert_at) {
         (Some(range), None) => {
             if range.start > range.end || (range.start == range.end && new.is_empty()) {
                 return Err(EngineError::new(
@@ -1129,16 +1675,14 @@ pub(crate) fn text_replace(
                 preserve,
                 controls_placement,
             };
-            let (splices, diag) = if range.start == range.end {
-                (
-                    plan_insert(d, &para, &pt, range.start, new, tabs.as_ref())?,
-                    None,
-                )
+            let (splices, diag, tabs) = if range.start == range.end {
+                let (splices, tabs) = plan_insert(d, &para, &pt, range.start, new)?;
+                (splices, None, tabs)
             } else {
-                plan_replace(d, &para, &pt, &spec, tabs.as_ref())?
+                plan_replace(d, &para, &pt, &spec)?
             };
             let (expected, positions) = expected_after_replace(d, &para, &pt, &spec, &splices);
-            (splices, diag, expected, positions)
+            (splices, diag, expected, positions, tabs)
         }
         (None, Some(at)) => {
             if new.is_empty() {
@@ -1149,11 +1693,11 @@ pub(crate) fn text_replace(
                 )
                 .with_target(target));
             }
-            let (splices, cp) = plan_insert_at(d, &para, &pt, at, new, tabs.as_ref())?;
+            let (splices, cp, tabs) = plan_insert_at(d, &para, &pt, at, new)?;
             let mut expected: String = pt.text.chars().take(cp).collect();
             expected.push_str(new);
             expected.extend(pt.text.chars().skip(cp));
-            (splices, None, expected, Vec::new())
+            (splices, None, expected, Vec::new(), tabs)
         }
         _ => {
             return Err(EngineError::new(
@@ -1180,6 +1724,47 @@ pub(crate) fn text_replace(
     }
     if let Some(x) = diag {
         d.diags.push(x);
+    }
+    if let Some(plan) = &tabs {
+        let copied: Vec<_> = plan
+            .shapes()
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.source == TabTemplateSource::SameTabPr)
+            .collect();
+        if !copied.is_empty() {
+            let details: Vec<_> = copied
+                .iter()
+                .map(|(i, t)| {
+                    serde_json::json!({
+                        "tabOrdinal": i,
+                        "targetTabPrIDRef": t.target_tab_pr,
+                        "sourceTabPrIDRef": t.source_tab_pr,
+                        "sourceParagraphElement": t.source_paragraph,
+                        "selectedCodepoint": t.selected_cp,
+                        "width": t.width,
+                        "leader": t.leader,
+                        "type": t.tab_type,
+                        "widthComputed": false
+                    })
+                })
+                .collect();
+            d.diags.push(
+                Diagnostic::error(
+                    Code::TabGeometryCopied,
+                    Stage::Apply,
+                    "new native tab(s) copy width/leader/type from another paragraph with the same tabPrIDRef; the width is copied, not recomputed",
+                )
+                .with_target(target)
+                .with_detail(serde_json::json!({
+                    "source": "same_tab_pr",
+                    "tabCount": plan.shapes().len(),
+                    "copiedCount": copied.len(),
+                    "tabs": details,
+                    "widthComputed": false
+                })),
+            );
+        }
     }
     if preserve && !selected_controls.is_empty() {
         let after = d.doc.para_text(&para2)?;
@@ -1329,4 +1914,16 @@ pub(crate) fn cell_set_text(
     }
     d.changed.push(target.to_string());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::content_xml;
+
+    #[test]
+    fn a_tab_without_a_template_is_an_error_not_a_panic() {
+        let err = content_xml("A\tB", "hp:t", None).unwrap_err();
+        assert_eq!(err.reason(), Some("no_native_tab_template"));
+        assert!(content_xml("AB", "hp:t", None).is_ok());
+    }
 }

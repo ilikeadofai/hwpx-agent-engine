@@ -295,6 +295,7 @@ fn parse_alignment(s: &str) -> Result<(Alignment, VerifyAlignment)> {
     Ok((a, va))
 }
 
+#[allow(clippy::type_complexity)]
 fn table_alignments(
     values: Option<&[TableColumnAlign]>,
 ) -> Result<(Option<Vec<Alignment>>, Option<Vec<VerifyAlignment>>)> {

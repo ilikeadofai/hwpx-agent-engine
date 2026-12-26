@@ -13,7 +13,7 @@ macro_rules! codes {
 
         impl Code {
             /// All codes in table order.
-            pub const ALL: [Code; 36] = [ $( Code::$variant, )* ];
+            pub const ALL: [Code; 37] = [ $( Code::$variant, )* ];
 
             /// The wire string of the code.
             pub fn as_str(self) -> &'static str {
@@ -58,6 +58,7 @@ codes! {
     RangeCrossesControl => "RANGE_CROSSES_CONTROL", Some("§6"), false;
     UnsupportedContentInRange => "UNSUPPORTED_CONTENT_IN_RANGE", Some("§6"), false;
     ControlsPreserved => "CONTROLS_PRESERVED", Some("0.2 §3"), true;
+    TabGeometryCopied => "TAB_GEOMETRY_COPIED", None, true;
     FormatCollapsed => "FORMAT_COLLAPSED", Some("§6"), true;
     MatchesSkipped => "MATCHES_SKIPPED", Some("0.2 §7-2"), true;
     FormFillSkipped => "FORM_FILL_SKIPPED", None, true;
@@ -320,7 +321,7 @@ mod tests {
     use super::*;
     use std::collections::BTreeSet;
 
-    const DOC_CODES: [&str; 36] = [
+    const DOC_CODES: [&str; 37] = [
         "PACKAGE_REJECTED",
         "RESOURCE_LIMIT",
         "STATE_INVARIANT_ERROR",
@@ -345,6 +346,7 @@ mod tests {
         "RANGE_CROSSES_CONTROL",
         "UNSUPPORTED_CONTENT_IN_RANGE",
         "CONTROLS_PRESERVED",
+        "TAB_GEOMETRY_COPIED",
         "FORMAT_COLLAPSED",
         "MATCHES_SKIPPED",
         "FORM_FILL_SKIPPED",
@@ -394,6 +396,7 @@ mod tests {
             warns,
             vec![
                 Code::ControlsPreserved,
+                Code::TabGeometryCopied,
                 Code::FormatCollapsed,
                 Code::MatchesSkipped,
                 Code::FormFillSkipped,

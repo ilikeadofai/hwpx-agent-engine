@@ -86,8 +86,10 @@ jobs:
       - name: cargo test --workspace --no-run
         run: cargo test --workspace --no-run
 
-      # These crates do not use the project publication/sync path. The full
-      # Windows save/lock suite remains separate while issues #1/#8 are open.
+      # Real directory sync, lock replacement and path rejection (issues #1, #5, #8).
+      - name: project save, export and lock tests
+        run: cargo test -p hae-project
+
       - name: portable core tests
         run: cargo test -p hae-model -p hae-edit -p hae-verify -p hae-package -p hae-zip -p hae-xml -p hae-hwp5
 

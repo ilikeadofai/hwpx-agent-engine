@@ -80,8 +80,10 @@ No claim is made that the installed binary contains this source change.
 - `insertAt` requires non-empty `text`. An out-of-range index fails atomically
   with `INVALID_ARGUMENT` / `control_index_out_of_range`. An anchor at a field
   marker fails atomically with `INVALID_ARGUMENT` / `field_boundary_at_control`;
-  a foreign-namespace control element fails with
-  `UNSUPPORTED_CONTENT_IN_RANGE` / `opaque_control_boundary`. An anchor inside
+  a foreign-namespace control element that is reachable in an unlocked
+  paragraph fails with `UNSUPPORTED_CONTENT_IN_RANGE` /
+  `opaque_control_boundary`; a paragraph already locked for foreign/opaque
+  markup fails earlier with `contains_opaque`. An anchor inside
   an `hp:t` with an uninterpreted attribute fails with
   `opaque_text_attributes`; a lexical barrier (comment/PI/CDATA) at the anchor
   codepoint fails with `barrier_at_boundary`. Inserting after a control whose
@@ -94,7 +96,11 @@ No claim is made that the installed binary contains this source change.
   (`controlAnchorsTruncated`). Literal tabs and U+FFFC inside `hp:t` text are not
   native control ordinals; `&#9;` is a text/ref piece, and a run-level object
   occupies one ordinal. Clients must use these anchors instead of counting
-  placeholder characters.
+  placeholder characters. Discovery now derives the same side reasons the
+  planner enforces: a leading `hp:ctrl` makes `before` unavailable
+  (`leading_ctrl_edge`), and a control followed by a combining mark/ZWJ makes
+  `after` unavailable (`grapheme_boundary_unsafe`). CDATA/comment/PI adjacency
+  stays `barrier_at_boundary`.
 
 ### 2.1 Zero-length ranges and paragraph edges
 
@@ -108,7 +114,10 @@ No claim is made that the installed binary contains this source change.
   with `barrier_at_boundary`.
 - A zero-length range at 0 whose first content unit is an `hp:ctrl` wrapper is
   refused with `UNSUPPORTED` / `leading_ctrl_edge`; text before a column/layout
-  control has no verified native semantics.
+  control has no verified native semantics. `insertAt {control:0,
+  placement:"before"}` on the same leading `hp:ctrl` is refused with the same
+  reason, and discovery marks that side `available:false`; a leading native tab
+  is not a `ctrl` wrapper and keeps its `before` side.
 - A zero-length range between two adjacent controls (no text/ref side and not a
   paragraph edge) is ambiguous and is refused with `INVALID_RANGE` /
   `ambiguous_control_boundary`. A non-control opacity cause is reported as
@@ -138,9 +147,37 @@ No claim is made that the installed binary contains this source change.
 - The option is discriminating, not cosmetic: for the fixture range `[9,11]`
   and text `목3`, `afterText` gives `'  1. 중간 제목3\t'` and `beforeText` gives
   `'  1. 중간 제\t목3'`.
-- Unknown/opaque (`Other`) elements, CDATA/comment/PI barriers, field markers,
+- Unknown/opaque (`Other`) elements, comment/PI barriers, field markers,
   reversed/out-of-bounds ranges, and unsupported `hp:t` attributes still fail.
   This change does not make opaque clusters editable.
+- **CDATA has an exact non-preserve span proof.** When a non-preserve range
+  covers characters inside `<![CDATA[...]]>`, the planner keeps the untouched
+  prefix/suffix as CDATA, inserts the escaped replacement as normal character
+  data (so `]]>` cannot close or inject a section), and leaves every neighbouring
+  ref/CDATA/native-tab byte untouched. `crates/hae-verify` re-derives the same
+  splice independently. A native tab cannot be inserted into CDATA
+  (`tab_in_cdata`), and a preserve range over CDATA is refused with
+  `cdata_preserve_unsupported`. This is a real implementation, not a blanket
+  "CDATA is unsupported" claim.
+- A literal tab character in existing text and an encoded `&#9;` are both text
+  scalars, distinct from a native `hp:tab`. A non-preserve range may replace
+  either with an exact raw byte span. Literal CR/LF in text are refused with
+  `line_break_in_text_range`; the advertised contract is tab-only. A
+  replacement tab is always written as a native `hp:tab` element, never as a
+  raw character.
+- **Leading/nested ctrl.** A leading run-level `hp:ctrl` is refused before every
+  insert fast path (`leading_ctrl_edge`) for both `range 0..0` and `insertAt`.
+  An `hp:ctrl` nested inside `hp:t` is not valid owned grammar and is refused
+  with `nested_ctrl_in_text` before or inside the text. A paragraph containing
+  foreign/opaque markup is locked by the model; the planner and the independent
+  gate both refuse text edits in it with `contains_opaque` (the unaddressable
+  split is not advertised as available). If a foreign control were reachable
+  outside that lock, `insertAt` still refuses it with
+  `opaque_control_boundary`.
+- **Guard order.** Range validity, control/field/CDATA scope and opaque `hp:t`
+  attributes are checked before any tab-template lookup, so a tab-bearing
+  invalid request reports its actual scope reason, never a masked
+  `no_native_tab_template`.
 
 ## 3. Native tab representation
 
@@ -151,24 +188,50 @@ A literal tab (`U+0009`) in replacement or new-paragraph text becomes a native
 <hp:t>LABEL<hp:tab width="17283" leader="3" type="2"/>12</hp:t>
 ```
 
-- **Tab attribute provenance.** The writer does not invent `width`/`leader`/
-  `type`. It requires one complete native tab in the same section and copies
-  those three attributes byte-for-value (`TabTemplate` in the editor,
-  `TabShape` in the independent verifier). The fixture uses
-  `width="17283" leader="3" type="2"` from the public corpus sample recorded in
-  the independent review. If the section has no complete native tab, a request
-  containing a literal tab fails closed with `UNSUPPORTED` /
-  `no_native_tab_template`; plain text keeps working. This is a deliberate
-  limit, not a claim that a bare `<hp:tab/>` is invalid or that these values are
-  Hancom-canonical. A Windows Hancom round-trip remains **not_checked**.
+- **Tab attribute provenance (scoped, per inserted tab, bounded).** The writer
+  does not invent `width`/`leader`/`type`. Each literal tab in one request gets
+  its own donor selection at its projected insertion codepoint, so a multi-tab
+  request is not flattened to one donor. Tier 1 is a complete native tab in the
+  target paragraph (nearest to that codepoint, ties to the earlier tab); tier 2
+  is a complete native tab in the nearest paragraph with the same `tabPrIDRef`
+  (preceding first, then following) and reports `TAB_GEOMETRY_COPIED`. The
+  search is bounded (`MAX_TAB_DONOR_PARAGRAPHS`; refusals carry
+  `donorSearchTruncated`) and never uses an unrelated first tab.
+  `controlsPlacement=beforeText` selects from the actual post-control anchor,
+  not `range.start`. An absent `hh:paraPr@tabPrIDRef` inherits tabPr 0 per the
+  public OWPML model (`CParaShapeType::m_uTabPrIDRef` default 0); a missing
+  paragraph `paraPrIDRef` or unresolved `paraPr` id is not defaulted.
+  `hp:switch` contributes only the applicable `hp:case` (required namespace
+  declared) or `hp:default` stop branch, so case/default stops are not unioned.
+  If the target `tabPr` declares `hh:tabItem` stops, the donor's
+  `type`/`leader` must match one of them; a donor from a different `tabPr` is
+  never used. If neither context has a complete tab, the request fails closed
+  with `UNSUPPORTED` / `no_native_tab_template`; plain text keeps working. This
+  is a deliberate limit, not a claim that a bare `<hp:tab/>` is invalid or that
+  the copied values are Hancom-canonical. The fixture's `width="17283"
+  leader="3" type="2"` comes from the public corpus sample recorded in the
+  independent review.
+- **Width is copied, not computed.** `hp:tab@width` is a cached advance for the
+  donor's cursor position. The engine has no font metrics or layout cursor, so a
+  new tab at a different prefix may not have the width Hancom would compute.
+  The public corpus maps `hp:tab@type` to `hh:tabItem@type` as 1=LEFT,
+  2=RIGHT, 4=DECIMAL (3=CENTER is the remaining enum value, not
+  corpus-witnessed), and `leader` 0=NONE / 3=DASH are witnessed; other leader
+  values follow the vendored rhwp fill-type mapping. That validates the stop
+  style, not the width. A section with no complete native tab still has no
+  creation path; automatic width creation and a Windows Hancom round-trip
+  remain **not_checked**. Public primary-source notes and the two open options
+  (bounded layout computation vs. a validated explicit native tab spec) are in
+  §7 below; the explicit-spec option does not close automatic creation.
 - The emitted element uses the same namespace prefix as its enclosing `hp:t`
   (or the run for a newly created `hp:t`). In a default-namespace document it
   is `<tab width=.../>`; under a rebound/alternate prefix it follows that prefix.
 - No header resource is created or changed. Paragraph-level `paraPrIDRef`,
   `styleIDRef`, run `charPrIDRef`, and the referenced `tabPr` definitions stay
-  byte-identical. Existing paragraph `tabPrIDRef`/tab-stop definitions therefore
-  apply unchanged. The control-editing fixture now contains
-  `hh:tabProperties`/`hh:tabPr id="0"` so the invariant is not vacuous.
+  byte-identical. The new tab is placed in the target paragraph whose
+  `tabPrIDRef` was used for donor validation; the definition is not rewritten.
+  The control-editing fixture contains `hh:tabProperties`/`hh:tabPr id="0"` so
+  the byte-preservation invariant is not vacuous.
 - `paragraph.insert` text with tabs becomes one `hp:t` with interleaved
   `hp:tab` children; it does not create extra runs merely for tabs.
 - Line breaks (`\n`, `\r`) remain `INVALID_REQUEST`. Existing native
@@ -257,14 +320,18 @@ Implementation:
 Tests/fixtures:
 
 - `crates/hae-edit/tests/tab_controls.rs` (new)
+- `crates/hae-edit/tests/tab_template_scope.rs` (new; contextual N1 donor tests)
 - `crates/hae-verify/tests/tab_controls.rs` (new)
+- `crates/hae-verify/tests/tab_template_scope.rs` (new; independent wrong-shape
+  candidates)
 - `crates/hae-exec/tests/tab_controls.rs` (new)
 - `tests/fixtures/control-editing/tab-controls.hwpx` (new synthetic fixture)
 - `tests/fixtures/control-editing/gen_tab_controls.py` (deterministic generator)
 - `tests/fixtures/control-editing/tab-controls.provenance.json` (source/entry/
   package hashes, including the real `hh:tabPr id="0"` resource)
 - `tests/fixtures/editing/editing_expected.json` (regenerated; the tab case is
-  `applied`)
+  `applied`, and the partial CDATA range is `applied` with the exact
+  prefix/suffix CDATA proof shared by the planner and save gate)
 - `tests/fixtures/editing/gen_editing.py` (tab case + legend updated; the
   generator is the source of truth)
 - `tests/fixtures/editing/tabs_control.hwpx` (native tab now carries the same
@@ -339,3 +406,28 @@ binary cannot prove the new source behavior.
 - The paragraph-insert first-run inheritance behavior measured by the audit
   (empty first run wins) is unchanged and recorded for the later
   template/copy owner.
+
+## 7. Public primary-source notes: width and TAB-free creation
+
+Read for design input only; this is not native validation.
+
+- Hancom's public OWPML model (Apache-2.0,
+  `hancom-io/hwpx-owpml-model`) was read at:
+  `OWPML/Class/Para/tab.cpp` (`hp:tab`), `OWPML/Class/Head/tabItem.cpp`
+  (`hh:tabItem`), `OWPML/Class/Head/TabDefType.cpp` (`hh:tabPr`),
+  `OWPML/Class/Head/ParaShapeType.cpp` (`hh:paraPr`), and
+  `OWPML/Class/Para/PType.cpp` (`hp:p`).
+- `CTab` initializes `width`/`leader`/`type` to 0 and only serializes them; it
+  has no font, cursor, or advance-to-next-stop computation. `CTabItem`
+  initializes `pos` to -1 and stores a stop position plus `type`/`leader`/
+  optional `unit`; `pos` is not an advance. `CParaShapeType` defaults
+  `tabPrIDRef` to 0. `CPType` defaults `paraPrIDRef` to `(UINT)-1`, i.e. an
+  absent paragraph reference is unset rather than silently 0.
+- Consequence: `hp:tab@width` is a cached advance, and public model code exposes
+  no way to derive it from `hh:tabPr`/`hh:tabItem` alone. Copying a complete tab
+  proves native shape, not geometric correctness at a different prefix.
+- Automatic TAB-free creation therefore remains **open**. The two honest
+  options are (1) a bounded layout computation with renderer/native evidence,
+  or (2) a validated explicit native tab specification supplied by the caller.
+  Option (2) is a separate API and does not close the automatic creation
+  requirement. A width-0 default is not used and native parity is not claimed.

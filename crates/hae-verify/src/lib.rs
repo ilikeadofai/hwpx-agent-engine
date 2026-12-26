@@ -310,6 +310,10 @@ fn verify_inner(
         permissions(&info, &xml)?;
     }
     let mut expected = original.clone();
+    let header_doc = match info.header.as_ref() {
+        Some(h) => Some(parse(&expected, h, limits)?),
+        None => None,
+    };
     let mut anchors = Anchors::new();
     let mut preview = Vec::new();
     let mut material = false;
@@ -463,7 +467,14 @@ fn verify_inner(
                 material = true;
             }
             VerifyOperation::ParagraphInsert { .. } | VerifyOperation::ParagraphDelete { .. } => {
-                let outcome = paragraph_structure::check(&mut expected, entry, &doc, target, op)?;
+                let outcome = paragraph_structure::check(
+                    &mut expected,
+                    entry,
+                    &doc,
+                    header_doc.as_ref(),
+                    target,
+                    op,
+                )?;
                 match &outcome.inside_table {
                     None => {
                         // The paragraph flow of this section changed: the cache
@@ -566,6 +577,7 @@ fn verify_inner(
                             insert_at: None,
                             controls_placement: ControlsPlacement::AfterText,
                             tabs: text::TabPolicy::Refused,
+                            header: None,
                         },
                     )? {
                         anchor(&mut anchors, entry, &doc, p)?;
@@ -677,6 +689,7 @@ fn verify_inner(
                         insert_at: *insert_at,
                         controls_placement: *controls_placement,
                         tabs: text::TabPolicy::Allowed,
+                        header: header_doc.as_ref(),
                     },
                 )? {
                     anchor(&mut anchors, entry, &doc, target)?;
@@ -909,7 +922,7 @@ fn verify_inner(
             return Err(fail("entry order/name changed outside request"));
         }
         if want.payload != got.payload {
-            return Err(fail(format!("unrequested or missing change in {}",want.name)).with_detail(serde_json::json!({"entry":want.name,"expectedSha256":hae_package::sha256_hex(&want.payload),"candidateSha256":hae_package::sha256_hex(&got.payload)})));
+            return Err(fail(format!("unrequested or missing change in {}",want.name)).with_reason("candidate_bytes_mismatch").with_detail(serde_json::json!({"entry":want.name,"expectedSha256":hae_package::sha256_hex(&want.payload),"candidateSha256":hae_package::sha256_hex(&got.payload)})));
         }
         if original.get(&want.name) != Some(&got.payload) {
             report.changed_entries.push(want.name.clone());

@@ -57,8 +57,8 @@ pub(crate) fn set_text(
                 preserve: false,
                 controls_placement: crate::text::ControlsPlacement::AfterText,
             },
-            None,
-        )?
+        )
+        .map(|(cuts, diag, _)| (cuts, diag))?
     } else if f.text_elements.is_empty() {
         let (run, at) = f.insertion.expect("admitted insertion site");
         let q = &x.el(run).qname;

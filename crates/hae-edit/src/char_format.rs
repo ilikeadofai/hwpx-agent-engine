@@ -334,7 +334,6 @@ pub(crate) fn text_format(
             preserve,
             controls_placement: crate::text::ControlsPlacement::AfterText,
         },
-        None,
     )?;
     let section = d.doc.doc_of(&para).clone();
     let mut runs: BTreeMap<usize, Vec<(usize, Range<usize>)>> = BTreeMap::new();

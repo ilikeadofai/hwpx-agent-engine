@@ -549,7 +549,15 @@ fn verify_lock_path(
         .metadata()
         .map_err(|_| EngineError::new(Code::ProjectLocked, stage, "bound lock handle invalid"))?;
     check_regular(&opened, path, stage)?;
-    check_link_count(lock_file, path, 1, stage)?;
+    // A deleted lockfile leaves the bound handle with no links. That is a lost
+    // lock (as on Unix), not a path-policy violation.
+    check_link_count(lock_file, path, 1, stage).map_err(|_| {
+        EngineError::new(
+            Code::ProjectLocked,
+            stage,
+            "project lockfile was removed, replaced or linked elsewhere",
+        )
+    })?;
     let opened_id = identity_from_file(lock_file, stage, "bound lock handle")?;
     let (path_file, current_id) =
         open_regular_file(path, true, true, Some(1), stage).map_err(|_| {

@@ -79,6 +79,34 @@ SECTION = (
     f'<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t charPrIDRef="0">ok{TAB}</hp:t></hp:run></hp:p>'
     # F8: CDATA barrier immediately before a tab (before-side anchor refusal).
     f'<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>a<![CDATA[x]]>{TAB}b</hp:t></hp:run></hp:p>'
+    # F1/F7 (r4): a control-only paragraph with no text element. The save gate
+    # must refuse text before this leading hp:ctrl even through its all-control
+    # insert fast path.
+    '<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:ctrl><hp:colPr/></hp:ctrl>'
+    "</hp:run></hp:p>"
+    # F7 (r4): hp:ctrl nested inside hp:t is not valid owned grammar. Both the
+    # editor and the independent gate must refuse touching or inserting before
+    # it; the trailing side stays a plain paragraph-edge append.
+    '<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>'
+    "<hp:ctrl><hp:colPr/></hp:ctrl>N</hp:t></hp:run></hp:p>"
+    # F4 (r4): a literal TAB character in text (distinct from &#9; and from a
+    # native hp:tab). It is a text scalar with an exact raw span.
+    '<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>RAW\tTAB</hp:t></hp:run></hp:p>'
+    # F3 (r4): mixed &#xAC00; / &amp; / &lt; / CDATA / encoded &#9; / native tab
+    # in one hp:t plus a run-level field marker. Byte cases must preserve every
+    # neighbour outside the covered range.
+    '<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>'
+    "&#xAC00;&amp;&lt;<![CDATA[ <raw> & ]]>&#9;"
+    f"{TAB}T</hp:t><hp:fieldBegin id=\"9\"/><hp:fieldEnd id=\"9\"/></hp:run></hp:p>"
+    # F2 (r4): deterministic actual control counts at the 64-anchor page edge.
+    # 63/64 must not truncate; 65/70 must page 64 ordinals 0..63 and set the
+    # truncation flag. Geometry/provenance is the same canonical TAB as above.
+    f'<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>B63{TAB * 63}</hp:t></hp:run></hp:p>'
+    f'<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>B64{TAB * 64}</hp:t></hp:run></hp:p>'
+    f'<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>B65{TAB * 65}</hp:t></hp:run></hp:p>'
+    f'<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>B70{TAB * 70}</hp:t></hp:run></hp:p>'
+    # F9 (r4): leading native tab (not hp:ctrl) stays available on both sides.
+    f'<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>{TAB}LEAD</hp:t></hp:run></hp:p>'
     "</hs:sec>"
 )
 

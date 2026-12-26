@@ -502,7 +502,7 @@ fn verifier_insert_at_applies_opaque_attribute_and_foreign_control_policy() {
     );
     assert_eq!(
         reason(&old, &candidate(&old, foreign), op).as_deref(),
-        Some("opaque_control_boundary")
+        Some("contains_opaque")
     );
 }
 

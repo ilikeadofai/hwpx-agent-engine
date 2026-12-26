@@ -274,8 +274,8 @@ fn three_by_three_header_bold_shade_common_font_and_column_align() {
         .any(|v| v["kind"] == "paraPr" && v["action"] == "added"));
 
     let doc = c.doc();
-    let table = doc.nodes.iter().find(|n| n.kind == Kind::Table).unwrap();
-    let xml = doc.doc_of(table);
+    let _table = doc.nodes.iter().find(|n| n.kind == Kind::Table).unwrap();
+
     let cells: Vec<_> = doc.nodes.iter().filter(|n| n.kind == Kind::Cell).collect();
     assert_eq!(cells.len(), 9);
     let header_cell = cells
@@ -501,8 +501,7 @@ fn all_donor_borders_and_diagonal_survive_the_clone() {
         .split("<hh:borderFill id=\"")
         .filter_map(|s| s.split('"').next())
         .map(str::to_string)
-        .filter(|id| !before.contains(&format!("<hh:borderFill id=\"{id}\"")))
-        .next()
+        .find(|id| !before.contains(&format!("<hh:borderFill id=\"{id}\"")))
         .expect("new borderFill id");
     let start = after
         .find(&format!("<hh:borderFill id=\"{new_id}\""))
@@ -1089,7 +1088,7 @@ fn preflight_budget_rejects_optin_creation_before_apply_and_ignores_legacy() {
         cells: vec![vec!["a".into(), "b".into()]],
         style,
     };
-    let err = hae_edit::preflight_edit_budget(&doc, &[op.clone()], 1).unwrap_err();
+    let err = hae_edit::preflight_edit_budget(&doc, std::slice::from_ref(&op), 1).unwrap_err();
     assert_eq!(err.code(), Code::ResourceLimit);
     assert_eq!(err.reason(), Some("table_style_resource_limit"));
     // A huge remaining budget accepts the same plan.
@@ -1229,14 +1228,14 @@ fn preflight_charges_styled_noncreating_and_style_only_paths() {
         ],
         style,
     };
-    let plan = hae_edit::preflight_edit_budget_plan(&doc, &[op.clone()]).unwrap();
+    let plan = hae_edit::preflight_edit_budget_plan(&doc, std::slice::from_ref(&op)).unwrap();
     assert_eq!(plan.charged_operations, 1);
     assert_eq!(
         plan.resources, 0,
         "createResources=false cannot add a resource"
     );
     assert!(plan.working_bytes > 0);
-    let err = hae_edit::preflight_edit_budget(&doc, &[op.clone()], 1).unwrap_err();
+    let err = hae_edit::preflight_edit_budget(&doc, std::slice::from_ref(&op), 1).unwrap_err();
     assert_eq!(err.code(), Code::ResourceLimit);
     assert_eq!(err.reason(), Some("table_style_resource_limit"));
 
@@ -1256,10 +1255,11 @@ fn preflight_charges_styled_noncreating_and_style_only_paths() {
             ..EditStyle::default()
         },
     };
-    let plan = hae_edit::preflight_edit_budget_plan(&doc, &[style_only.clone()]).unwrap();
+    let plan =
+        hae_edit::preflight_edit_budget_plan(&doc, std::slice::from_ref(&style_only)).unwrap();
     assert_eq!(plan.resources, 0);
     assert_eq!(
-        hae_edit::preflight_edit_budget(&doc, &[style_only.clone()], 1)
+        hae_edit::preflight_edit_budget(&doc, std::slice::from_ref(&style_only), 1)
             .unwrap_err()
             .reason(),
         Some("table_style_resource_limit")
@@ -1277,7 +1277,7 @@ fn preflight_charges_styled_noncreating_and_style_only_paths() {
         target: cell.id.clone(),
         format,
     };
-    let plan = hae_edit::preflight_edit_budget_plan(&doc, &[cell_op.clone()]).unwrap();
+    let plan = hae_edit::preflight_edit_budget_plan(&doc, std::slice::from_ref(&cell_op)).unwrap();
     assert_eq!(plan.resources, 0);
     assert!(plan.scanned_definitions >= 1);
     assert!(plan.working_bytes > 0);
@@ -1473,7 +1473,7 @@ fn preflight_peak_reserves_the_candidate_export_and_verifier_phases() {
             create_resources: true,
         },
     };
-    let plan = hae_edit::preflight_edit_budget_plan(&doc, &[op.clone()]).unwrap();
+    let plan = hae_edit::preflight_edit_budget_plan(&doc, std::slice::from_ref(&op)).unwrap();
     // The reservation is at least several times the package payload: it
     // includes export, candidate archive, payload reparses and the expected
     // package. This is a bounded estimate, not a measured peak.
@@ -1484,7 +1484,7 @@ fn preflight_peak_reserves_the_candidate_export_and_verifier_phases() {
         doc.state.total_bytes()
     );
     // The exact boundary is enforced: working-1 is refused, working accepted.
-    hae_edit::preflight_edit_budget(&doc, &[op.clone()], plan.working_bytes).unwrap();
+    hae_edit::preflight_edit_budget(&doc, std::slice::from_ref(&op), plan.working_bytes).unwrap();
     let err = hae_edit::preflight_edit_budget(&doc, &[op], plan.working_bytes - 1).unwrap_err();
     assert_eq!(err.code(), Code::ResourceLimit);
 }

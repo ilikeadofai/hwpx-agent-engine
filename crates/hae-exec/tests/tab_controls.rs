@@ -1,7 +1,7 @@
 //! Executor-level end-to-end proof for USERPRIORITY1: literal-tab text becomes
 //! a native hp:tab, insertion after a trailing tab, controlled placement,
 //! dryRun, history and export/reopen all share the same registry contract.
-use hae_diag::Limits;
+use hae_diag::{Code, Limits};
 use hae_exec::{ResponseEnvelope, SessionExecutor};
 use serde_json::{json, Value};
 use std::{fs, path::PathBuf};
@@ -236,15 +236,40 @@ fn invalid_boundaries_fail_atomically_and_line_breaks_stay_refused() {
     let mut c = Case::new();
     let toc = c.find("  1. 중간");
     let original = fs::read(c.root.join("in.hwpx")).unwrap();
-    for params in [
-        json!({"target": toc, "insertAt": {"control": 9, "placement": "after"}, "text": "X"}),
-        json!({"target": toc, "range": {"start": 11, "end": 11}, "text": "A\nB"}),
-        json!({"target": toc, "range": {"start": 0, "end": 0}, "text": "A\nB"}),
+    for (params, code, reason) in [
+        (
+            json!({"target": toc, "insertAt": {"control": 9, "placement": "after"}, "text": "X"}),
+            Code::InvalidArgument,
+            "control_index_out_of_range",
+        ),
+        (
+            json!({"target": toc, "range": {"start": 11, "end": 11}, "text": "A\nB"}),
+            Code::InvalidRequest,
+            "line_break_in_text",
+        ),
+        (
+            json!({"target": toc, "range": {"start": 0, "end": 0}, "text": "A\nB"}),
+            Code::InvalidRequest,
+            "line_break_in_text",
+        ),
     ] {
         let r = c.exec.call("text.replace", params, Some(c.version), false);
         assert!(!r.ok, "unexpected success: {r:?}");
-        assert_eq!(c.version, 0);
+        assert_eq!(r.diagnostics[0].code, code, "{r:?}");
+        assert_eq!(r.diagnostics[0].reason.as_deref(), Some(reason), "{r:?}");
+        // The harness's cached version is not the session's actual revision.
+        assert_eq!(c.exec.current_revision(), Some(0), "{r:?}");
+        let inspect = c
+            .exec
+            .call("document.inspect", json!({"limit": 1}), None, false);
+        assert!(inspect.ok, "{:?}", inspect.diagnostics);
+        assert_eq!(
+            inspect.result.unwrap()["revision"].as_u64(),
+            Some(0),
+            "document.inspect after a refused request"
+        );
     }
+    assert_eq!(c.exec.current_revision(), Some(0));
     let out = c.root.join("still.hwpx");
     assert!(
         c.exec
@@ -302,7 +327,7 @@ fn batch_uses_one_revision_and_rolls_back_a_failed_control_request() {
         false,
     );
     assert!(!failed.ok, "{failed:?}");
-    assert_eq!(c.version, 1);
+    assert_eq!(c.exec.current_revision(), Some(1));
     let still = c.root.join("batch-still.hwpx");
     assert!(
         c.exec
@@ -310,6 +335,32 @@ fn batch_uses_one_revision_and_rolls_back_a_failed_control_request() {
             .ok
     );
     assert_eq!(fs::read(still).unwrap(), bytes);
+
+    // A failure after an earlier step has already been planned/applied still
+    // rolls the whole batch back. No test-only production bypass is used: the
+    // second step addresses the paragraph the first step removed.
+    let second = c.find("SECOND");
+    let post_plan_failure = c.call(
+        "command.batch",
+        json!({"steps":[
+            {"command":"paragraph.delete","params":{"target":second,"count":1}},
+            {"command":"text.replace","params":{
+                "target":second,
+                "range":{"start":0,"end":1},
+                "text":"X"
+            }}
+        ]}),
+        false,
+    );
+    assert!(!post_plan_failure.ok, "{post_plan_failure:?}");
+    assert_eq!(c.exec.current_revision(), Some(1));
+    let still2 = c.root.join("batch-still2.hwpx");
+    assert!(
+        c.exec
+            .call("document.export", json!({"path": still2}), None, false)
+            .ok
+    );
+    assert_eq!(fs::read(still2).unwrap(), bytes);
 }
 
 #[test]
@@ -385,6 +436,103 @@ fn discovery_advertises_control_anchors_without_mistaking_text_placeholders() {
         .unwrap();
     assert_eq!(anchors.len(), 1);
     assert_eq!(anchors[0]["kind"], "tab");
+
+    // N2: a leading hp:ctrl wrapper refuses `before` in discovery, while
+    // `after` remains available and a leading native tab stays allowed.
+    let leading = c.outline("L");
+    let anchors = leading["edits"]["text.replace"]["controlAnchors"]
+        .as_array()
+        .unwrap();
+    assert_eq!(anchors.len(), 1);
+    assert_eq!(anchors[0]["kind"], "ctrl");
+    assert_eq!(anchors[0]["before"]["available"], false);
+    assert_eq!(anchors[0]["before"]["reason"], "leading_ctrl_edge");
+    assert_eq!(anchors[0]["after"]["available"], true);
+
+    // N3: a control followed by a combining mark refuses `after` in discovery.
+    let combining = c.outline("a\t\u{301}");
+    let anchors = combining["edits"]["text.replace"]["controlAnchors"]
+        .as_array()
+        .unwrap();
+    assert_eq!(anchors.len(), 1);
+    assert_eq!(anchors[0]["kind"], "tab");
+    assert_eq!(anchors[0]["before"]["available"], true);
+    assert_eq!(anchors[0]["after"]["available"], false);
+    assert_eq!(anchors[0]["after"]["reason"], "grapheme_boundary_unsafe");
+
+    // A CDATA neighbour is a barrier, not an available anchor side.
+    let cdata = c.outline("CD");
+    let anchors = cdata["edits"]["text.replace"]["controlAnchors"]
+        .as_array()
+        .unwrap();
+    assert_eq!(anchors.len(), 1);
+    assert_eq!(anchors[0]["before"]["available"], false);
+    assert_eq!(anchors[0]["before"]["reason"], "barrier_at_boundary");
+
+    // An astral scalar after the control does not extend the grapheme.
+    let astral = c.outline("🙂");
+    let anchors = astral["edits"]["text.replace"]["controlAnchors"]
+        .as_array()
+        .unwrap();
+    assert_eq!(anchors.len(), 1);
+    assert_eq!(anchors[0]["after"]["available"], true);
+
+    // The bounded 64-anchor page keeps correct ordinals and marks truncation.
+    // The fixture carries actual 63/64/65/70-control paragraphs; the boundary
+    // is derived from real input, never from a nonexistent synthetic anchor.
+    for (prefix, expected, truncated) in [("B63", 63usize, false), ("B64", 64, false)] {
+        let p = c.outline(prefix);
+        let anchors = p["edits"]["text.replace"]["controlAnchors"]
+            .as_array()
+            .unwrap();
+        assert_eq!(anchors.len(), expected, "{prefix}: {p}");
+        assert_eq!(
+            p["edits"]["text.replace"]["controlAnchorsTruncated"],
+            json!(truncated),
+            "{prefix}: {p}"
+        );
+        for (i, a) in anchors.iter().enumerate() {
+            assert_eq!(a["ordinal"].as_u64(), Some(i as u64), "{prefix}: {a}");
+        }
+    }
+    for prefix in ["B65", "B70"] {
+        let p = c.outline(prefix);
+        let anchors = p["edits"]["text.replace"]["controlAnchors"]
+            .as_array()
+            .unwrap();
+        assert_eq!(anchors.len(), 64, "{prefix}: {p}");
+        assert_eq!(
+            p["edits"]["text.replace"]["controlAnchorsTruncated"],
+            json!(true),
+            "{prefix}: {p}"
+        );
+        for (i, a) in anchors.iter().enumerate() {
+            assert_eq!(a["ordinal"].as_u64(), Some(i as u64), "{prefix}: {a}");
+        }
+    }
+
+    // F9: a leading native tab is not hp:ctrl, so `before` stays available
+    // and the request actually succeeds.
+    let lead = c.outline("LEAD");
+    let anchors = lead["edits"]["text.replace"]["controlAnchors"]
+        .as_array()
+        .unwrap();
+    assert_eq!(anchors.len(), 1);
+    assert_eq!(anchors[0]["kind"], "tab");
+    assert_eq!(anchors[0]["before"]["available"], true);
+    assert_eq!(anchors[0]["after"]["available"], true);
+    let lead_id = lead["nodeId"].as_str().unwrap().to_string();
+    let lead_before = c.call(
+        "text.replace",
+        json!({
+            "target": lead_id,
+            "insertAt": {"control": 0, "placement": "before"},
+            "text": "X"
+        }),
+        false,
+    );
+    assert!(lead_before.ok, "{:?}", lead_before.diagnostics);
+    assert_eq!(c.text(&lead_id), "X\tLEAD");
 }
 
 #[test]

@@ -28,6 +28,7 @@
 | RANGE_CROSSES_CONTROL | §6 | 1 | 범위가 탭·줄바꿈·필드·개체 경계를 지남 |
 | UNSUPPORTED_CONTENT_IN_RANGE | §6 | 1 | 범위 안 텍스트 외 자식·해석 불가 속성 |
 | CONTROLS_PRESERVED | 0.2 §3 | 1 | (경고) 범위 내 개체·탭·줄바꿈 유지. detail.count는 유지 수, detail.offsets는 그 개체들의 변경 후 문단 grapheme 오프셋 배열(원래 순서) |
+| TAB_GEOMETRY_COPIED | 추가 | 1 | (경고) 다른 문단(같은 tabPrIDRef)의 native hp:tab width/leader/type를 복사해 새 탭을 만들었으며 width는 재계산하지 않음. detail.source=same_tab_pr, tabCount, copiedCount, tabs[{tabOrdinal, targetTabPrIDRef, sourceTabPrIDRef, sourceParagraphElement, selectedCodepoint, width/leader/type, widthComputed=false}], widthComputed=false. 각 삽입 탭은 실제 삽입 위치에서 문맥 donor를 선택하며, beforeText는 마지막 covered control 뒤 실제 위치를 쓴다 |
 | FORMAT_COLLAPSED | §6 | 1 | (경고) 여러 글자 모양이 하나로 합쳐짐 |
 | MATCHES_SKIPPED | 0.2 §7-2 | 1 | (경고) text.replaceAll이 건너뛴 일치가 있음. detail.count는 총 건너뛴 수, detail.reasons[]는 사유별 {reason, count, locations[{nodeId, range}] 최대 50, locationsTruncated}. 사유: crosses_control(개체·탭·줄바꿈·필드 표식을 가로지름), grapheme_boundary(자소 경계가 맞지 않음), unsupported_markup(CDATA·주석·PI·리터럴 제어문자·해석 불가 속성 등), paragraph_not_editable(잠긴 문단 또는 불투명 요소가 가리키는 문단). range는 명령 전 문단의 grapheme 반열린 구간이며 경계가 맞지 않으면 바깥쪽으로 올린 구간 |
 | FORM_FILL_SKIPPED | 추가 | 1 | (경고) form.fill이 strict:false에서 채우지 못한 라벨이 있음. detail.count와 detail.skipped[]({label, reason, detail?}) 참고 |

@@ -66,6 +66,10 @@ fn split_run_range_keeps_unselected_bytes_and_first_shape() {
 }
 #[test]
 fn cdata_text_can_be_partially_replaced_without_losing_neighbors() {
+    // The planner and the independent gate share the same CDATA span contract:
+    // untouched prefix/suffix stay CDATA, the replacement is escaped character
+    // data (so `]]>` cannot close the section), and every neighbouring byte is
+    // preserved.
     let d = fixture(&p("pre<![CDATA[a<b&c]]>post"));
     let id = para(&d, 0);
     let a = apply(
@@ -81,7 +85,11 @@ fn cdata_text_can_be_partially_replaced_without_losing_neighbors() {
     )
     .unwrap();
     assert_eq!(text(&a.doc, &id), "prea]]> &cpost");
-    assert!(xml(&a.doc).contains("pre"));
+    assert!(
+        xml(&a.doc).contains("<hp:t>pre<![CDATA[a]]>]]&gt; &amp;<![CDATA[c]]>post</hp:t>"),
+        "{}",
+        xml(&a.doc)
+    );
     Document::open(a.doc.to_hwpx().unwrap(), &Limits::default()).unwrap();
 }
 #[test]
@@ -482,4 +490,37 @@ fn every_advertised_grapheme_subrange_is_supported_by_planner() {
             }
         }
     }
+}
+
+#[test]
+fn cell_set_text_keeps_its_strict_tab_and_line_break_contract() {
+    let d = fixture(
+        r#"<hp:p><hp:run><hp:tbl><hp:tr><hp:tc><hp:cellAddr rowAddr="0" colAddr="0"/><hp:subList><hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>cell</hp:t></hp:run></hp:p></hp:subList></hp:tc></hp:tr></hp:tbl></hp:run></hp:p>"#,
+    );
+    let cell = d
+        .nodes
+        .iter()
+        .find(|n| n.kind == Kind::Cell)
+        .unwrap()
+        .id
+        .clone();
+    let original = d.to_hwpx().unwrap();
+    for (text, reason) in [
+        ("a\tb", "tab_or_line_break_in_text"),
+        ("a\nb", "tab_or_line_break_in_text"),
+        ("a\rb", "tab_or_line_break_in_text"),
+    ] {
+        let err = apply(
+            &d,
+            &[EditOp::CellSetText {
+                target: cell.clone(),
+                text: text.into(),
+                preserve: false,
+            }],
+        )
+        .unwrap_err();
+        assert_eq!(err.code(), Code::InvalidRequest, "{text:?}");
+        assert_eq!(err.reason(), Some(reason), "{text:?}");
+    }
+    assert_eq!(d.to_hwpx().unwrap(), original);
 }
