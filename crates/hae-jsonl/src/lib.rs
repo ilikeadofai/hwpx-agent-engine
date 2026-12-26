@@ -3,11 +3,11 @@
 //! The server writes one `hello` line (sessionId, writerId), then answers each
 //! request line with exactly one response line. The client fills
 //! `writerId` and `requestSequence`; the executor enforces ordering, replay and
-//! conflict rules. Requests over 1MiB and responses over 4MiB are refused with
-//! `RESOURCE_LIMIT` without consuming a sequence number (an oversize request is
-//! never forwarded). Diagnostics logs go to stderr only.
+//! conflict rules. A request over 1MiB is refused with `RESOURCE_LIMIT` and never
+//! forwarded, so it consumes no sequence number. A response over 4MiB is replaced
+//! (see [`response_too_large`]). Diagnostics logs go to stderr only.
 
-use hae_diag::{Code, Diagnostic, Stage};
+use hae_diag::{Code, Diagnostic, Severity, Stage};
 use hae_exec::{RequestEnvelope, ResponseEnvelope, SessionExecutor};
 use serde_json::{json, Value};
 use std::io::{self, BufRead, Write};
@@ -89,8 +89,51 @@ fn error_response(
     }
 }
 
-/// Response replacing one that exceeds the 4MiB limit.
+/// The part of an edit's result that is kept when its report does not fit.
+/// `None` when the request did not change the document (reads, dry runs).
+fn committed_summary(response: &ResponseEnvelope) -> Option<Value> {
+    let r = response.result.as_ref().filter(|_| response.ok)?;
+    let (before, after) = (r["beforeVersion"].as_u64()?, r["afterVersion"].as_u64()?);
+    (after > before).then(|| {
+        json!({
+            "outcome": r["outcome"],
+            "beforeVersion": before,
+            "afterVersion": after,
+            "historyEvicted": r["historyEvicted"],
+            "reportOmitted": true,
+        })
+    })
+}
+
+/// Response replacing one that exceeds the 4MiB limit. A read or dry run becomes
+/// an error. A committed edit stays `ok` with its new version and without its
+/// report: an error would tell the caller that nothing changed.
 pub fn response_too_large(response: &ResponseEnvelope, bytes: usize) -> ResponseEnvelope {
+    if let Some(summary) = committed_summary(response) {
+        let mut note = Diagnostic::error(
+            Code::ResourceLimit,
+            Stage::Request,
+            format!("the edit IS COMMITTED as version {}; only its report was omitted ({bytes} bytes, limit {MAX_RESPONSE_BYTES}). Do not send it again; continue with that version and read node ids with element.query", summary["afterVersion"]),
+        )
+        .with_reason("response_too_large")
+        .with_detail(json!({
+            "limitBytes": MAX_RESPONSE_BYTES,
+            "responseBytes": bytes,
+            "committed": true,
+            "omittedDiagnostics": response.diagnostics.len(),
+        }));
+        note.severity = Severity::Warning;
+        return ResponseEnvelope {
+            result: Some(summary),
+            diagnostics: vec![note],
+            schema_version: response.schema_version,
+            session_id: response.session_id.clone(),
+            request_id: response.request_id.clone(),
+            command: response.command.clone(),
+            ok: true,
+            replayed: response.replayed,
+        };
+    }
     error_response(
         &response.session_id,
         response.request_id.clone(),
@@ -101,7 +144,7 @@ pub fn response_too_large(response: &ResponseEnvelope, bytes: usize) -> Response
             format!("response of {bytes} bytes exceeds the {MAX_RESPONSE_BYTES} byte limit; use cursors to page large results"),
         )
         .with_reason("response_too_large")
-        .with_detail(json!({ "limitBytes": MAX_RESPONSE_BYTES, "responseBytes": bytes })),
+        .with_detail(json!({ "limitBytes": MAX_RESPONSE_BYTES, "responseBytes": bytes, "committed": false })),
     )
 }
 
@@ -311,5 +354,42 @@ mod tests {
             ..big
         };
         assert!(serde_json::from_str::<Value>(&encode_response(&small)).unwrap()["ok"] == true);
+    }
+
+    #[test]
+    fn oversize_report_of_a_committed_edit_keeps_ok_and_the_new_version() {
+        let reply = |result: Value| {
+            let big = ResponseEnvelope {
+                schema_version: 1,
+                session_id: "ses-x".into(),
+                request_id: Some("req-1".into()),
+                command: "table.insertRow".into(),
+                ok: true,
+                replayed: true,
+                result: Some(result),
+                diagnostics: Vec::new(),
+            };
+            serde_json::from_str::<Value>(&encode_response(&big)).unwrap()
+        };
+        let ids = "x".repeat(MAX_RESPONSE_BYTES);
+        let done = reply(
+            json!({"outcome":"applied","beforeVersion":4,"afterVersion":5,
+            "historyEvicted":true,"changedIds":[ids]}),
+        );
+        assert_eq!(done["ok"], true);
+        assert_eq!(done["replayed"], true);
+        assert_eq!(
+            done["result"],
+            json!({"outcome":"applied","beforeVersion":4,"afterVersion":5,
+                "historyEvicted":true,"reportOmitted":true})
+        );
+        assert_eq!(done["diagnostics"][0]["reason"], "response_too_large");
+        assert_eq!(done["diagnostics"][0]["severity"], "warning");
+        // A dry run changed nothing, so it stays an error.
+        let dry = reply(json!({"outcome":"applied","dryRun":true,"beforeVersion":4,
+            "afterVersion":4,"changedIds":[ids]}));
+        assert_eq!(dry["ok"], false);
+        assert_eq!(dry["diagnostics"][0]["severity"], "error");
+        assert_eq!(dry["diagnostics"][0]["detail"]["committed"], false);
     }
 }

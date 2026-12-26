@@ -136,3 +136,57 @@ fn text_continuation_works_as_sent_in_the_stateless_protocol() {
     assert!(read >= 1_100_000 && parts > 1, "{read} in {parts}");
     assert_eq!(c.finish().0, 0);
 }
+
+/// An edit whose report does not fit is done: the reply must say so and give
+/// the version the next request needs.
+#[test]
+fn an_edit_with_an_oversized_report_is_reported_as_committed() {
+    let temp = TempDir::new("wire-edit");
+    let mut c = McpClient::start(temp.path());
+    let path = temp.path().join("new.hwpx");
+    let (r, _) = c.call_tool(
+        "document_create",
+        json!({"path":path,"paragraphs":["first"]}),
+    );
+    assert_eq!(r["ok"], true, "{r}");
+    let (open, _) = c.call_tool("document_open", json!({"path":path}));
+    let doc = open["result"]["documentId"].clone();
+    let (q, _) = c.call_tool(
+        "element_query",
+        json!({"documentId":doc,"kind":"paragraph"}),
+    );
+    let (r, _) = c.call_tool(
+        "table_insert",
+        json!({"documentId":doc,"expectedVersion":0,"target":q["result"]["matches"][0]["nodeId"],
+            "position":"after","rows":1,"columns":64,"width":64000,"rowHeight":1000}),
+    );
+    assert_eq!(r["ok"], true, "{r}");
+    let (q, _) = c.call_tool("element_query", json!({"documentId":doc,"kind":"table"}));
+    let table = q["result"]["matches"][0]["nodeId"].clone();
+    let args = |version: u64, dry: bool| {
+        json!({"documentId":doc,"expectedVersion":version,"target":table,"index":1,
+            "count":220,"dryRun":dry})
+    };
+    let (r, error) = c.call_tool("table_insert_row", args(1, false));
+    assert!(!error);
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(
+        r["result"],
+        json!({"outcome":"applied","beforeVersion":1,"afterVersion":2,
+            "historyEvicted":false,"reportOmitted":true})
+    );
+    let d = &r["diagnostics"][0];
+    assert_eq!(d["severity"], "warning");
+    assert_eq!(d["reason"], "response_too_large");
+    assert_eq!(d["detail"]["committed"], true);
+    // The version is the one to go on with, and the edit is there to undo.
+    let (undo, _) = c.call_tool(
+        "history_undo",
+        json!({"documentId":doc,"expectedVersion":2}),
+    );
+    assert_eq!(undo["ok"], true, "{undo}");
+    assert_eq!(undo["result"]["afterVersion"], 3);
+    let (q, _) = c.call_tool("element_query", json!({"documentId":doc,"kind":"table"}));
+    assert_eq!(q["result"]["matches"][0]["rows"], 1);
+    assert_eq!(c.finish().0, 0);
+}
