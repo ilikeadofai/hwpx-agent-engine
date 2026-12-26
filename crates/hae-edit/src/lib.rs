@@ -21,6 +21,7 @@ mod object_structure;
 mod paragraph_structure;
 mod replace_all;
 mod section;
+mod step_refs;
 mod style_resources;
 mod table;
 mod table_insert;
@@ -31,11 +32,14 @@ use hae_diag::{Code, Diagnostic, EngineError, Result, Stage};
 use hae_model::{Document, Kind, Node, NodeRemap, StructureDelta, TableRemap};
 use hae_xml::{ParseOptions, XmlDoc};
 use serde::Serialize;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
 
-pub use budget::{preflight_edit_budget, preflight_edit_budget_plan, EditBudgetPlan};
+pub use budget::{
+    preflight_batch_budget, preflight_edit_budget, preflight_edit_budget_plan, EditBudgetPlan,
+};
 pub use char_format::CharProps;
 pub use equation::EquationProps;
 pub use equation_insert::validate_script;
@@ -53,6 +57,10 @@ pub use replace_all::{
     DEFAULT_MAX_MATCHES, HARD_MAX_MATCHES,
 };
 pub use section::{resolve_section, Margins, PageNumbering, PageSettings, Visibility};
+pub use step_refs::{
+    collect_step_references, is_step_reference, parse_step_reference, step_reference_error,
+    ResolvedReference, StepReference, StepSelector,
+};
 pub use table::{CellFormat, CellMargin};
 pub use table_insert::TableStyle;
 pub use text::{ControlsPlacement, TextInsertAt, TextPlacement};
@@ -412,6 +420,80 @@ impl EditOp {
             }
         }
     }
+
+    /// Every field that holds a nodeId, in a fixed order. A new nodeId field
+    /// belongs here and in `node_fields_mut`, or it cannot hold a step reference.
+    pub fn node_fields(&self) -> Vec<&String> {
+        match self {
+            EditOp::ParagraphSetStyle { targets, .. } => targets.iter().collect(),
+            EditOp::HeaderSetText { scope, .. }
+            | EditOp::TextReplaceAll { scope, .. }
+            | EditOp::FormFill { scope, .. } => scope.iter().collect(),
+            EditOp::TableSetColumnWidths { target, .. }
+            | EditOp::TableSetRowHeights { target, .. }
+            | EditOp::TableInsertRow { target, .. }
+            | EditOp::TableDeleteRow { target, .. }
+            | EditOp::TableInsertColumn { target, .. }
+            | EditOp::TableDeleteColumn { target, .. }
+            | EditOp::CellSetFormat { target, .. }
+            | EditOp::CellSetSize { target, .. }
+            | EditOp::EquationSetScript { target, .. }
+            | EditOp::EquationSetProperties { target, .. }
+            | EditOp::ImageFit { target, .. }
+            | EditOp::SectionSetPage { target, .. }
+            | EditOp::SectionSetPageNumbering { target, .. }
+            | EditOp::SectionSetVisibility { target, .. }
+            | EditOp::FieldSetText { target, .. }
+            | EditOp::TextFormat { target, .. }
+            | EditOp::TextReplace { target, .. }
+            | EditOp::ParagraphFormat { target, .. }
+            | EditOp::CellSetText { target, .. }
+            | EditOp::CellSetParagraphs { target, .. }
+            | EditOp::ImageReplace { target, .. }
+            | EditOp::ParagraphInsert { target, .. }
+            | EditOp::ParagraphDelete { target, .. }
+            | EditOp::TableInsert { target, .. }
+            | EditOp::TableDelete { target, .. }
+            | EditOp::EquationInsert { target, .. }
+            | EditOp::ImageInsert { target, .. } => vec![target],
+        }
+    }
+
+    pub(crate) fn node_fields_mut(&mut self) -> Vec<&mut String> {
+        match self {
+            EditOp::ParagraphSetStyle { targets, .. } => targets.iter_mut().collect(),
+            EditOp::HeaderSetText { scope, .. }
+            | EditOp::TextReplaceAll { scope, .. }
+            | EditOp::FormFill { scope, .. } => scope.iter_mut().collect(),
+            EditOp::TableSetColumnWidths { target, .. }
+            | EditOp::TableSetRowHeights { target, .. }
+            | EditOp::TableInsertRow { target, .. }
+            | EditOp::TableDeleteRow { target, .. }
+            | EditOp::TableInsertColumn { target, .. }
+            | EditOp::TableDeleteColumn { target, .. }
+            | EditOp::CellSetFormat { target, .. }
+            | EditOp::CellSetSize { target, .. }
+            | EditOp::EquationSetScript { target, .. }
+            | EditOp::EquationSetProperties { target, .. }
+            | EditOp::ImageFit { target, .. }
+            | EditOp::SectionSetPage { target, .. }
+            | EditOp::SectionSetPageNumbering { target, .. }
+            | EditOp::SectionSetVisibility { target, .. }
+            | EditOp::FieldSetText { target, .. }
+            | EditOp::TextFormat { target, .. }
+            | EditOp::TextReplace { target, .. }
+            | EditOp::ParagraphFormat { target, .. }
+            | EditOp::CellSetText { target, .. }
+            | EditOp::CellSetParagraphs { target, .. }
+            | EditOp::ImageReplace { target, .. }
+            | EditOp::ParagraphInsert { target, .. }
+            | EditOp::ParagraphDelete { target, .. }
+            | EditOp::TableInsert { target, .. }
+            | EditOp::TableDelete { target, .. }
+            | EditOp::EquationInsert { target, .. }
+            | EditOp::ImageInsert { target, .. } => vec![target],
+        }
+    }
 }
 
 /// Structural description of an applied edit, independent of nodeIds.
@@ -702,6 +784,11 @@ pub struct Applied {
     pub paragraph: Vec<ParagraphReport>,
     /// One report per object step, in step order (0.4).
     pub objects: Vec<ObjectReport>,
+    /// Step references of a batch and the nodeIds they stood for.
+    pub references: Vec<ResolvedReference>,
+    /// Every nodeId created on the way; filled only when `references` is not
+    /// empty, so a caller that discards the draft can drop these ids.
+    pub created_ids: Vec<String>,
     /// Pre-charged clone/operation/resize resource counters for this call.
     pub budget_usage: BudgetUsage,
 }
@@ -918,6 +1005,27 @@ pub fn apply(doc: &Document, ops: &[EditOp]) -> Result<Applied> {
 /// must exclude memory already held by the document and its history; use
 /// [`EditBudget`] rather than the configured maximum.
 pub fn apply_with_budget(doc: &Document, ops: &[EditOp], budget: EditBudget) -> Result<Applied> {
+    run(doc, Cow::Borrowed(ops), &[], budget)
+}
+
+/// As [`apply_with_budget`] for a batch whose nodeId fields may hold the
+/// step references collected by [`collect_step_references`]. It is the same
+/// single draft and finalization, not one `apply` per step.
+pub fn apply_batch(
+    doc: &Document,
+    ops: Vec<EditOp>,
+    references: &[StepReference],
+    budget: EditBudget,
+) -> Result<Applied> {
+    run(doc, Cow::Owned(ops), references, budget)
+}
+
+fn run(
+    doc: &Document,
+    mut ops: Cow<'_, [EditOp]>,
+    references: &[StepReference],
+    budget: EditBudget,
+) -> Result<Applied> {
     if !doc.permissions.editable() {
         return Err(EngineError::new(
             Code::Unsupported,
@@ -1000,12 +1108,35 @@ pub fn apply_with_budget(doc: &Document, ops: &[EditOp], budget: EditBudget) -> 
         spent_visits: 0,
         finalizer_visits: 0,
     };
-    for (i, op) in ops.iter().enumerate() {
+    let total = ops.len();
+    let mut pending = references.iter().peekable();
+    let mut resolved: Vec<ResolvedReference> = Vec::new();
+    let mut log = step_refs::StepLog::default();
+    for i in 0..total {
         d.charge_operation(
             (std::mem::size_of::<EditOp>() + 128) as u64,
             "operation_envelope",
         )?;
-        let r = match op {
+        let resolved_before = resolved.len();
+        let mut fields = Vec::new();
+        while let Some(r) = pending.next_if(|r| r.op == i) {
+            d.charge_operation((r.text.len() + 128) as u64, "step_reference")?;
+            resolved.push(ResolvedReference {
+                step: i,
+                reference: r.text.clone(),
+                node_id: log.resolve(&d, r)?,
+            });
+            fields.push(r.field);
+        }
+        let used = &resolved[resolved_before..];
+        if !used.is_empty() {
+            let mut slots = ops.to_mut()[i].node_fields_mut();
+            for (r, field) in used.iter().zip(fields) {
+                slots[field].clone_from(&r.node_id);
+            }
+        }
+        let previews = d.prv.len();
+        let r = match &ops[i] {
             EditOp::TableSetColumnWidths {
                 target,
                 widths,
@@ -1260,16 +1391,34 @@ pub fn apply_with_budget(doc: &Document, ops: &[EditOp], budget: EditBudget) -> 
                 *height,
             ),
         };
-        r.map_err(|mut e| {
-            if ops.len() > 1 {
-                let mut detail = e.0.detail.take().unwrap_or_else(|| serde_json::json!({}));
-                detail["failedStep"] = serde_json::json!(i);
-                e.with_detail(detail)
-            } else {
-                e
+        r.map_err(|e| step_refs::unresolve(e, &resolved))
+            .map_err(|mut e| {
+                if total > 1 {
+                    let mut detail = e.0.detail.take().unwrap_or_else(|| serde_json::json!({}));
+                    detail["failedStep"] = serde_json::json!(i);
+                    e.with_detail(detail)
+                } else {
+                    e
+                }
+            })?;
+        if resolved.len() > resolved_before {
+            // The old text of a created element never had a PrvText line; an
+            // equal line belongs to another paragraph and must stay.
+            for (old, new) in d.prv.split_off(previews) {
+                d.prv_extra |= old != new;
             }
-        })?;
+        }
+        log.push(&d);
     }
+    let created_ids: Vec<String> = if resolved.is_empty() {
+        Vec::new()
+    } else {
+        (d.paragraph.iter().flat_map(|r| &r.created))
+            .chain(d.objects.iter().flat_map(|r| &r.created))
+            .chain(d.structure.iter().flat_map(|r| &r.created))
+            .map(|c| c.node_id.clone())
+            .collect()
+    };
     if d.doc.state.payload_set_sha256() == doc.state.payload_set_sha256() {
         let budget_usage = d.budget_usage();
         return Ok(Applied {
@@ -1289,6 +1438,8 @@ pub fn apply_with_budget(doc: &Document, ops: &[EditOp], budget: EditBudget) -> 
             structure: Vec::new(),
             paragraph: Vec::new(),
             objects: Vec::new(),
+            references: resolved,
+            created_ids,
             budget_usage,
         });
     }
@@ -1314,6 +1465,8 @@ pub fn apply_with_budget(doc: &Document, ops: &[EditOp], budget: EditBudget) -> 
         structure: d.structure,
         paragraph: d.paragraph,
         objects: d.objects,
+        references: resolved,
+        created_ids,
         budget_usage,
     })
 }
