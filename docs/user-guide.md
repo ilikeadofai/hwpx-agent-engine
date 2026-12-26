@@ -458,7 +458,11 @@ AI 에이전트에게 *"보고서 제목을 바꾸고 가운데 정렬한 다음
 }
 ```
 
-- **`props` 항목**: `bold`, `italic`, `underline`, `strikeout`(참·거짓), `heightHwpunit`(글자 크기, `100`~`100000`), `textColor`(`"#RRGGBB"`). 한 번에 여러 개를 줄 수 있고, 최소 하나는 있어야 합니다.
+- **`props` 항목**: `bold`, `italic`, `underline`, `strikeout`(참·거짓), `heightHwpunit`(글자 크기, `100`~`100000`), `textColor`(`"#RRGGBB"`), `font`(문서에 이미 있는 글꼴 이름), `script`(`"superscript"` 위첨자, `"subscript"` 아래첨자, `"normal"` 해제). 한 번에 여러 개를 줄 수 있고, 최소 하나는 있어야 합니다.
+- **글꼴(`font`)**: `{ "font": "함초롬돋움" }`처럼 이름을 정확히 적습니다. 쓸 수 있는 이름은 `style.list`에 `{"kind":"fontFace"}`를 주면 나옵니다. HWPX는 한글·영문·한자·일본어·기타·기호·사용자 언어마다 글꼴 목록이 따로 있으므로, **그 이름이 목록에 있는 언어만** 바꾸고 나머지는 그대로 둡니다. 바꾼 언어는 응답의 `intents[].fontLanguages`, 그대로 둔 언어는 `fontLanguagesUnchanged`에 담깁니다. 새 글꼴을 문서에 등록하지는 않습니다.
+- **글꼴이 거절되는 경우**(`UNSUPPORTED`): 어느 언어에도 없는 이름은 `font_not_in_document`이고 `detail.availableFonts`에 쓸 수 있는 이름을 최대 50개 알려 줍니다. 한 언어에 같은 이름이 둘 이상이면 어느 것인지 정할 수 없어 `font_ambiguous`, 글꼴 목록 구조가 잘못됐으면 `font_shape`, 글자 모양의 `fontRef`가 없거나 바꿀 언어 속성이 빠졌으면 `charPr_shape`입니다.
+- **위첨자·아래첨자(`script`)**: 둘은 동시에 쓸 수 없어서 하나를 지정하면 다른 하나는 지워집니다. `normal`은 둘 다 지웁니다.
+- **다른 명령**: `font`와 `script`는 `text.format`(배치 안의 `text.format` 포함)에서만 받습니다. `table.insert`의 표 서식에는 없으므로 표를 만든 뒤 셀 문단에 `text.format`을 쓰세요.
 - **동작**: 값이 완전히 같은 기존 글자 모양이 있으면 **재사용**하고, 없으면 `header.xml`에 `charPr`를 **하나 새로 만들어** 붙입니다. 한 번 호출에 새로 생기는 모양은 최대 하나입니다. 범위가 걸친 run은 쪼개져서 **범위 안 글자만** 새 모양을 갖고, 범위 밖 글자는 원래 모양을 유지합니다.
 - **거절되는 경우**: 길이가 0인 범위(`INVALID_RANGE`), 문단 밖을 벗어난 범위, 범위가 CDATA·주석·처리 명령을 가로지르는 경우(`UNSUPPORTED_CONTENT_IN_RANGE`), 범위 안에 필드 시작·끝 표식이 있는 경우(`field_boundary_in_range`), 해석할 수 없는 외부 namespace 요소를 품은 문단(`contains_opaque`).
 - **`controls: "preserve"`**: `text_replace`와 같은 규칙으로 개체·탭을 그대로 두고 글자만 바꿉니다. 다만 `preserve`가 문단 잠금을 풀어 주지는 않습니다.
@@ -1054,6 +1058,12 @@ revision, 명령과 필터에 묶이며 다른 조건으로 재사용하면 `VER
 `alignments[]`/`lineSpacings[]`, 테두리는 `borders`에 담습니다. switch/case/default의
 대체 줄간격도 XML 순서대로 모두 보고하며 한 값을 실제 적용값으로 추정하지 않습니다.
 찾을 수 없는 글꼴 이름은 null입니다.
+
+`kind`에 `fontFace`를 주면 문서에 등록된 글꼴을 **이름마다 한 항목**으로 나열합니다. 이름은
+`attributes.face`, 그 이름이 있는 언어는 `fonts[]`에 있고 `id`는 null입니다. `useCount`는 글자
+모양의 `fontRef`가 그 글꼴을 가리키는 횟수입니다. 이 이름을 `text.format`의 `props.font`에 그대로
+씁니다. `fonts[]`에 같은 언어가 두 번 나오는 글꼴은 `font_ambiguous`로 거절됩니다. `kind`를
+생략한 목록에는 글꼴 항목이 들어가지 않습니다.
 
 `useCount`는 해당 종류/ID를 가리키는 **실제 XML 참조 속성의 발생 횟수**입니다.
 본문 참조는 `bodyReferenceCount`, 헤더 등 나머지 XML 참조는 `otherReferenceCount`이며

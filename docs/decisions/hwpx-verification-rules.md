@@ -59,6 +59,8 @@
 - `charPr` ID 중복·오버플로·비수치 ID, `charProperties` 개수 불일치를 거절한다.
 - 요청에 없는 `header.xml` 변경을 거절한다.
 - `props` 검증: `textColor`는 `#RRGGBB`, `heightHwpunit`은 `100..=100000`, 최소 하나의 항목이 있어야 한다.
+- `font`는 원본 `header.xml`의 언어별 글꼴 목록에서 검증기가 직접 다시 찾는다. 그 이름이 있는 언어의 `fontRef`만 바뀌었는지, 글꼴 정의가 그대로인지 확인한다. 없거나 모호하면 거절한다.
+- `script`는 `supscript`·`subscript` 중 요청한 하나만 남고 스키마 순서에 들어갔는지 확인한다.
 
 ### 2.7 그림(`image.replace`)
 
