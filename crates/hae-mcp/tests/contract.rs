@@ -126,6 +126,29 @@ fn instructions_state_the_configured_folders() {
     assert_eq!(c.finish().0, 0);
 }
 
+/// Every client downloads the whole list when a session starts. 0.7.0 sent
+/// 335 KB. Raise the budget only for new tools, not for longer schemas.
+#[test]
+fn tools_list_stays_small_and_keeps_every_result_field() {
+    let t = TempDir::new("contract-size");
+    let mut c = McpClient::start(t.path());
+    let list = c.rpc("tools/list", json!({}));
+    let bytes = list.to_string().len();
+    assert!(bytes < 360_000, "tools/list is {bytes} bytes");
+    let tools = list["result"]["tools"].as_array().unwrap();
+    for d in hae_exec::command_list() {
+        let tool = tools.iter().find(|t| t["name"] == d.mcp_tool_name).unwrap();
+        let sent = &tool["outputSchema"]["properties"]["result"];
+        let full = &d.output_schema;
+        assert_eq!(sent["required"], full["required"], "{}", d.name);
+        if full["properties"].is_object() {
+            let (sent, full) = (&sent["properties"], &full["properties"]);
+            assert_eq!(keys(sent), keys(full), "{}", d.name);
+        }
+    }
+    assert_eq!(c.finish().0, 0);
+}
+
 /// Clients validate `structuredContent` against `outputSchema`: successes,
 /// refusals and an edit whose report was omitted all have to pass.
 #[test]

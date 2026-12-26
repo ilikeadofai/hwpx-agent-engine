@@ -66,8 +66,72 @@ pub fn portable_schema(schema: &mut Value) {
     }
 }
 
-pub fn output_schema(d: &CommandDescriptor) -> Value {
+/// Parts every edit reports the same way. Spelling them out in each edit tool
+/// was a third of `tools/list`; `command_describe` has the full shape.
+const SHARED_REPORTS: [&str; 3] = ["intents", "resourceChanges", "stale"];
+
+/// Drop what only documents the value: texts and the bounds of Rust integers.
+fn without_notes(schema: &mut Value) {
+    match schema {
+        Value::Object(object) => {
+            for text in ["description", "title"] {
+                if object.get(text).is_some_and(Value::is_string) {
+                    object.remove(text);
+                }
+            }
+            for bound in ["minimum", "maximum"] {
+                if object.get(bound).is_some_and(Value::is_number) {
+                    object.remove(bound);
+                }
+            }
+            object.values_mut().for_each(without_notes);
+        }
+        Value::Array(items) => items.iter_mut().for_each(without_notes),
+        _ => {}
+    }
+}
+
+/// Remove definitions nothing refers to any more.
+fn drop_unused_definitions(schema: &mut Value) {
+    loop {
+        let Some(names) = schema["$defs"].as_object() else {
+            return;
+        };
+        let text = schema.to_string();
+        let used = |name: &String| text.contains(&format!("\"#/$defs/{name}\""));
+        let unused: Vec<String> = names.keys().filter(|n| !used(n)).cloned().collect();
+        if unused.is_empty() {
+            return;
+        }
+        for name in unused {
+            schema["$defs"].as_object_mut().unwrap().remove(&name);
+        }
+    }
+}
+
+/// The registry's result schema with the same fields, types and `required`,
+/// minus texts and the inside of [`SHARED_REPORTS`]: every client downloads all
+/// of these at the start of a session. The promised schema is the full one in
+/// `command_describe`.
+fn compact_result(d: &CommandDescriptor) -> Value {
     let mut result = d.output_schema.clone();
+    if d.mutates_content {
+        for name in SHARED_REPORTS {
+            if let Some(property) = result["properties"].get_mut(name) {
+                *property = match property["type"].as_str() {
+                    Some("array") => json!({"type":"array","items":{"type":"object"}}),
+                    _ => json!({"anyOf":[{"type":"object"},{"type":"null"}]}),
+                };
+            }
+        }
+    }
+    without_notes(&mut result);
+    drop_unused_definitions(&mut result);
+    result
+}
+
+pub fn output_schema(d: &CommandDescriptor) -> Value {
+    let mut result = compact_result(d);
     let definitions = result.as_object_mut().and_then(|o| {
         o.remove("$schema");
         o.remove("$defs")
