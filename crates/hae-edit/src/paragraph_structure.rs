@@ -90,6 +90,14 @@ fn text_qname(d: &XmlDoc, run: usize) -> String {
 /// `para_pr` replaces the paragraph shape reference when the copied shape
 /// itself starts a new page (see [`page_break_free_shape`]).
 pub(crate) fn new_start_tag(d: &XmlDoc, para: usize, para_pr: Option<&str>) -> Vec<u8> {
+    let refs: Vec<_> = para_pr.map(|id| ("paraPrIDRef", id)).into_iter().collect();
+    start_tag_with(d, para, &refs)
+}
+
+/// [`new_start_tag`] with explicit unprefixed reference attributes: an existing
+/// one gets the new value, a missing one is appended to the tag in the order
+/// given.
+fn start_tag_with(d: &XmlDoc, para: usize, refs: &[(&str, &str)]) -> Vec<u8> {
     let start = d.el(para).start.clone();
     let mut open = d.raw(start.clone()).to_vec();
     let mut edits: Vec<(std::ops::Range<usize>, Vec<u8>)> = Vec::new();
@@ -100,8 +108,17 @@ pub(crate) fn new_start_tag(d: &XmlDoc, para: usize, para_pr: Option<&str>) -> V
             }
         }
     }
-    if let (Some(id), Some(a)) = (para_pr, d.el(para).attr("paraPrIDRef")) {
-        edits.push((a.value_span.clone(), hae_xml::escape_attr(id).into_bytes()));
+    let mut missing = String::new();
+    for (name, value) in refs {
+        let value = hae_xml::escape_attr(value);
+        match d.el(para).attr(name) {
+            Some(a) => edits.push((a.value_span.clone(), value.into_bytes())),
+            None => missing.push_str(&format!(" {name}=\"{value}\"")),
+        }
+    }
+    if !missing.is_empty() {
+        let end = start.end - if d.el(para).end.is_some() { 1 } else { 2 };
+        edits.push((end..end, missing.into_bytes()));
     }
     if let Some(a) = d.el(para).attr("id") {
         // Drop the id token together with one adjacent space so the new start
@@ -139,10 +156,11 @@ pub(crate) fn page_break_free_shape(
     let Ok((id, added)) = crate::format::resolve_para_pr(
         d,
         &current,
-        None,
-        None,
-        crate::format::Pagination {
-            page_break_before: Some(false),
+        crate::format::ShapeChange {
+            pagination: crate::format::Pagination {
+                page_break_before: Some(false),
+                ..Default::default()
+            },
             ..Default::default()
         },
     ) else {
@@ -213,6 +231,98 @@ fn blank_paragraph(
         out.extend_from_slice(format!("</{}>", d.el(run).qname).as_bytes());
     }
     out.extend_from_slice(format!("</{}>", d.el(para).qname).as_bytes());
+    Ok(out)
+}
+
+/// The formatting references taken from a `formatFrom` paragraph.
+struct FormatSource {
+    para_pr: String,
+    style: String,
+    char_pr: String,
+}
+
+/// The run whose character shape a `formatFrom` paragraph lends: the first one
+/// showing text or a tab, else the first with a `charPrIDRef`. Leading empty
+/// runs and the run holding the section properties therefore do not decide.
+fn donor_run(d: &XmlDoc, para: usize) -> Option<usize> {
+    let mut runs = d
+        .el(para)
+        .children
+        .iter()
+        .copied()
+        .filter(|&c| hp(d, c, "run") && d.el(c).attr("charPrIDRef").is_some());
+    let first = runs.clone().next();
+    runs.find(|&r| {
+        d.el(r).children.iter().any(|&t| {
+            hp(d, t, "t")
+                && (crate::cell_resize::text_has_visible(d, t)
+                    || d.el(t).children.iter().any(|&c| hp(d, c, "tab")))
+        })
+    })
+    .or(first)
+}
+
+fn format_source(d: &mut Draft, xml: &XmlDoc, para: usize) -> Result<FormatSource> {
+    let lacks = |what: &str| {
+        unsupported(
+            "format_source_unsupported",
+            &format!("the formatFrom paragraph has no {what}"),
+        )
+    };
+    let own = |name: &str| {
+        xml.el(para)
+            .attr_value(name)
+            .map(str::to_string)
+            .ok_or_else(|| lacks(name))
+    };
+    let (shape, style) = (own("paraPrIDRef")?, own("styleIDRef")?);
+    let char_pr = donor_run(xml, para)
+        .and_then(|r| xml.el(r).attr_value("charPrIDRef"))
+        .ok_or_else(|| lacks("run with charPrIDRef"))?
+        .to_string();
+    Ok(FormatSource {
+        para_pr: page_break_free_shape(d, xml, para)?.unwrap_or(shape),
+        style,
+        char_pr,
+    })
+}
+
+/// New paragraph bytes with the references of `source`. The target lends only
+/// its tag names and namespace scope; the run is written from scratch, so no
+/// other run attribute of either paragraph is carried over.
+fn formatted_paragraph(
+    d: &XmlDoc,
+    tabs: Option<&crate::text::TabPlan>,
+    para: usize,
+    text: &str,
+    source: &FormatSource,
+) -> Result<Vec<u8>> {
+    if d.el(para).end.is_none() {
+        return Err(unsupported(
+            "paragraph_template_unsupported",
+            "target paragraph is self-closing",
+        ));
+    }
+    let name = &d.el(para).qname;
+    let run = crate::text::child_qname(name, "run");
+    let t = crate::text::child_qname(name, "t");
+    let mut out = start_tag_with(
+        d,
+        para,
+        &[
+            ("paraPrIDRef", &source.para_pr),
+            ("styleIDRef", &source.style),
+        ],
+    );
+    let char_pr = hae_xml::escape_attr(&source.char_pr);
+    let body = if text.is_empty() {
+        format!("<{run} charPrIDRef=\"{char_pr}\"/>")
+    } else {
+        let content = crate::text::content_xml(text, &t, tabs)?;
+        format!("<{run} charPrIDRef=\"{char_pr}\"><{t}>{content}</{t}></{run}>")
+    };
+    out.extend_from_slice(body.as_bytes());
+    out.extend_from_slice(format!("</{name}>").as_bytes());
     Ok(out)
 }
 
@@ -342,6 +452,7 @@ pub(crate) fn insert(
     position: &str,
     text: Option<&str>,
     count: Option<usize>,
+    format_from: Option<&str>,
 ) -> Result<()> {
     let count = count.unwrap_or(1);
     if !(1..=MAX_COUNT).contains(&count) {
@@ -364,9 +475,28 @@ pub(crate) fn insert(
             "inserting before the paragraph that owns the section properties is unsupported",
         ));
     }
-    let tabs = crate::text::select_tab_plan(&xml, d.doc.header().map(|h| &**h), node.el, 0, text)?;
-    let para_pr = page_break_free_shape(d, &xml, node.el)?;
-    let blob = blank_paragraph(&xml, tabs.as_ref(), node.el, text, para_pr.as_deref())?;
+    // The format source is only read, so it may be any paragraph of the
+    // document, in another section or table too.
+    let donor = match format_from {
+        Some(id) => {
+            let n = d.doc.require(id, Some(Kind::Paragraph))?;
+            Some((d.doc.doc_of(n).clone(), n.el))
+        }
+        None => None,
+    };
+    let (from_xml, from_el) = donor
+        .as_ref()
+        .map_or((&xml, node.el), |(doc, el)| (doc, *el));
+    let tabs =
+        crate::text::select_tab_plan(from_xml, d.doc.header().map(|h| &**h), from_el, 0, text)?;
+    let blob = if donor.is_some() {
+        let source = format_source(d, from_xml, from_el)
+            .map_err(|e| e.with_target(format_from.unwrap_or_default()))?;
+        formatted_paragraph(&xml, tabs.as_ref(), node.el, text, &source)?
+    } else {
+        let para_pr = page_break_free_shape(d, &xml, node.el)?;
+        blank_paragraph(&xml, tabs.as_ref(), node.el, text, para_pr.as_deref())?
+    };
     if let Some(plan) = &tabs {
         let copied: Vec<_> = plan
             .shapes()

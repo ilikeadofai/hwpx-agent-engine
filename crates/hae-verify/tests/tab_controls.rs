@@ -254,6 +254,7 @@ fn verifier_accepts_a_new_paragraph_with_native_tabs_and_rejects_a_literal_tab()
         position: "after".into(),
         text: Some("A\tB".into()),
         count: 1,
+        format_from: None,
     };
     assert!(verify(&old, &candidate(&old, native.clone()), op));
 
@@ -268,6 +269,7 @@ fn verifier_accepts_a_new_paragraph_with_native_tabs_and_rejects_a_literal_tab()
         position: "after".into(),
         text: Some("A\tB".into()),
         count: 1,
+        format_from: None,
     };
     assert!(!verify(&old, &candidate(&old, literal), op));
 }

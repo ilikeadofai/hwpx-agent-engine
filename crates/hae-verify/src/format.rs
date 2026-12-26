@@ -5,9 +5,12 @@
 //! span of the same-named `hh:breakSetting` attribute. No editor type, editor
 //! splice plan or shared serializer is used. Missing source structure fails
 //! closed rather than being synthesized.
-use crate::{attr, change, fail, parse, patched, unsupported, Alignment, LineSpacing, Splice};
+use crate::{
+    attr, change, fail, hp, parse, patched, unsupported, Alignment, LineSpacing, ParagraphMargins,
+    Splice,
+};
 use hae_diag::{Limits, Result};
-use hae_package::{PackageInfo, PackageState, NS_HH};
+use hae_package::{PackageInfo, PackageState, NS_HC, NS_HH};
 use hae_xml::{escape_attr, XmlDoc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -44,14 +47,142 @@ impl Pagination {
     }
 }
 
-fn definition(
-    doc: &XmlDoc,
-    p: usize,
-    id: &str,
-    alignment: Option<Alignment>,
-    line_spacing: Option<LineSpacing>,
-    pagination: Pagination,
-) -> Result<Vec<u8>> {
+/// The definition changes one request asks for.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Wanted {
+    pub alignment: Option<Alignment>,
+    pub line_spacing: Option<LineSpacing>,
+    pub pagination: Pagination,
+    pub margins: ParagraphMargins,
+}
+
+const UNIT_CHAR: &str = "http://www.hancom.co.kr/hwpml/2016/HwpUnitChar";
+const MARGIN_LIMIT: i32 = 200_000;
+
+/// Integer HWPUNIT value of the only `hc:<name>` in `margin`: `Ok(None)` when
+/// the child is absent or uses another unit, an error when it is repeated or
+/// not a number.
+fn hwpunit(doc: &XmlDoc, margin: usize, name: &str) -> Result<Option<(Splice, i64)>> {
+    let mut hit = None;
+    for &c in &doc.el(margin).children {
+        if !doc.el(c).is(NS_HC, name) {
+            continue;
+        }
+        if hit.is_some() {
+            return Err(unsupported("repeated margin value"));
+        }
+        hit = Some(c);
+    }
+    let Some(c) = hit else { return Ok(None) };
+    if doc.el(c).attr_value("unit") != Some("HWPUNIT") {
+        return Ok(None);
+    }
+    let a = attr(doc, c, "value")?;
+    let n = a
+        .value
+        .parse()
+        .map_err(|_| unsupported("non-numeric margin value"))?;
+    Ok(Some(((a.value_span.clone(), Vec::new()), n)))
+}
+
+/// Expected margin splices. The two branches of a switch are paired first, so
+/// the `HwpUnitChar` value is derived as half of the request only when the
+/// source itself shows that ratio in every field.
+fn margin_cuts(doc: &XmlDoc, p: usize, margins: ParagraphMargins) -> Result<Vec<Splice>> {
+    if margins.is_empty() {
+        return Ok(Vec::new());
+    }
+    let found: Vec<usize> = doc
+        .descendants(p)
+        .filter(|&i| doc.el(i).is(NS_HH, "margin"))
+        .collect();
+    let parent = |i: usize| doc.el(i).parent.unwrap_or(p);
+    let (whole, half) = match found[..] {
+        [m] if parent(m) == p => (m, None),
+        [a, b] => {
+            let is_default = |m: usize| hp(doc.el(parent(m)), "default");
+            let (d, c) = if is_default(a) { (a, b) } else { (b, a) };
+            let case = doc.el(parent(c));
+            let switch = parent(parent(d));
+            if !is_default(d)
+                || !hp(case, "case")
+                || parent(parent(c)) != switch
+                || !hp(doc.el(switch), "switch")
+                || parent(switch) != p
+                || !case
+                    .attrs
+                    .iter()
+                    .any(|a| a.local == "required-namespace" && a.value == UNIT_CHAR)
+            {
+                return Err(unsupported("margin branches have no known unit"));
+            }
+            (d, Some(c))
+        }
+        _ => return Err(unsupported("ambiguous paragraph margins")),
+    };
+    let mut cuts = Vec::new();
+    for (name, request, low) in [
+        ("intent", margins.indent, -MARGIN_LIMIT),
+        ("left", margins.margin_left, 0),
+        ("right", margins.margin_right, 0),
+        ("prev", margins.spacing_before, 0),
+        ("next", margins.spacing_after, 0),
+    ] {
+        if request.is_some_and(|v| v < low || v > MARGIN_LIMIT) {
+            return Err(fail("margin outside the supported range"));
+        }
+        let halved = match half {
+            None => None,
+            Some(c) => {
+                let present = |m: usize| {
+                    doc.el(m)
+                        .children
+                        .iter()
+                        .any(|&k| doc.el(k).is(NS_HC, name))
+                };
+                if present(c) != present(whole) {
+                    return Err(unsupported("margin branches hold different fields"));
+                }
+                Some(hwpunit(doc, c, name)?)
+            }
+        };
+        let full = if half.is_some() || request.is_some() {
+            hwpunit(doc, whole, name)?
+        } else {
+            None
+        };
+        if let Some(halved) = &halved {
+            let consistent = match (&full, halved) {
+                (Some((_, f)), Some((_, h))) => h.checked_add(*h) == Some(*f),
+                (None, None) => true,
+                _ => false,
+            };
+            if !consistent {
+                return Err(unsupported("margin branches are not in the 1:2 ratio"));
+            }
+        }
+        let Some(v) = request else { continue };
+        let ((span, _), _) = full.ok_or_else(|| unsupported("margin lacks requested field"))?;
+        cuts.push((span, v.to_string().into_bytes()));
+        if let Some(branch) = halved {
+            let ((span, _), _) =
+                branch.ok_or_else(|| unsupported("margin lacks requested field"))?;
+            if v.rem_euclid(2) != 0 {
+                return Err(fail("odd margin has no exact half"));
+            }
+            cuts.push((span, (v / 2).to_string().into_bytes()));
+        }
+    }
+    Ok(cuts)
+}
+
+fn definition(doc: &XmlDoc, p: usize, id: &str, wanted: Wanted) -> Result<Vec<u8>> {
+    let Wanted {
+        alignment,
+        line_spacing,
+        pagination,
+        margins,
+    } = wanted;
     let mut cuts = vec![(
         attr(doc, p, "id")?.value_span.clone(),
         escape_attr(id).into_bytes(),
@@ -106,6 +237,7 @@ fn definition(
     {
         return Err(unsupported("style lacks requested fields"));
     }
+    cuts.extend(margin_cuts(doc, p, margins)?);
     let base = doc.el(p).outer();
     let relative: Vec<Splice> = cuts
         .into_iter()
@@ -122,34 +254,28 @@ fn without_id(doc: &XmlDoc, p: usize) -> Result<Vec<u8>> {
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn check(
     state: &mut PackageState,
     info: &PackageInfo,
     entry: &str,
     section: &XmlDoc,
     p: usize,
-    alignment: Option<Alignment>,
-    line_spacing: Option<LineSpacing>,
-    pagination: Pagination,
+    wanted: Wanted,
     limits: &Limits,
 ) -> Result<bool> {
-    if alignment.is_none() && line_spacing.is_none() && pagination.is_empty() {
+    let line_spacing = wanted.line_spacing;
+    if wanted.alignment.is_none()
+        && line_spacing.is_none()
+        && wanted.pagination.is_empty()
+        && wanted.margins.is_empty()
+    {
         return Err(fail("empty format request"));
     }
     if line_spacing.is_some_and(|l| !(1..=1000).contains(&l.value)) {
         return Err(fail("line spacing outside 1..1000 percent"));
     }
     let pref = attr(section, p, "paraPrIDRef")?;
-    let id = shape_id(
-        state,
-        info,
-        &pref.value,
-        alignment,
-        line_spacing,
-        pagination,
-        limits,
-    )?;
+    let id = shape_id(state, info, &pref.value, wanted, limits)?;
     if id == pref.value {
         return Ok(false);
     }
@@ -195,12 +321,15 @@ pub(crate) fn created_shape(
     if !starts_page(&parse(state, name, limits)?, &pref.value) {
         return Ok(None);
     }
-    let cleared = Pagination {
-        page_break_before: Some(false),
-        ..Pagination::default()
+    let cleared = Wanted {
+        pagination: Pagination {
+            page_break_before: Some(false),
+            ..Pagination::default()
+        },
+        ..Wanted::default()
     };
     // Same rule as the editor: an unextendable header keeps the copied shape.
-    Ok(shape_id(state, info, &pref.value, None, None, cleared, limits).ok())
+    Ok(shape_id(state, info, &pref.value, cleared, limits).ok())
 }
 
 /// Expected definition id for `pref` with the requested changes, adding the
@@ -209,9 +338,7 @@ fn shape_id(
     state: &mut PackageState,
     info: &PackageInfo,
     pref: &str,
-    alignment: Option<Alignment>,
-    line_spacing: Option<LineSpacing>,
-    pagination: Pagination,
+    wanted: Wanted,
     limits: &Limits,
 ) -> Result<String> {
     let name = info
@@ -252,7 +379,7 @@ fn shape_id(
         }
     }
     let current = current.ok_or_else(|| fail("unresolved original paraPrIDRef"))?;
-    let canonical = definition(&header, current, "", alignment, line_spacing, pagination)?;
+    let canonical = definition(&header, current, "", wanted)?;
     let mut reuse = None;
     for &i in &definitions {
         if without_id(&header, i)? == canonical {
@@ -267,7 +394,7 @@ fn shape_id(
             .checked_add(1)
             .ok_or_else(|| unsupported("paragraph ID exhausted"))?
             .to_string();
-        let clone = definition(&header, current, &id, alignment, line_spacing, pagination)?;
+        let clone = definition(&header, current, &id, wanted)?;
         let end = header
             .el(props)
             .end

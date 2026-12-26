@@ -248,6 +248,7 @@ fn format_clones_opaque_definition_without_modifying_shared_source() {
         keep_lines: None,
         widow_orphan: None,
         page_break_before: None,
+        margins: Default::default(),
     }];
     gate(&old, &new, &ops).unwrap();
     for (from, to) in [
@@ -360,6 +361,7 @@ fn existing_style_reuse_and_noop_do_not_allow_extra_clone() {
         keep_lines: None,
         widow_orphan: None,
         page_break_before: None,
+        margins: Default::default(),
     }];
     gate(&old, &new, &ops).unwrap();
     let noop = [VerifyOperation::ParagraphFormat {
@@ -371,6 +373,7 @@ fn existing_style_reuse_and_noop_do_not_allow_extra_clone() {
         keep_lines: None,
         widow_orphan: None,
         page_break_before: None,
+        margins: Default::default(),
     }];
     gate(&old, &old, &noop).unwrap();
     let mut bad = new;

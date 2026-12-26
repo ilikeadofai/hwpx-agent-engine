@@ -456,6 +456,8 @@ pub struct ParagraphInsertParams {
     pub position: String,
     pub text: Option<String>,
     pub count: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format_from: Option<String>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -765,6 +767,16 @@ pub struct ParagraphFormatParams {
     pub widow_orphan: Option<bool>,
     #[serde(default)]
     pub page_break_before: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub margin_left: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub margin_right: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub indent: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spacing_before: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spacing_after: Option<i32>,
 }
 
 fn deserialize_paragraph_sources<'de, D>(
@@ -1165,6 +1177,8 @@ pub struct GetResultShape {
     pub grapheme_count: Option<usize>,
     pub alignment: Option<String>,
     pub line_spacing_percent: Option<u32>,
+    /// Paragraphs only: the remaining `paragraph.format` values.
+    pub paragraph_format: Option<hae_model::para_shape::ParagraphFormatInfo>,
     pub children: Vec<String>,
 }
 
@@ -1511,6 +1525,10 @@ fn schema_json<T: JsonSchema>() -> Value {
         schema["properties"]["text"] = serde_json::json!({
             "type":"string","description":"Text of the new paragraphs; omitted means empty paragraphs. Literal tabs become native hp:tab elements; line breaks are refused."
         });
+        schema["properties"]["formatFrom"] = serde_json::json!({
+            "type":["string","null"],"default":null,
+            "description":"nodeId of any paragraph in this document whose paragraph shape, style and character shape the new paragraphs use instead of the target's. Page and column breaks are never copied."
+        });
     }
     if matches!(
         schema["title"].as_str(),
@@ -1607,6 +1625,23 @@ fn schema_json<T: JsonSchema>() -> Value {
         ] {
             schema["properties"][key] = serde_json::json!({
                 "type": ["boolean", "null"], "default": null, "description": description
+            });
+        }
+        for (key, minimum, description) in [
+            ("marginLeft", 0, "Left margin"),
+            ("marginRight", 0, "Right margin"),
+            (
+                "indent",
+                -200_000,
+                "First-line indent; negative is a hanging indent",
+            ),
+            ("spacingBefore", 0, "Space above the paragraph"),
+            ("spacingAfter", 0, "Space below the paragraph"),
+        ] {
+            schema["properties"][key] = serde_json::json!({
+                "type": ["integer", "null"], "default": null,
+                "minimum": minimum, "maximum": 200_000,
+                "description": format!("{description}, as the stored hp:default HWPUNIT value reported by element.get paragraphFormat (twice the HwpUnitChar value: 200 = 1 pt). Must be even when the paragraph shape also stores the halved value.")
             });
         }
     }
@@ -2058,7 +2093,7 @@ define_commands! {
     },
     ParagraphInsert {
         name: "paragraph.insert", cli: "paragraph-insert", mcp: "paragraph_insert",
-        summary: "Insert `count` (default 1) paragraphs before or after `target`, cloning its paragraph shape and first run's character shape; `text` may contain literal tabs (native hp:tab) but no line breaks; creates new paragraph nodes with new nodeIds; refuses targets inside footnotes/text boxes and targets that own the section properties when inserting before them", category: Mutation,
+        summary: "Insert `count` (default 1) paragraphs before or after `target`, cloning its paragraph shape and first run's character shape, or those of the paragraph `formatFrom`; `text` may contain literal tabs (native hp:tab) but no line breaks; creates new paragraph nodes with new nodeIds; refuses targets inside footnotes/text boxes and targets that own the section properties when inserting before them", category: Mutation,
         mutates: true, doc: true, ver: true, seq: true, dry: true, hist: true,
         stage1: true, reason: None, params: ParagraphInsertParams, output: ParagraphStructureResultShape,
     },
@@ -2240,7 +2275,7 @@ define_commands! {
         name: "paragraph.format",
         cli: "paragraph-format",
         mcp: "paragraph_format",
-        summary: "Change paragraph alignment, percent line spacing and/or the optional keepWithNext/keepLines/widowOrphan/pageBreakBefore flags on existing breakSetting attributes; missing native structure is refused, never synthesized",
+        summary: "Change paragraph alignment, percent line spacing, margins, first-line or hanging indent, spacing before/after and/or the optional keepWithNext/keepLines/widowOrphan/pageBreakBefore flags on existing breakSetting attributes; missing native structure is refused, never synthesized",
         category: Mutation,
         mutates: true, doc: true, ver: true, seq: true, dry: true, hist: true,
         stage1: true, reason: None,

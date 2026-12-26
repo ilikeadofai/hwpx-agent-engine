@@ -55,8 +55,9 @@ mod text;
 
 pub use contract::{
     Alignment, CellFormat, CellMargin, CharProps, ControlsPlacement, CreateSpec, EquationProps,
-    FitMode, LineSpacing, LineSpacingKind, Margins, PageNumbering, PageSettings, TableStyle,
-    TextInsertAt, TextPlacement, VerifyOperation, VerifyReport, VerifyScope, Visibility,
+    FitMode, LineSpacing, LineSpacingKind, Margins, PageNumbering, PageSettings, ParagraphMargins,
+    TableStyle, TextInsertAt, TextPlacement, VerifyOperation, VerifyReport, VerifyScope,
+    Visibility,
 };
 pub use format::Pagination;
 use hae_diag::{Budget, Code, EngineError, Limits, Result, Stage};
@@ -476,12 +477,29 @@ fn verify_inner(
                 material = true;
             }
             VerifyOperation::ParagraphInsert { .. } | VerifyOperation::ParagraphDelete { .. } => {
+                // The lending paragraph is followed through earlier steps of
+                // the batch exactly like a target.
+                let lender = match op {
+                    VerifyOperation::ParagraphInsert {
+                        format_from: Some(s),
+                        ..
+                    } => {
+                        if !info.sections.contains(&s.entry) {
+                            return Err(fail("format source not in a section"));
+                        }
+                        let source = parse(&expected, &s.entry, limits)?;
+                        let p = resolve(&xml, &remaps, &s.entry, &source, &s.path)?;
+                        Some((source, p))
+                    }
+                    _ => None,
+                };
                 let outcome = paragraph_structure::check(
                     &mut expected,
                     entry,
                     &doc,
                     header_doc.as_ref(),
                     target,
+                    lender.as_ref().map(|(doc, p)| (doc, *p)),
                     op,
                     &info,
                     limits,
@@ -839,6 +857,7 @@ fn verify_inner(
                 keep_lines,
                 widow_orphan,
                 page_break_before,
+                margins,
                 ..
             } => {
                 if !hp(doc.el(target), "p") {
@@ -850,13 +869,16 @@ fn verify_inner(
                     entry,
                     &doc,
                     target,
-                    *alignment,
-                    *line_spacing,
-                    Pagination {
-                        keep_with_next: *keep_with_next,
-                        keep_lines: *keep_lines,
-                        widow_orphan: *widow_orphan,
-                        page_break_before: *page_break_before,
+                    format::Wanted {
+                        alignment: *alignment,
+                        line_spacing: *line_spacing,
+                        pagination: Pagination {
+                            keep_with_next: *keep_with_next,
+                            keep_lines: *keep_lines,
+                            widow_orphan: *widow_orphan,
+                            page_break_before: *page_break_before,
+                        },
+                        margins: *margins,
                     },
                     limits,
                 )? {

@@ -291,6 +291,7 @@ fn paragraph_insert_creates_native_tabs_in_the_cloned_run_namespace() {
             position: "after".into(),
             text: Some("LABEL\t12".into()),
             count: None,
+            format_from: None,
         }],
     )
     .unwrap();
@@ -325,6 +326,7 @@ fn paragraph_insert_creates_native_tabs_in_the_cloned_run_namespace() {
             position: "after".into(),
             text: Some("A\tB".into()),
             count: None,
+            format_from: None,
         }],
     )
     .unwrap();
@@ -448,6 +450,7 @@ fn line_breaks_remain_refused_and_sources_stay_unchanged() {
             position: "after".into(),
             text: Some("A\nB".into()),
             count: None,
+            format_from: None,
         },
     ] {
         let err = apply(&d, &[op]).unwrap_err();
@@ -486,6 +489,7 @@ fn tabs_follow_the_run_prefix_in_a_namespace_rewritten_document() {
                 position: "after".into(),
                 text: Some("C\tD".into()),
                 count: None,
+                format_from: None,
             },
         ],
     )

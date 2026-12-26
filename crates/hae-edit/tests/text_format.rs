@@ -186,6 +186,7 @@ fn format_clone_preserves_unknown_header_data_and_other_paragraph() {
             keep_lines: None,
             widow_orphan: None,
             page_break_before: None,
+            margins: Default::default(),
         }],
     )
     .unwrap();
@@ -213,6 +214,7 @@ fn object_only_paragraph_can_format_and_insert_at_control_boundaries() {
             keep_lines: None,
             widow_orphan: None,
             page_break_before: None,
+            margins: Default::default(),
         }],
     )
     .unwrap();

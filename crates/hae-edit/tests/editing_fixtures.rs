@@ -104,6 +104,7 @@ fn build_edit_op(doc: &Document, op: &Value, base_dir: &Path, limits: &Limits) -
                 keep_lines: flag("keepLines"),
                 widow_orphan: flag("widowOrphan"),
                 page_break_before: flag("pageBreakBefore"),
+                margins: Default::default(),
             }
         }
         "image.replace" => {

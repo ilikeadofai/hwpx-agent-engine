@@ -24,7 +24,8 @@ use crate::registry::{
 use hae_diag::{Code, Diagnostic, EngineError, Limits, Result, Stage};
 use hae_edit::{
     Alignment, Applied, ControlsPlacement as EditControlsPlacement, EditOp, ImageBytes,
-    LineSpacing, TextInsertAt as EditTextInsertAt, TextPlacement as EditTextPlacement,
+    LineSpacing, ParagraphMargins, TextInsertAt as EditTextInsertAt,
+    TextPlacement as EditTextPlacement,
 };
 use hae_model::{
     export_text::{ExportOptions, TextFormat},
@@ -39,8 +40,9 @@ use hae_render_rhwp::{
 use hae_verify::{
     verify_archive, verify_candidate, Alignment as VerifyAlignment,
     ControlsPlacement as VerifyControlsPlacement, LineSpacing as VerifyLineSpacing,
-    LineSpacingKind as VerifyLineSpacingKind, TextInsertAt as VerifyTextInsertAt,
-    TextPlacement as VerifyTextPlacement, VerifyOperation, VerifyScope,
+    LineSpacingKind as VerifyLineSpacingKind, ParagraphMargins as VerifyParagraphMargins,
+    TextInsertAt as VerifyTextInsertAt, TextPlacement as VerifyTextPlacement, VerifyOperation,
+    VerifyScope,
 };
 use hae_zip::Archive;
 use serde::{Deserialize, Serialize};
@@ -504,8 +506,17 @@ fn add_op_bytes(seen: &mut HashSet<(usize, usize)>, total: &mut u64, op: &Verify
         | VerifyOperation::ParagraphDelete { entry, .. } => {
             add_slice_bytes(seen, total, entry.as_bytes())
         }
-        VerifyOperation::ParagraphInsert { entry, text, .. } => {
+        VerifyOperation::ParagraphInsert {
+            entry,
+            text,
+            format_from,
+            ..
+        } => {
             add_slice_bytes(seen, total, entry.as_bytes());
+            if let Some(s) = format_from {
+                add_slice_bytes(seen, total, s.entry.as_bytes());
+                *total = total.saturating_add((s.path.len() * std::mem::size_of::<usize>()) as u64);
+            }
             if let Some(text) = text {
                 add_slice_bytes(seen, total, text.as_bytes());
             }
@@ -1269,6 +1280,9 @@ impl SessionExecutor {
                 } else {
                     (None, None)
                 };
+                let paragraph_format = (n.kind == Kind::Paragraph)
+                    .then(|| doc.paragraph_format(n))
+                    .flatten();
                 let children: Vec<String> = doc.children(&n.id).map(|c| c.id.clone()).collect();
                 Ok((
                     json!({
@@ -1279,6 +1293,7 @@ impl SessionExecutor {
                         "graphemeCount": grapheme_count,
                         "alignment": alignment,
                         "lineSpacingPercent": line_spacing_percent,
+                        "paragraphFormat": paragraph_format,
                         "children": children,
                     }),
                     Vec::new(),
@@ -2522,12 +2537,20 @@ impl SessionExecutor {
                     .map(|n| (n.entry.clone(), doc.doc_of(n).path(n.el)))
                     .unwrap_or_default();
                 let count = p.count.unwrap_or(1);
+                let format_from = p.format_from.as_ref().map(|id| {
+                    let (entry, path) = doc
+                        .node(id)
+                        .map(|n| (n.entry.clone(), doc.doc_of(n).path(n.el)))
+                        .unwrap_or_default();
+                    VerifyScope { entry, path }
+                });
                 Ok((
                     EditOp::ParagraphInsert {
                         target: p.target,
                         position: p.position.clone(),
                         text: p.text.clone(),
                         count: p.count,
+                        format_from: p.format_from,
                     },
                     VerifyOperation::ParagraphInsert {
                         entry,
@@ -2535,6 +2558,7 @@ impl SessionExecutor {
                         position: p.position,
                         text: p.text,
                         count,
+                        format_from,
                     },
                 ))
             }
@@ -3265,6 +3289,13 @@ impl SessionExecutor {
                         keep_lines: p.keep_lines,
                         widow_orphan: p.widow_orphan,
                         page_break_before: p.page_break_before,
+                        margins: ParagraphMargins {
+                            margin_left: p.margin_left,
+                            margin_right: p.margin_right,
+                            indent: p.indent,
+                            spacing_before: p.spacing_before,
+                            spacing_after: p.spacing_after,
+                        },
                     },
                     VerifyOperation::ParagraphFormat {
                         entry,
@@ -3275,6 +3306,13 @@ impl SessionExecutor {
                         keep_lines: p.keep_lines,
                         widow_orphan: p.widow_orphan,
                         page_break_before: p.page_break_before,
+                        margins: VerifyParagraphMargins {
+                            margin_left: p.margin_left,
+                            margin_right: p.margin_right,
+                            indent: p.indent,
+                            spacing_before: p.spacing_before,
+                            spacing_after: p.spacing_after,
+                        },
                     },
                 ))
             }

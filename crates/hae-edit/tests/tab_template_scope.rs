@@ -249,6 +249,7 @@ fn paragraph_insert_uses_the_same_tab_pr_donor_and_warns() {
             position: "after".into(),
             text: Some("N\tP".into()),
             count: None,
+            format_from: None,
         }],
     )
     .unwrap();
@@ -282,6 +283,7 @@ fn paragraph_insert_uses_the_same_tab_pr_donor_and_warns() {
             position: "after".into(),
             text: Some("N\tP".into()),
             count: None,
+            format_from: None,
         }],
     )
     .unwrap_err();

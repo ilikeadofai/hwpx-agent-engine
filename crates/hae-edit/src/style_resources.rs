@@ -331,9 +331,10 @@ fn requested_para_pr(doc: &XmlDoc, base: usize, new_id: &str, align: Alignment) 
             doc,
             base,
             new_id,
-            Some(align),
-            None,
-            crate::format::Pagination::default(),
+            crate::format::ShapeChange {
+                align: Some(align),
+                ..Default::default()
+            },
         );
     }
     let e = doc.el(base);

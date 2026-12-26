@@ -134,6 +134,7 @@ fn paragraph_op(path: Vec<usize>, text: &str) -> VerifyOperation {
         position: "after".into(),
         text: Some(text.into()),
         count: 1,
+        format_from: None,
     }
 }
 
