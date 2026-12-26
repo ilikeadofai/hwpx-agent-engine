@@ -196,6 +196,27 @@ batch 롤백 뒤 현재 문서에서 재조회한다. 코드는 추가하지 않
 
 대상이 표가 아니면 기존대로 `UNSUPPORTED`/`wrong_kind`, 없는 nodeId는 `TARGET_NOT_FOUND`, 인자 형식 오류(음수 `index` 등)는 `INVALID_REQUEST`입니다. 응답 `structure[]`의 `created`/`removed`/`shifted`는 진단이 아니라 결과입니다.
 
+## 셀 병합·분할(`cell.merge`·`cell.split`)
+
+| 코드 | reason | 조건 |
+|---|---|---|
+| `INVALID_ARGUMENT` | `merge_range_out_of_table` | 영역이 표 밖이거나 `rowSpan`/`colSpan`이 0 |
+| `INVALID_ARGUMENT` | `merge_single_cell` | 영역이 이미 한 칸 |
+| `UNSUPPORTED` | `merge_cuts_merged_cell` | 영역이 기존 병합 셀의 일부만 덮음. `detail.cells[]`·`detail.cellCount` |
+| `UNSUPPORTED` | `merge_mixes_header_cells` | 제목 셀(`header`)과 일반 셀이 섞임. `detail.cells[]` |
+| `UNSUPPORTED` | `merge_leaves_empty_row`·`merge_leaves_empty_column` | 병합 뒤 셀이 시작하지 않는 행(`detail.row`)·열(`detail.column`)이 생김 |
+| `UNSUPPORTED` | `merge_would_drop_content` | `content:"refuse"`인데 흡수되는 셀에 글(공백 포함)이나 개체가 있음. `detail.cells[]`에 `textPreview` 포함 |
+| `UNSUPPORTED` | `merge_would_drop_cell_name` | 흡수되는 셀에 셀 이름이 있는데 `discard`가 아님 |
+| `UNSUPPORTED` | `merge_content_unsupported` | `append`로 옮길 수 없는 내용(문단 밖 내용, 셀·행의 자체 이름공간 선언) |
+| `UNSUPPORTED` | `delete_content_unsupported` | `discard`인데 흡수되는 셀에 그림·수식·필드·각주 등이 있음 |
+| `UNSUPPORTED` | `no_mergeable_area` | 이 표에는 합칠 수 있는 영역이 없음(한 칸짜리 표, 한 행·한 열짜리 표 등). 조회의 `edits`에도 나옴 |
+| `UNSUPPORTED` | `cell_not_merged` | 분할 대상이 병합 셀이 아님 |
+| `UNSUPPORTED` | `row_height_undetermined` | 덮은 행의 높이를 다른 셀에서 알 수 없음 |
+| `UNSUPPORTED` | `cell_template_unsupported` | 분할할 셀이나 문단을 받을 셀의 구조(`subList`·첫 문단·첫 run)가 지원 밖 |
+
+`table_geometry_unsupported`·`nested_table`·`table_cellzone_unsupported`·`wrong_kind`는 표 구조 명령과 같습니다.
+배치에서 흡수된 셀을 뒤 단계가 가리키면 `TARGET_NOT_FOUND`/`step_reference_deleted`입니다.
+
 ## 0.4 문단·문서 생성(`paragraph.insert`·`paragraph.delete`·`document.create`)
 
 새 `Code` enum은 추가하지 않습니다. 설계: [문서·문단 생성 설계](document-paragraph-creation-design.md) §10.
