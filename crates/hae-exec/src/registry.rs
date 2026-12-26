@@ -2182,7 +2182,7 @@ define_commands! {
     },
     StyleList {
         name: "style.list", cli: "style-list", mcp: "style_list",
-        summary: "List header styles, character/paragraph properties and border fills (or, with kind=fontFace, the font faces text.format accepts) with literal XML usage counts and unresolved-reference totals/examples; optional kind, limit and cursor",
+        summary: "List header styles, character/paragraph properties and border fills (or, with kind=fontFace, the document's font faces; text.format accepts those with ambiguous=false) with literal XML usage counts and unresolved-reference totals/examples; optional kind, limit and cursor",
         category: Query,
         mutates: false, doc: true, ver: false, seq: false, dry: false, hist: false,
         stage1: true, reason: None,

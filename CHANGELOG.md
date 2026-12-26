@@ -15,7 +15,10 @@
   언어만 바꾸고, 바꾼 언어를 `intents[].fontLanguages`로 알린다. 새 글꼴은 등록하지 않으며 없는
   이름은 쓸 수 있는 이름 목록과 함께 `font_not_in_document`로 거절한다.
 - `text.format`의 `props.script`: `superscript`·`subscript`·`normal`.
-- `style.list`의 `kind:"fontFace"`: 문서에 있는 글꼴 이름과 언어를 조회한다. `kind`를 생략한 결과는
+- 진단 `FONT_ALREADY_SET`(안내): `props.font` 요청이 바꾼 것이 없을 때 그 글꼴이 있는 언어와 없는 언어를
+  알린다.
+- `style.list`의 `kind:"fontFace"`: 문서에 있는 글꼴 이름과 언어를 조회한다. 한 언어에 두 번 정의되어
+  `text.format`이 거절하는 이름은 `ambiguous:true`로 표시한다. `kind`를 생략한 결과는
   이전과 같다.
 
 ## [0.4.0] - 2026-12-26

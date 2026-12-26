@@ -564,8 +564,8 @@ fn add_op_bytes(seen: &mut HashSet<(usize, usize)>, total: &mut u64, op: &Verify
         }
         VerifyOperation::TextFormat { entry, props, .. } => {
             add_slice_bytes(seen, total, entry.as_bytes());
-            if let Some(color) = &props.text_color {
-                add_slice_bytes(seen, total, color.as_bytes());
+            for value in [&props.text_color, &props.font].into_iter().flatten() {
+                add_slice_bytes(seen, total, value.as_bytes());
             }
         }
         VerifyOperation::ParagraphSetStyle { targets, .. } => {

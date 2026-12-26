@@ -1,7 +1,7 @@
 //! Character shape edits. Raw text/entities and non-text children never change.
 use crate::{Draft, Intent, ResourceChange};
-use hae_diag::{Code, Diagnostic, EngineError, Result, Stage};
-use hae_model::{Kind, PieceKind};
+use hae_diag::{Code, Diagnostic, EngineError, Result, Severity, Stage};
+use hae_model::{resource_query::FontFace, Kind, PieceKind};
 use hae_package::NS_HH;
 use hae_xml::{escape_attr, Item, XmlDoc};
 use serde::{Deserialize, Serialize};
@@ -95,6 +95,19 @@ fn font_error(reason: &str, message: &str) -> EngineError {
     EngineError::new(Code::Unsupported, Stage::Validate, message).with_reason(reason)
 }
 
+fn bounded_faces<'a>(faces: &[&'a FontFace]) -> Vec<&'a str> {
+    let mut bytes = 0;
+    faces
+        .iter()
+        .map(|f| f.face.as_str())
+        .take(MAX_LISTED_FACES)
+        .take_while(|f| {
+            bytes += f.len();
+            bytes <= MAX_LISTED_FACE_BYTES
+        })
+        .collect()
+}
+
 /// Resolve a face separately in each language's own font list. A language that
 /// does not define the face is left out; nothing is ever added to the lists.
 fn resolve_font(header: &XmlDoc, face: &str) -> Result<Vec<FontChoice>> {
@@ -146,24 +159,21 @@ fn resolve_font(header: &XmlDoc, face: &str) -> Result<Vec<FontChoice>> {
     }
     if chosen.is_empty() {
         let faces = hae_model::resource_query::font_faces(header);
-        let mut bytes = 0;
-        let listed: Vec<_> = faces
-            .iter()
-            .map(|f| f.face.as_str())
-            .take(MAX_LISTED_FACES)
-            .take_while(|f| {
-                bytes += f.len();
-                bytes <= MAX_LISTED_FACE_BYTES
-            })
-            .collect();
+        // Only faces this function would accept are offered as available.
+        let (ambiguous, usable): (Vec<_>, Vec<_>) = faces.iter().partition(|f| f.is_ambiguous());
+        let listed = bounded_faces(&usable);
+        let listed_ambiguous = bounded_faces(&ambiguous);
         return Err(font_error(
             "font_not_in_document",
             "no language's font list defines the requested face; see style.list kind=fontFace",
         )
         .with_detail(serde_json::json!({
             "availableFonts": listed,
-            "availableFontCount": faces.len(),
-            "availableFontsTruncated": listed.len() < faces.len(),
+            "availableFontCount": usable.len(),
+            "availableFontsTruncated": listed.len() < usable.len(),
+            "ambiguousFonts": listed_ambiguous,
+            "ambiguousFontCount": ambiguous.len(),
+            "ambiguousFontsTruncated": listed_ambiguous.len() < ambiguous.len(),
         })));
     }
     Ok(chosen)
@@ -553,6 +563,12 @@ pub(crate) fn text_format(
         Some(face) => resolve_font(&header, face)?,
         None => Vec::new(),
     };
+    let font_languages: Vec<_> = fonts.iter().map(|(attr, _)| *attr).collect();
+    let font_languages_unchanged: Vec<_> = FONT_LANGUAGES
+        .iter()
+        .map(|(_, attr)| *attr)
+        .filter(|attr| !fonts.is_empty() && !font_languages.contains(attr))
+        .collect();
     let mut added: Option<(String, Vec<u8>, Vec<u8>)> = None;
     let mut cuts = Vec::new();
     let mut resources = BTreeMap::new();
@@ -597,6 +613,22 @@ pub(crate) fn text_format(
         resources.insert(id, if is_new { "added" } else { "reused" });
     }
     if cuts.is_empty() {
+        // A no-op has no intent, so say here which languages have the face.
+        if !fonts.is_empty() {
+            let mut note = Diagnostic::error(
+                Code::FontAlreadySet,
+                Stage::Apply,
+                "the range already has the requested properties; the face applies only to fontLanguages",
+            )
+            .with_target(target)
+            .with_detail(serde_json::json!({
+                "range": {"start": range.start, "end": range.end},
+                "fontLanguages": font_languages,
+                "fontLanguagesUnchanged": font_languages_unchanged,
+            }));
+            note.severity = Severity::Info;
+            d.diags.push(note);
+        }
         return Ok(());
     }
     if let Some((_, _, bytes)) = added {
@@ -633,12 +665,8 @@ pub(crate) fn text_format(
         path: section.path(para.el),
         range,
         props: props.clone(),
-        font_languages: fonts.iter().map(|(attr, _)| *attr).collect(),
-        font_languages_unchanged: FONT_LANGUAGES
-            .iter()
-            .map(|(_, attr)| *attr)
-            .filter(|attr| !fonts.is_empty() && fonts.iter().all(|(set, _)| set != attr))
-            .collect(),
+        font_languages,
+        font_languages_unchanged,
     });
     if preserve {
         let offsets: Vec<_> = pt

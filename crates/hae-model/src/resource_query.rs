@@ -5,7 +5,7 @@ use hae_package::{sha256_hex, NS_HC, NS_HH};
 use hae_xml::{Element, XmlDoc};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use unicode_segmentation::UnicodeSegmentation;
 
 pub type Attributes = BTreeMap<String, String>;
@@ -66,6 +66,10 @@ pub struct StyleResource {
     pub other_reference_count: usize,
     pub attributes: Attributes,
     pub fonts: Vec<FontReference>,
+    /// kind=fontFace only: true when one language defines the face more than
+    /// once, so text.format refuses it (font_ambiguous).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ambiguous: Option<bool>,
     pub bold: Option<bool>,
     pub italic: Option<bool>,
     /// All branches (including switch/case/default), in XML order.
@@ -196,6 +200,16 @@ pub struct FontFace {
     pub definitions: Vec<FontReference>,
 }
 
+impl FontFace {
+    /// One language list defines the face more than once.
+    pub fn is_ambiguous(&self) -> bool {
+        let mut languages = BTreeSet::new();
+        self.definitions
+            .iter()
+            .any(|d| !languages.insert(&d.language))
+    }
+}
+
 /// Faces of the seven OWPML language lists. A language repeated in
 /// `definitions` means that list defines the face more than once.
 pub fn font_faces(header: &XmlDoc) -> Vec<FontFace> {
@@ -248,6 +262,7 @@ fn font_items(header: &XmlDoc) -> Vec<StyleResource> {
                 .iter()
                 .filter_map(|r| uses.get(&(r.language.as_str(), r.id.as_str())))
                 .sum();
+            let ambiguous = Some(f.is_ambiguous());
             StyleResource {
                 kind: ResourceKind::FontFace,
                 id: None,
@@ -256,6 +271,7 @@ fn font_items(header: &XmlDoc) -> Vec<StyleResource> {
                 other_reference_count: use_count,
                 attributes: BTreeMap::from([("face".to_string(), f.face)]),
                 fonts: f.definitions,
+                ambiguous,
                 bold: None,
                 italic: None,
                 alignments: Vec::new(),
@@ -444,6 +460,7 @@ impl Document {
                     other_reference_count: other,
                     attributes: attrs(e),
                     fonts: font_refs,
+                    ambiguous: None,
                     bold: (k == ResourceKind::CharPr)
                         .then(|| descendants.iter().any(|e| e.local == "bold")),
                     italic: (k == ResourceKind::CharPr)

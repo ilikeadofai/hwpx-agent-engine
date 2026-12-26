@@ -13,7 +13,7 @@ macro_rules! codes {
 
         impl Code {
             /// All codes in table order.
-            pub const ALL: [Code; 37] = [ $( Code::$variant, )* ];
+            pub const ALL: [Code; 38] = [ $( Code::$variant, )* ];
 
             /// The wire string of the code.
             pub fn as_str(self) -> &'static str {
@@ -25,7 +25,7 @@ macro_rules! codes {
                 match self { $( Code::$variant => $sec, )* }
             }
 
-            /// Codes that are warnings rather than errors.
+            /// Codes that never refuse a request (warnings and notes).
             pub fn is_warning(self) -> bool {
                 match self { $( Code::$variant => $warn, )* }
             }
@@ -60,6 +60,7 @@ codes! {
     ControlsPreserved => "CONTROLS_PRESERVED", Some("0.2 §3"), true;
     TabGeometryCopied => "TAB_GEOMETRY_COPIED", None, true;
     FormatCollapsed => "FORMAT_COLLAPSED", Some("§6"), true;
+    FontAlreadySet => "FONT_ALREADY_SET", None, true;
     MatchesSkipped => "MATCHES_SKIPPED", Some("0.2 §7-2"), true;
     FormFillSkipped => "FORM_FILL_SKIPPED", None, true;
     EquationFontPrefixAmbiguous => "EQUATION_FONT_PREFIX_AMBIGUOUS", None, true;
@@ -321,7 +322,7 @@ mod tests {
     use super::*;
     use std::collections::BTreeSet;
 
-    const DOC_CODES: [&str; 37] = [
+    const DOC_CODES: [&str; 38] = [
         "PACKAGE_REJECTED",
         "RESOURCE_LIMIT",
         "STATE_INVARIANT_ERROR",
@@ -348,6 +349,7 @@ mod tests {
         "CONTROLS_PRESERVED",
         "TAB_GEOMETRY_COPIED",
         "FORMAT_COLLAPSED",
+        "FONT_ALREADY_SET",
         "MATCHES_SKIPPED",
         "FORM_FILL_SKIPPED",
         "EQUATION_FONT_PREFIX_AMBIGUOUS",
@@ -398,6 +400,7 @@ mod tests {
                 Code::ControlsPreserved,
                 Code::TabGeometryCopied,
                 Code::FormatCollapsed,
+                Code::FontAlreadySet,
                 Code::MatchesSkipped,
                 Code::FormFillSkipped,
                 Code::EquationFontPrefixAmbiguous,

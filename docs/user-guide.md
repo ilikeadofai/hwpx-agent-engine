@@ -459,8 +459,8 @@ AI 에이전트에게 *"보고서 제목을 바꾸고 가운데 정렬한 다음
 ```
 
 - **`props` 항목**: `bold`, `italic`, `underline`, `strikeout`(참·거짓), `heightHwpunit`(글자 크기, `100`~`100000`), `textColor`(`"#RRGGBB"`), `font`(문서에 이미 있는 글꼴 이름), `script`(`"superscript"` 위첨자, `"subscript"` 아래첨자, `"normal"` 해제). 한 번에 여러 개를 줄 수 있고, 최소 하나는 있어야 합니다.
-- **글꼴(`font`)**: `{ "font": "함초롬돋움" }`처럼 이름을 정확히 적습니다. 쓸 수 있는 이름은 `style.list`에 `{"kind":"fontFace"}`를 주면 나옵니다. HWPX는 한글·영문·한자·일본어·기타·기호·사용자 언어마다 글꼴 목록이 따로 있으므로, **그 이름이 목록에 있는 언어만** 바꾸고 나머지는 그대로 둡니다. 바꾼 언어는 응답의 `intents[].fontLanguages`, 그대로 둔 언어는 `fontLanguagesUnchanged`에 담깁니다. 새 글꼴을 문서에 등록하지는 않습니다.
-- **글꼴이 거절되는 경우**(`UNSUPPORTED`): 어느 언어에도 없는 이름은 `font_not_in_document`이고 `detail.availableFonts`에 쓸 수 있는 이름을 최대 50개 알려 줍니다. 한 언어에 같은 이름이 둘 이상이면 어느 것인지 정할 수 없어 `font_ambiguous`, 글꼴 목록 구조가 잘못됐으면 `font_shape`, 글자 모양의 `fontRef`가 없거나 바꿀 언어 속성이 빠졌으면 `charPr_shape`입니다.
+- **글꼴(`font`)**: `{ "font": "함초롬돋움" }`처럼 이름을 정확히 적습니다. 문서의 글꼴 이름은 `style.list`에 `{"kind":"fontFace"}`를 주면 나오고, 그중 `ambiguous`가 `false`인 것을 쓸 수 있습니다. HWPX는 한글·영문·한자·일본어·기타·기호·사용자 언어마다 글꼴 목록이 따로 있으므로, **그 이름이 목록에 있는 언어만** 바꾸고 나머지는 그대로 둡니다. 바꾼 언어는 응답의 `intents[].fontLanguages`, 그대로 둔 언어는 `fontLanguagesUnchanged`에 담깁니다. 이미 그 글꼴이라 바뀐 것이 없으면 `intents`에 항목이 없고, 대신 `FONT_ALREADY_SET` 안내(`severity: info`)의 `detail`에 같은 두 목록이 담깁니다. 새 글꼴을 문서에 등록하지는 않습니다.
+- **글꼴이 거절되는 경우**(`UNSUPPORTED`): 어느 언어에도 없는 이름은 `font_not_in_document`이고 `detail.availableFonts`에 쓸 수 있는 이름을 최대 50개 알려 줍니다. 문서에 있지만 아래 `font_ambiguous`로 거절될 이름은 `detail.ambiguousFonts`에 따로 담깁니다. 한 언어에 같은 이름이 둘 이상이면 어느 것인지 정할 수 없어 `font_ambiguous`, 글꼴 목록 구조가 잘못됐으면 `font_shape`, 글자 모양의 `fontRef`가 없거나 바꿀 언어 속성이 빠졌으면 `charPr_shape`입니다.
 - **위첨자·아래첨자(`script`)**: 둘은 동시에 쓸 수 없어서 하나를 지정하면 다른 하나는 지워집니다. `normal`은 둘 다 지웁니다.
 - **다른 명령**: `font`와 `script`는 `text.format`(배치 안의 `text.format` 포함)에서만 받습니다. `table.insert`의 표 서식에는 없으므로 표를 만든 뒤 셀 문단에 `text.format`을 쓰세요.
 - **동작**: 값이 완전히 같은 기존 글자 모양이 있으면 **재사용**하고, 없으면 `header.xml`에 `charPr`를 **하나 새로 만들어** 붙입니다. 한 번 호출에 새로 생기는 모양은 최대 하나입니다. 범위가 걸친 run은 쪼개져서 **범위 안 글자만** 새 모양을 갖고, 범위 밖 글자는 원래 모양을 유지합니다.
@@ -737,6 +737,7 @@ AI 에이전트에게 *"보고서 제목을 바꾸고 가운데 정렬한 다음
 | `MATCHES_SKIPPED` *(경고)* | **일부 일치를 건너뜀**: `text_replace_all`이 개체를 가로지르거나 자소 경계가 맞지 않는 등 안전하게 바꿀 수 없는 일치를 건드리지 않았습니다. `detail.reasons`의 사유별 개수와 위치(`nodeId`, `range`)를 확인해 필요하면 `text_replace`·`controls: "preserve"`로 따로 고치세요. |
 | `FORM_FILL_SKIPPED` *(경고)* | **일부 라벨을 건너뜀**: `form_fill`을 `strict: false`로 실행했을 때 채우지 못한 라벨이 있습니다. 결과 `skipped`의 라벨별 `reason`(`label_not_found`, `ambiguous_label`, `target_not_empty`, `no_target_cell`, `ambiguous_target`, `conflicting_target`, 셀 사유 등)을 확인하세요. |
 | `FORMAT_COLLAPSED` *(경고)* | **글자 모양 통합 경고**: 서로 다른 글자 모양(글꼴·크기·색상 등)이 적용된 여러 구간을 한 번에 교체하여, 새 글자가 첫 글자의 모양으로 통일되었음을 알려주는 경고입니다. |
+| `FONT_ALREADY_SET` *(안내)* | **이미 그 글꼴임**: `text.format`에 `font`를 줬지만 범위가 이미 요청한 모양이라 바꾼 것이 없습니다. 오류가 아닙니다. `detail.fontLanguages`는 그 글꼴이 있는 언어, `fontLanguagesUnchanged`는 없어서 다른 글꼴로 남은 언어입니다. |
 | `EQUATION_FONT_PREFIX_AMBIGUOUS` *(경고)* | **수식 글꼴 명령 접두 경고**: 수식 스크립트에서 대소문자가 정확히 `rm`/`RM`/`it`/`IT`/`bold`/`BOLD`인 토큰이 ASCII 영문자·숫자에 바로 붙어 있어, rhwp 0.8.7의 HWP 수식 렉서가 그 부분을 글꼴 명령으로 소비합니다. 예: `RMS`는 `RM`+`S`로 읽힙니다. 스크립트를 자동 수정하거나 거절하지 않으며, `detail`의 `offset`(코드포인트)과 `utf8Offset`(바이트), `occurrences`(최대 8개)로 위치를 알려 줍니다. 식별자라면 `{R}{M}{S}`처럼 글자를 각각 묶고, 글꼴 명령이 의도라면 `rm {S}`처럼 띄우거나 묶으세요. |
 | `RENDERER_UNAVAILABLE` | **미리보기 렌더러 사용 불가**: `document_preview`를 호출했으나 외부 렌더러를 찾지 못했거나(`renderer_not_configured`, 메시지에 살펴본 경로와 `HAE_RHWP` 안내 포함), 지정·탐색한 실행 파일이 없거나(`renderer_missing`), `bubblewrap`(`HAE_BWRAP`) 격리 자가 점검에 실패했거나(`sandbox_unverified`, Windows에서 opt-in이 꺼져 있을 때 포함), PNG 작업 파일이 없거나(`raster_worker_missing`·`raster_worker_not_configured`), 렌더링 제한 시간(60초)을 넘겼을 때(`timeout`) 발생합니다. 미리보기만 실패할 뿐 문서 내용은 전혀 바뀌지 않습니다. |
 | `PREVIEW_PAGE_LIMIT` *(경고)* | **미리보기 100쪽 제한 경고**: 문서 전체가 100쪽을 넘어 앞의 100쪽까지만 렌더링했습니다(결과 `status`는 `"partial"`이 됩니다). |
@@ -1061,8 +1062,9 @@ revision, 명령과 필터에 묶이며 다른 조건으로 재사용하면 `VER
 
 `kind`에 `fontFace`를 주면 문서에 등록된 글꼴을 **이름마다 한 항목**으로 나열합니다. 이름은
 `attributes.face`, 그 이름이 있는 언어는 `fonts[]`에 있고 `id`는 null입니다. `useCount`는 글자
-모양의 `fontRef`가 그 글꼴을 가리키는 횟수입니다. 이 이름을 `text.format`의 `props.font`에 그대로
-씁니다. `fonts[]`에 같은 언어가 두 번 나오는 글꼴은 `font_ambiguous`로 거절됩니다. `kind`를
+모양의 `fontRef`가 그 글꼴을 가리키는 횟수입니다. `ambiguous`가 `false`인 이름을
+`text.format`의 `props.font`에 그대로 씁니다. 한 언어에 같은 이름이 둘 이상이면 `ambiguous`가
+`true`이고 `text.format`이 `font_ambiguous`로 거절합니다. `kind`를
 생략한 목록에는 글꼴 항목이 들어가지 않습니다.
 
 `useCount`는 해당 종류/ID를 가리키는 **실제 XML 참조 속성의 발생 횟수**입니다.

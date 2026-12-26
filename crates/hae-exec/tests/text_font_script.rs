@@ -515,3 +515,142 @@ fn a_table_cell_in_a_real_form_gets_a_face_the_form_defines() {
     }
     let _ = fs::remove_dir_all(&root);
 }
+
+/// The form defines 휴먼명조 twice for HANGUL (an HFT and a TTF font), so that
+/// name must never be offered as one text.format can use.
+#[test]
+fn faces_offered_for_a_real_form_are_the_ones_text_format_accepts() {
+    const TWICE: &str = "휴먼명조";
+    let source = include_bytes!("../../../tests/fixtures/corpus/gyehoek-reference.hwpx");
+    let root = common::temp_dir("hae-font-");
+    let path = root.join("form.hwpx");
+    fs::write(&path, source).unwrap();
+    let mut exec = SessionExecutor::new(&root, &root, Limits::default()).unwrap();
+    let r = exec.call("document.open", json!({"path":path}), None, false);
+    assert!(r.ok, "{:?}", r.diagnostics);
+    let r = exec.call("element.query", json!({"kind":"paragraph"}), None, false);
+    let matches = r.result.unwrap()["matches"].clone();
+    let mut try_font = |target: &Value, face: &str| {
+        exec.call(
+            "text.format",
+            json!({"target":target,"range":{"start":0,"end":1},"props":{"font":face}}),
+            Some(0),
+            true,
+        )
+    };
+    let target = matches
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| &m["nodeId"])
+        .find(|t| {
+            let r = try_font(t, "없는글꼴");
+            r.diagnostics[0].reason.as_deref() == Some("font_not_in_document")
+        })
+        .unwrap()
+        .clone();
+
+    let r = try_font(&target, "없는글꼴");
+    let detail = r.diagnostics[0].detail.clone().unwrap();
+    let offered = detail["availableFonts"].as_array().unwrap();
+    assert!(!offered.is_empty());
+    assert_eq!(detail["availableFontCount"], offered.len());
+    for face in offered {
+        let r = try_font(&target, face.as_str().unwrap());
+        assert!(r.ok, "{face}: {:?}", r.diagnostics);
+    }
+    assert!(!offered.contains(&json!(TWICE)));
+    let ambiguous = detail["ambiguousFonts"].as_array().unwrap();
+    assert!(ambiguous.contains(&json!(TWICE)));
+    assert_eq!(detail["ambiguousFontCount"], ambiguous.len());
+
+    let r = exec.call(
+        "style.list",
+        json!({"kind":"fontFace","limit":500}),
+        None,
+        false,
+    );
+    let items = r.result.unwrap()["items"].clone();
+    let mut seen = 0;
+    for item in items.as_array().unwrap() {
+        let face = item["attributes"]["face"].as_str().unwrap();
+        let r = exec.call(
+            "text.format",
+            json!({"target":target,"range":{"start":0,"end":1},"props":{"font":face}}),
+            Some(0),
+            true,
+        );
+        let refused = !r.ok;
+        assert_eq!(item["ambiguous"], refused, "{face}");
+        if refused {
+            assert_eq!(r.diagnostics[0].reason.as_deref(), Some("font_ambiguous"));
+            seen += 1;
+        }
+    }
+    assert_eq!(seen, ambiguous.len());
+    // Other resource kinds do not gain the field.
+    let r = exec.call("style.list", json!({"kind":"charPr"}), None, false);
+    assert!(r.result.unwrap()["items"][0].get("ambiguous").is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_no_op_font_request_still_reports_its_language_coverage() {
+    let mut c = Case::new(two_language_face);
+    c.format(0, 1, json!({"font":FACE}));
+    let covered = |r: &ResponseEnvelope| {
+        let found: Vec<_> = r
+            .diagnostics
+            .iter()
+            .filter(|d| d.code.as_str() == "FONT_ALREADY_SET")
+            .collect();
+        assert_eq!(found.len(), 1, "{:?}", r.diagnostics);
+        let d = serde_json::to_value(found[0]).unwrap();
+        assert_eq!(d["severity"], "info");
+        assert_eq!(d["detail"]["range"], json!({"start":0,"end":1}));
+        assert_eq!(d["detail"]["fontLanguages"], json!(["hangul", "latin"]));
+        assert_eq!(
+            d["detail"]["fontLanguagesUnchanged"],
+            json!(["hanja", "japanese", "other", "symbol", "user"])
+        );
+        d["target"].clone()
+    };
+    let params = c.params(0, 1, json!({"font":FACE}));
+    for dry in [true, false] {
+        let r = c.send("text.format", params.clone(), dry);
+        assert!(r.ok);
+        assert_eq!(r.result.as_ref().unwrap()["outcome"], "noop");
+        assert_eq!(covered(&r), params["target"]);
+    }
+    // The unchanged step of a batch that does change something is reported too.
+    let bold = c.params(1, 2, json!({"bold":true}));
+    let r = c.send(
+        "command.batch",
+        json!({"steps":[
+            {"command":"text.format","params":params},
+            {"command":"text.format","params":bold}]}),
+        false,
+    );
+    assert!(r.ok);
+    assert_eq!(r.result.as_ref().unwrap()["outcome"], "applied");
+    covered(&r);
+    // Requests without a font keep their previous, silent no-op.
+    let params = c.params(1, 2, json!({"bold":true}));
+    let r = c.send("text.format", params, false);
+    assert_eq!(r.result.unwrap()["outcome"], "noop");
+    assert!(r.diagnostics.is_empty());
+    c.undo_all();
+}
+
+#[test]
+fn a_long_face_name_kept_in_history_counts_toward_session_memory() {
+    let face = "f".repeat(200_000);
+    let used = |props: Value| {
+        let mut c = Case::new(|h| add_font(&h, "HANGUL", "3", &face));
+        c.format(0, 1, props);
+        c.exec.memory_used_bytes()
+    };
+    let plain = used(json!({"bold":true}));
+    let with_font = used(json!({"bold":true,"font":face}));
+    assert!(with_font >= plain + 200_000, "{plain} {with_font}");
+}
