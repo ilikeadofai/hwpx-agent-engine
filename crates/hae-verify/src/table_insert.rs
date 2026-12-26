@@ -46,6 +46,7 @@ impl TableStyle {
             || self.text_height_hwpunit.is_some()
             || self.column_align.is_some()
             || self.border_fill_id.is_some()
+            || self.vertical_align.is_some()
     }
 
     fn validate(&self, rows: u32, columns: u32) -> Result<()> {
@@ -701,6 +702,7 @@ pub(crate) fn build_styled(
     let bf = base_border.as_str();
     let st = refs.style.as_str();
     let header_rows = style.header_rows.unwrap_or(0);
+    let valign = style.vertical_align.map_or("TOP", |v| v.token());
     let (mx, my) = cell_margins(width / columns, row_height);
     let mut out = String::with_capacity(512 + total_cells as usize * 448);
 
@@ -744,7 +746,7 @@ pub(crate) fn build_styled(
                 "<{p}:tc name=\"\" header=\"0\" hasMargin=\"0\" protect=\"0\" \
                  editable=\"0\" dirty=\"0\" borderFillIDRef=\"{cell_bf}\">\
                  <{p}:subList id=\"\" textDirection=\"HORIZONTAL\" lineWrap=\"BREAK\" \
-                 vertAlign=\"TOP\" linkListIDRef=\"0\" linkListNextIDRef=\"0\" \
+                 vertAlign=\"{valign}\" linkListIDRef=\"0\" linkListNextIDRef=\"0\" \
                  textWidth=\"0\" textHeight=\"0\" hasTextRef=\"0\" hasNumRef=\"0\">\
                  <{p}:p id=\"{pid}\" paraPrIDRef=\"{cell_pp}\" styleIDRef=\"{st}\" \
                  pageBreak=\"0\" columnBreak=\"0\" merged=\"0\">\

@@ -59,7 +59,7 @@ pub use contract::{
     Alignment, CellFormat, CellMargin, CharProps, CharScript, ControlsPlacement, CreateSpec,
     EquationProps, FitMode, LineSpacing, LineSpacingKind, Margins, MergeContent, PageNumbering,
     PageSettings, ParagraphMargins, TableStyle, TextInsertAt, TextPlacement, VerifyOperation,
-    VerifyReport, VerifyScope, Visibility,
+    VerifyReport, VerifyScope, VerticalAlign, Visibility,
 };
 pub use created::{CreatedSelector, CreatedTarget};
 pub use format::Pagination;

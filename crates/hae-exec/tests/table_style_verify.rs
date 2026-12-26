@@ -20,6 +20,7 @@ const DIMENSIONS: &[u8] = include_bytes!("../../../tests/fixtures/tables/dimensi
 
 fn styles() -> (EditStyle, VerifyStyle) {
     let edit = EditStyle {
+        vertical_align: None,
         header_rows: Some(1),
         header_bold: Some(true),
         header_background: Some("#D9D9D9".into()),
@@ -29,6 +30,7 @@ fn styles() -> (EditStyle, VerifyStyle) {
         create_resources: true,
     };
     let verify = VerifyStyle {
+        vertical_align: None,
         header_rows: Some(1),
         header_bold: Some(true),
         header_background: Some("#D9D9D9".into()),

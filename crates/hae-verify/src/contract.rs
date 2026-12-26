@@ -92,12 +92,32 @@ pub struct CellMargin {
     pub top: Option<u32>,
     pub bottom: Option<u32>,
 }
+/// Vertical position of a cell's content (`hp:subList/@vertAlign`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum VerticalAlign {
+    Top,
+    Center,
+    Bottom,
+}
+impl VerticalAlign {
+    pub(crate) fn token(self) -> &'static str {
+        match self {
+            Self::Top => "TOP",
+            Self::Center => "CENTER",
+            Self::Bottom => "BOTTOM",
+        }
+    }
+}
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CellFormat {
     pub border_fill_id: Option<String>,
     pub background: Option<String>,
     pub cell_margin: Option<CellMargin>,
+    /// Vertical position of the text in the cell; omitted keeps it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vertical_align: Option<VerticalAlign>,
     /// Explicit opt-in for one validated borderFill clone when no existing
     /// resource matches the requested background. Default `false`.
     #[serde(default, skip_serializing_if = "is_false")]
@@ -115,6 +135,9 @@ pub struct TableStyle {
     pub header_background: Option<String>,
     pub text_height_hwpunit: Option<u32>,
     pub column_align: Option<Vec<Alignment>>,
+    /// Vertical position of the text in every cell; omitted keeps the top position.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vertical_align: Option<VerticalAlign>,
     pub border_fill_id: Option<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub create_resources: bool,

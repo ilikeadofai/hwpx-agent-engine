@@ -63,7 +63,7 @@ pub use step_refs::{
     collect_step_references, is_step_reference, parse_step_reference, step_reference_error,
     ResolvedReference, StepReference, StepSelector,
 };
-pub use table::{CellFormat, CellMargin};
+pub use table::{CellFormat, CellMargin, VerticalAlign};
 pub use table_insert::TableStyle;
 pub use text::{ControlsPlacement, TextInsertAt, TextPlacement};
 

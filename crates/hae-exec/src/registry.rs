@@ -499,12 +499,46 @@ pub struct ParagraphDeleteParams {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum TableColumnAlign {
+    #[serde(alias = "left")]
     Left,
+    #[serde(alias = "right")]
     Right,
+    #[serde(alias = "center")]
     Center,
+    #[serde(alias = "justify")]
     Justify,
+    #[serde(alias = "distribute")]
     Distribute,
+    #[serde(alias = "distributeSpace")]
     DistributeSpace,
+}
+
+/// Vertical position of cell text, `hp:subList/@vertAlign`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum CellVerticalAlign {
+    #[serde(alias = "top")]
+    Top,
+    #[serde(alias = "center")]
+    Center,
+    #[serde(alias = "bottom")]
+    Bottom,
+}
+
+impl CellVerticalAlign {
+    pub(crate) fn split(self) -> (hae_edit::VerticalAlign, hae_verify::VerticalAlign) {
+        match self {
+            Self::Top => (hae_edit::VerticalAlign::Top, hae_verify::VerticalAlign::Top),
+            Self::Center => (
+                hae_edit::VerticalAlign::Center,
+                hae_verify::VerticalAlign::Center,
+            ),
+            Self::Bottom => (
+                hae_edit::VerticalAlign::Bottom,
+                hae_verify::VerticalAlign::Bottom,
+            ),
+        }
+    }
 }
 
 impl TableColumnAlign {
@@ -521,8 +555,8 @@ impl TableColumnAlign {
 }
 
 /// `table.insert`: one new carrier paragraph and a rectangular HWPUNIT table.
-/// `cells` is omitted/empty for a blank grid or exactly `rows * columns`
-/// strings in row-major order (at most 1024 cells). All style fields are
+/// `cells` is omitted/empty for a blank grid or an array of `rows` arrays with
+/// `columns` strings each (at most 1024 cells). All style fields are
 /// optional; `headerRows` is style-only and never enables page-repeat headers.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -549,6 +583,8 @@ pub struct TableInsertParams {
     pub text_height_hwpunit: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub column_align: Option<Vec<TableColumnAlign>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vertical_align: Option<CellVerticalAlign>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub border_fill_id: Option<BorderFillId>,
     /// Explicit permission to append validated header resources. Default
@@ -690,10 +726,20 @@ pub struct CellSetFormatParams {
     pub border_fill_id: Option<BorderFillId>,
     pub background: Option<String>,
     pub cell_margin: Option<CellMarginParam>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vertical_align: Option<CellVerticalAlign>,
     /// Explicit permission to append one validated borderFill when no existing
     /// resource matches the requested background. Default `false`.
     #[serde(default, skip_serializing_if = "is_false")]
     pub create_resources: bool,
+}
+
+fn vertical_align_schema(description: &str) -> serde_json::Value {
+    serde_json::json!({
+        "type":["string","null"],
+        "enum":["TOP","CENTER","BOTTOM","top","center","bottom",null],
+        "description":description
+    })
 }
 
 pub(crate) fn reject_structure_change(name: &str) -> Result<()> {
@@ -1757,7 +1803,7 @@ fn schema_json<T: JsonSchema>() -> Value {
         schema["properties"]["cells"] = serde_json::json!({
             "type":["array","null"],"maxItems":1024,
             "items":{"type":"array","items":{"type":"string"}},
-            "description":"Empty/omitted for a blank grid, or exactly rows * columns cell strings in row-major order."
+            "description":"Empty/omitted for a blank grid, or one array per row, each with one string per column: [[\"a\",\"b\"],[\"c\",\"d\"]]."
         });
         schema["properties"]["headerRows"] = serde_json::json!({
             "type":["integer","null"],"minimum":0,"maximum":1024,"default":0,
@@ -1777,9 +1823,12 @@ fn schema_json<T: JsonSchema>() -> Value {
         });
         schema["properties"]["columnAlign"] = serde_json::json!({
             "type":["array","null"],"maxItems":1024,
-            "items":{"type":"string","enum":["LEFT","RIGHT","CENTER","JUSTIFY","DISTRIBUTE","DISTRIBUTE_SPACE"]},
-            "description":"Exactly one native hh:align/@horizontal value per column; reuses or clones paraPr."
+            "items":{"type":"string","enum":["LEFT","RIGHT","CENTER","JUSTIFY","DISTRIBUTE","DISTRIBUTE_SPACE","left","right","center","justify","distribute","distributeSpace"]},
+            "description":"Exactly one native hh:align/@horizontal value per column; reuses or clones paraPr. The lower-case names of paragraph.format mean the same."
         });
+        schema["properties"]["verticalAlign"] = vertical_align_schema(
+            "Vertical position of the text in every cell; omitted means TOP. Hancom's own tables use CENTER.",
+        );
         schema["properties"]["borderFillId"] = serde_json::json!({
             "anyOf":[
                 {"type":"integer","minimum":0,"maximum":4294967295u32},
@@ -1794,6 +1843,8 @@ fn schema_json<T: JsonSchema>() -> Value {
         });
     }
     if schema["title"] == "CellSetFormatParams" {
+        schema["properties"]["verticalAlign"] =
+            vertical_align_schema("Vertical position of the cell's text; omitted keeps it.");
         schema["properties"]["createResources"] = serde_json::json!({
             "type":"boolean","default":false,
             "description":"Explicit permission to append one validated borderFill clone when no existing resource matches the requested background. Default false."
@@ -2291,7 +2342,7 @@ define_commands! {
     },
     CellSetFormat {
         name: "cell.setFormat", cli: "cell-set-format", mcp: "cell_set_format",
-        summary: "Set existing borderFillId, background #RRGGBB or none, and partial cellMargin; default reuses only an exact existing resource, while createResources=true may append one validated borderFill clone with preserved donor borders; never mutates an existing resource", category: Mutation,
+        summary: "Set existing borderFillId, background #RRGGBB or none, verticalAlign, and partial cellMargin; default reuses only an exact existing resource, while createResources=true may append one validated borderFill clone with preserved donor borders; never mutates an existing resource", category: Mutation,
         mutates: true, doc: true, ver: true, seq: true, dry: true, hist: true,
         stage1: true, reason: None, params: CellSetFormatParams, output: MutationResultShape,
     },
@@ -2315,13 +2366,13 @@ define_commands! {
     },
     TableInsertRow {
         name: "table.insertRow", cli: "table-insert-row", mcp: "table_insert_row",
-        summary: "Insert `count` (default 1) empty rows into a table so the first new row gets 0-based address `index` (0..=rowCnt); new cells clone a neighbouring row's attributes and borders with empty text; creates new cell/paragraph nodes with new nodeIds; refuses boundaries that split merged cells", category: Mutation,
+        summary: "Insert `count` (default 1) empty rows into a table so the first new row gets 0-based address `index` (0..=rowCnt); new cells clone a neighbouring row's attributes and borders with empty text; creates new cell/paragraph nodes with new nodeIds; a vertically merged cell around `index` grows over the new rows", category: Mutation,
         mutates: true, doc: true, ver: true, seq: true, dry: true, hist: true,
         stage1: true, reason: None, params: TableInsertRowParams, output: TableStructureResultShape,
     },
     TableDeleteRow {
         name: "table.deleteRow", cli: "table-delete-row", mcp: "table_delete_row",
-        summary: "Delete `count` (default 1) rows starting at 0-based address `index`; removes their cell/paragraph nodes (Undo restores the same nodeIds); refuses merged cells in the range, cells holding objects or fields, and deleting every row", category: Mutation,
+        summary: "Delete `count` (default 1) rows starting at 0-based address `index`; removes their cell/paragraph nodes (Undo restores the same nodeIds); merged cells reaching in from above shrink; refuses merged cells that start in the range and continue below it, cells holding objects or fields, and deleting every row", category: Mutation,
         mutates: true, doc: true, ver: true, seq: true, dry: true, hist: true,
         stage1: true, reason: None, params: TableDeleteRowParams, output: TableStructureResultShape,
     },
@@ -2351,7 +2402,7 @@ define_commands! {
     },
     TableInsert {
         name: "table.insert", cli: "table-insert", mcp: "table_insert",
-        summary: "Insert one rectangular table on a new carrier paragraph before/after a top-level `target`; explicit rows, columns and positive HWPUNIT width/rowHeight (<=1000000), optional exact rows*columns `cells` (<=1024); optional style fields headerRows/headerBold/headerBackground/textHeightHwpunit/columnAlign/borderFillId; headerRows is style-only and never sets repeatHeader; default reuses existing header resources only, while createResources=true may append validated borderFill/charPr/paraPr clones; creates new carrier/table/cell/paragraph nodes with new nodeIds; refuses nested anchors and a `before` insert over the section-properties paragraph", category: Mutation,
+        summary: "Insert one rectangular table on a new carrier paragraph before/after a top-level `target`; explicit rows, columns and positive HWPUNIT width/rowHeight (<=1000000), optional `cells` as one string array per row (<=1024 cells); optional style fields headerRows/headerBold/headerBackground/textHeightHwpunit/columnAlign/verticalAlign/borderFillId; headerRows is style-only and never sets repeatHeader; default reuses existing header resources only, while createResources=true may append validated borderFill/charPr/paraPr clones; creates new carrier/table/cell/paragraph nodes with new nodeIds; refuses nested anchors and a `before` insert over the section-properties paragraph", category: Mutation,
         mutates: true, doc: true, ver: true, seq: true, dry: true, hist: true,
         stage1: true, reason: None, params: TableInsertParams, output: ObjectStructureResultShape,
     },

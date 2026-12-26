@@ -1079,6 +1079,7 @@ fn preflight_budget_rejects_optin_creation_before_apply_and_ignores_legacy() {
         .find(|n| n.kind == Kind::Paragraph)
         .unwrap();
     let style = EditStyle {
+        vertical_align: None,
         header_rows: Some(1),
         header_bold: Some(true),
         header_background: Some("#D9D9D9".into()),
@@ -1218,6 +1219,7 @@ fn preflight_charges_styled_noncreating_and_style_only_paths() {
     // createResources=false still enters build_styled and clones/parses the
     // header; it must be charged and refused before allocation.
     let style = EditStyle {
+        vertical_align: None,
         header_rows: Some(1),
         header_background: Some("#D9D9D9".into()),
         create_resources: false,
@@ -1259,6 +1261,7 @@ fn preflight_charges_styled_noncreating_and_style_only_paths() {
         row_height: 900,
         cells: vec![vec!["x".into()]],
         style: EditStyle {
+            vertical_align: None,
             header_rows: Some(1),
             create_resources: false,
             ..EditStyle::default()
@@ -1277,6 +1280,7 @@ fn preflight_charges_styled_noncreating_and_style_only_paths() {
     // The non-creating cell path scans and serializes every borderFill even
     // though it can never create one.
     let format = CellFormat {
+        vertical_align: None,
         border_fill_id: Some("3".into()),
         background: Some("#AABBCC".into()),
         cell_margin: None,
@@ -1322,6 +1326,7 @@ fn preflight_deduplicates_identical_batch_shapes_by_canonical_input() {
             vec!["a".into(), "b".into(), "c".into()],
         ],
         style: EditStyle {
+            vertical_align: None,
             header_rows: Some(1),
             header_bold: Some(true),
             header_background: Some("#D9D9D9".into()),
@@ -1345,6 +1350,7 @@ fn preflight_deduplicates_identical_batch_shapes_by_canonical_input() {
     let same = EditOp::CellSetFormat {
         target: cell.id.clone(),
         format: CellFormat {
+            vertical_align: None,
             border_fill_id: Some("3".into()),
             background: Some("#AABBCC".into()),
             cell_margin: None,
@@ -1364,6 +1370,7 @@ fn preflight_deduplicates_identical_batch_shapes_by_canonical_input() {
         .map(|i| EditOp::CellSetFormat {
             target: cell.id.clone(),
             format: CellFormat {
+                vertical_align: None,
                 border_fill_id: Some("3".into()),
                 background: Some(format!("#{:06X}", i)),
                 cell_margin: None,
@@ -1387,6 +1394,7 @@ fn preflight_keeps_invalid_argument_precedence_over_resource_limit() {
         .unwrap();
     let cell = doc.nodes.iter().find(|n| n.kind == Kind::Cell).unwrap();
     let base = EditStyle {
+        vertical_align: None,
         header_rows: Some(1),
         header_background: Some("#D9D9D9".into()),
         create_resources: true,
@@ -1416,6 +1424,7 @@ fn preflight_keeps_invalid_argument_precedence_over_resource_limit() {
         row_height: 900,
         cells: vec![vec!["x".into()]],
         style: EditStyle {
+            vertical_align: None,
             header_rows: Some(2),
             create_resources: true,
             ..EditStyle::default()
@@ -1434,6 +1443,7 @@ fn preflight_keeps_invalid_argument_precedence_over_resource_limit() {
         row_height: 900,
         cells: vec![vec!["x".into()]],
         style: EditStyle {
+            vertical_align: None,
             header_rows: Some(1),
             header_background: Some("#XYZ".into()),
             create_resources: true,
@@ -1446,6 +1456,7 @@ fn preflight_keeps_invalid_argument_precedence_over_resource_limit() {
     let bad_cell_color = EditOp::CellSetFormat {
         target: cell.id.clone(),
         format: CellFormat {
+            vertical_align: None,
             border_fill_id: Some("3".into()),
             background: Some("not-a-color".into()),
             cell_margin: None,
@@ -1473,6 +1484,7 @@ fn preflight_peak_reserves_the_candidate_export_and_verifier_phases() {
         row_height: 1000,
         cells: vec![vec!["a".into(), "b".into()], vec!["c".into(), "d".into()]],
         style: EditStyle {
+            vertical_align: None,
             header_rows: Some(1),
             header_bold: Some(true),
             header_background: Some("#D9D9D9".into()),
@@ -1791,4 +1803,59 @@ fn header_rows_zero_still_styles_every_body_row() {
         "{section}"
     );
     assert!(before != after);
+}
+
+#[test]
+fn vertical_align_is_written_only_when_asked_for() {
+    let mut c = Case::created();
+    let anchor = c.insert_anchor();
+    let mut params = json!({"target":anchor,"position":"after","rows":2,"columns":2,
+        "width":20000,"rowHeight":2000});
+    c.ok("table.insert", params.clone());
+    // The table's own hp:pos keeps its vertAlign="TOP".
+    let tops = |s: &str| count_occurrences(s, "lineWrap=\"BREAK\" vertAlign=\"TOP\"");
+    let centers = |s: &str| count_occurrences(s, "lineWrap=\"BREAK\" vertAlign=\"CENTER\"");
+    let before = c.section();
+    assert_eq!(centers(&before), 0);
+    params["verticalAlign"] = json!("center");
+    let r = c.ok("table.insert", params.clone());
+    assert_eq!(r["resourceChanges"], json!([]));
+    let section = c.section();
+    assert_eq!((tops(&section), centers(&section)), (tops(&before), 4));
+
+    let cell = c.matches("cell")[0]["nodeId"].clone();
+    c.ok(
+        "cell.setFormat",
+        json!({"target":cell,"verticalAlign":"BOTTOM"}),
+    );
+    assert_eq!(centers(&c.section()), 3);
+    assert_eq!(
+        count_occurrences(&c.section(), "lineWrap=\"BREAK\" vertAlign=\"BOTTOM\""),
+        1
+    );
+    let r = c.edit(
+        "cell.setFormat",
+        json!({"target":cell,"verticalAlign":"MIDDLE"}),
+    );
+    assert!(!r.ok);
+    let r = c.edit("cell.setFormat", json!({"target":cell}));
+    assert_eq!(r.diagnostics[0].code, Code::InvalidArgument);
+}
+
+#[test]
+fn column_align_accepts_the_names_paragraph_format_uses() {
+    let table = |names: Value| {
+        let mut c = Case::created();
+        let anchor = c.insert_anchor();
+        c.ok(
+            "table.insert",
+            json!({"target":anchor,"position":"after","rows":1,"columns":3,"width":21000,
+                "rowHeight":2000,"columnAlign":names,"createResources":true}),
+        );
+        (c.section(), c.header())
+    };
+    assert_eq!(
+        table(json!(["center", "right", "distributeSpace"])),
+        table(json!(["CENTER", "RIGHT", "DISTRIBUTE_SPACE"]))
+    );
 }

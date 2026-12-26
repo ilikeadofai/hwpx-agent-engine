@@ -352,7 +352,11 @@ fn formatting(
     f: &CellFormat,
     limits: &Limits,
 ) -> Result<Vec<Splice>> {
-    if f.border_fill_id.is_none() && f.background.is_none() && f.cell_margin.is_none() {
+    if f.border_fill_id.is_none()
+        && f.background.is_none()
+        && f.cell_margin.is_none()
+        && f.vertical_align.is_none()
+    {
         return Err(fail("empty cell format"));
     }
     if let Some(id) = &f.border_fill_id {
@@ -427,6 +431,15 @@ fn formatting(
                 &mut cuts,
             )?;
         }
+    }
+    if let Some(align) = f.vertical_align {
+        set(
+            d,
+            one(d, c, "subList")?,
+            "vertAlign",
+            align.token(),
+            &mut cuts,
+        )?;
     }
     if let Some(m) = &f.cell_margin {
         if m.left.is_none() && m.right.is_none() && m.top.is_none() && m.bottom.is_none() {

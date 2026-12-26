@@ -19,12 +19,32 @@ pub struct CellMargin {
     pub top: Option<u32>,
     pub bottom: Option<u32>,
 }
+/// Vertical position of a cell's content (`hp:subList/@vertAlign`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum VerticalAlign {
+    Top,
+    Center,
+    Bottom,
+}
+impl VerticalAlign {
+    pub(crate) fn token(self) -> &'static str {
+        match self {
+            Self::Top => "TOP",
+            Self::Center => "CENTER",
+            Self::Bottom => "BOTTOM",
+        }
+    }
+}
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CellFormat {
     pub border_fill_id: Option<String>,
     pub background: Option<String>,
     pub cell_margin: Option<CellMargin>,
+    /// Vertical position of the text in the cell; omitted keeps it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vertical_align: Option<VerticalAlign>,
     /// Explicit opt-in for adding one validated borderFill clone when no
     /// existing resource matches the requested background. Default `false`.
     /// A `false` value is omitted from serialized intents/responses so a
@@ -521,14 +541,15 @@ pub(crate) fn normalized_background(color: &str) -> Result<String> {
 pub(crate) fn cell_format(d: &mut Draft, target: &str, format: &CellFormat) -> Result<()> {
     if (format.border_fill_id.is_none()
         && format.background.is_none()
-        && format.cell_margin.is_none())
+        && format.cell_margin.is_none()
+        && format.vertical_align.is_none())
         || format
             .cell_margin
             .as_ref()
             .is_some_and(|m| m == &CellMargin::default())
     {
         return Err(bad(
-            "cell.setFormat requires borderFillId, background or nonempty cellMargin",
+            "cell.setFormat requires borderFillId, background, verticalAlign or nonempty cellMargin",
         ));
     }
     // `none` and hex digits are case-insensitive on both resource paths.
@@ -641,7 +662,7 @@ pub(crate) fn cell_format(d: &mut Draft, target: &str, format: &CellFormat) -> R
                         unsupported(
                             "background_resource_unavailable",
                             "no existing borderFill has the requested background and identical \
-                             borders; new resources are forbidden",
+                             borders; pass createResources=true to add one",
                         )
                     })?
             } else {
@@ -682,6 +703,10 @@ pub(crate) fn cell_format(d: &mut Draft, target: &str, format: &CellFormat) -> R
         ];
         minimum(cell.w, cell.h, effective)?;
         put(&doc, node.el, "hasMargin", 1, &mut cuts)?;
+    }
+    if let Some(align) = format.vertical_align {
+        let list = child(&doc, node.el, "subList")?;
+        put(&doc, list, "vertAlign", align.token(), &mut cuts)?;
     }
     let intent = Intent::CellFormat {
         entry: node.entry.clone(),

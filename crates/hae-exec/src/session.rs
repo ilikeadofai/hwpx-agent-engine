@@ -2664,6 +2664,7 @@ impl SessionExecutor {
                     header_background: p.header_background.clone(),
                     text_height_hwpunit: p.text_height_hwpunit,
                     column_align: edit_align,
+                    vertical_align: p.vertical_align.map(|v| v.split().0),
                     border_fill_id: border_fill_id.clone(),
                     create_resources: p.create_resources,
                 };
@@ -2673,6 +2674,7 @@ impl SessionExecutor {
                     header_background: p.header_background,
                     text_height_hwpunit: p.text_height_hwpunit,
                     column_align: verify_align,
+                    vertical_align: p.vertical_align.map(|v| v.split().1),
                     border_fill_id,
                     create_resources: p.create_resources,
                 };
@@ -2890,6 +2892,7 @@ impl SessionExecutor {
                     .unwrap_or_default();
                 let border_fill_id = p.border_fill_id.as_ref().map(|v| v.value());
                 let format = hae_edit::CellFormat {
+                    vertical_align: p.vertical_align.map(|v| v.split().0),
                     border_fill_id: border_fill_id.clone(),
                     background: p.background.clone(),
                     cell_margin: p.cell_margin.as_ref().map(|m| hae_edit::CellMargin {
@@ -2901,6 +2904,7 @@ impl SessionExecutor {
                     create_resources: p.create_resources,
                 };
                 let independent = hae_verify::CellFormat {
+                    vertical_align: p.vertical_align.map(|v| v.split().1),
                     border_fill_id,
                     background: p.background,
                     cell_margin: p.cell_margin.map(|m| hae_verify::CellMargin {
