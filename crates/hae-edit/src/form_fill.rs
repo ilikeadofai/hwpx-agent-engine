@@ -383,7 +383,7 @@ pub(crate) fn form_fill(
         let paragraphs = cell_paragraphs(&d.doc, &cell);
         let mut texts = vec![r.value.clone()];
         texts.resize(paragraphs.len(), String::new());
-        crate::text::cell_set_text(d, &r.cell, None, Some(&texts), false)?;
+        crate::text::cell_set_text(d, &r.cell, None, Some(&texts), false, false, None)?;
         filled.push(FilledCell {
             label: r.label.clone(),
             value: r.value.clone(),

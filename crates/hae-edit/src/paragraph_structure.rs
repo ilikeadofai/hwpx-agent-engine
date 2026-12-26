@@ -151,8 +151,10 @@ fn blank_paragraph(d: &XmlDoc, para: usize, text: &str) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-/// The `hp:tbl` node enclosing a paragraph, if any (pre-change coordinates).
-fn table_of(d: &Draft, node: &Node) -> Option<Node> {
+/// The `hp:tbl` node enclosing a paragraph or cell, if any (pre-change
+/// coordinates). Shared with `cell.setText` paragraph-count resize so both
+/// changes invalidate the same table-wide layout cache.
+pub(crate) fn table_of(d: &Draft, node: &Node) -> Option<Node> {
     let xml = d.doc.doc_of(node);
     xml.ancestors(node.el)
         .find(|&i| hp(xml, i, "tbl"))
@@ -166,8 +168,13 @@ fn table_of(d: &Draft, node: &Node) -> Option<Node> {
 }
 
 /// Cache policy for a cell paragraph: the table's layout may change, so this
-/// mirrors a table structure edit (design §5.4).
-fn anchor_enclosing_table(d: &mut Draft, table: &Node) -> Result<()> {
+/// mirrors a table structure edit (design §5.4). Shared with
+/// `cell.setText` paragraph-count resize. The actual scope is deliberately
+/// broad: the table carrier's top-level paragraph ordinal through section end
+/// (because following paragraph flow can move), plus every paragraph inside
+/// the table. This is the existing policy; do not narrow it to "table only"
+/// without a separate layout proof.
+pub(crate) fn anchor_enclosing_table(d: &mut Draft, table: &Node) -> Result<()> {
     let entry = table.entry.clone();
     let current = d.doc.node(&table.id).cloned().ok_or_else(|| {
         EngineError::new(
@@ -252,6 +259,7 @@ fn report(
         count,
         created,
         removed: delta.removed,
+        retained: Vec::new(),
     });
     d.intents.push(Intent::ParagraphStructure {
         command: command.into(),

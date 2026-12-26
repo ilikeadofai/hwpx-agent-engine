@@ -1226,7 +1226,28 @@ pub(crate) fn cell_set_text(
     text: Option<&str>,
     paragraphs: Option<&[String]>,
     preserve: bool,
+    allow_count_change: bool,
+    paragraph_sources: Option<&[usize]>,
 ) -> Result<()> {
+    if allow_count_change || paragraph_sources.is_some() {
+        let Some(paragraphs) = paragraphs else {
+            return Err(EngineError::new(
+                Code::InvalidArgument,
+                Stage::Validate,
+                "allowParagraphCountChange applies only to the paragraphs form",
+            )
+            .with_target(target)
+            .with_reason("text_resize_unsupported"));
+        };
+        return crate::cell_resize::set(
+            d,
+            target,
+            paragraphs,
+            preserve,
+            allow_count_change,
+            paragraph_sources,
+        );
+    }
     let cell = d.node(target, Some(Kind::Cell))?;
     if let Some(reason) = d.doc.cell_block_reason(&cell) {
         return Err(EngineError::new(
@@ -1301,6 +1322,8 @@ pub(crate) fn cell_set_text(
                 entry,
                 path,
                 expected_paragraphs: expected,
+                paragraph_sources: None,
+                paragraph_count_before: None,
             }
         });
     }

@@ -459,12 +459,17 @@ fn add_op_bytes(seen: &mut HashSet<(usize, usize)>, total: &mut u64, op: &Verify
             add_slice_bytes(seen, total, text.as_bytes());
         }
         VerifyOperation::CellSetParagraphs {
-            entry, paragraphs, ..
+            entry,
+            paragraphs,
+            paragraph_sources,
+            ..
         } => {
             add_slice_bytes(seen, total, entry.as_bytes());
             for p in paragraphs {
                 add_slice_bytes(seen, total, p.as_bytes());
             }
+            *total =
+                total.saturating_add(paragraph_sources.as_ref().map_or(0, |v| v.len() as u64 * 8));
         }
         VerifyOperation::TableSetColumnWidths { entry, widths, .. } => {
             add_slice_bytes(seen, total, entry.as_bytes());
@@ -3232,6 +3237,18 @@ impl SessionExecutor {
                     .unwrap_or_default();
                 Ok((
                     match (&p.text, &p.paragraphs) {
+                        (Some(_), None)
+                            if p.allow_paragraph_count_change || p.paragraph_sources.is_some() =>
+                        {
+                            return Err(wrap_err(
+                                EngineError::new(
+                                    Code::InvalidArgument,
+                                    Stage::Validate,
+                                    "allowParagraphCountChange applies only to the paragraphs form",
+                                )
+                                .with_reason("text_resize_unsupported"),
+                            ))
+                        }
                         (Some(text), None) => EditOp::CellSetText {
                             target: p.target.clone(),
                             text: text.clone(),
@@ -3241,6 +3258,8 @@ impl SessionExecutor {
                             target: p.target.clone(),
                             paragraphs: paragraphs.clone(),
                             preserve: p.controls.preserving(),
+                            allow_paragraph_count_change: p.allow_paragraph_count_change,
+                            paragraph_sources: p.paragraph_sources.clone(),
                         },
                         _ => {
                             return Err(wrap_err(EngineError::new(
@@ -3251,6 +3270,11 @@ impl SessionExecutor {
                         }
                     },
                     match (p.text, p.paragraphs) {
+                        (Some(_), None)
+                            if p.allow_paragraph_count_change || p.paragraph_sources.is_some() =>
+                        {
+                            unreachable!("rejected above")
+                        }
                         (Some(text), None) => VerifyOperation::CellSetText {
                             entry,
                             path,
@@ -3262,6 +3286,8 @@ impl SessionExecutor {
                             path,
                             paragraphs,
                             preserve: p.controls.preserving(),
+                            allow_paragraph_count_change: p.allow_paragraph_count_change,
+                            paragraph_sources: p.paragraph_sources,
                         },
                         _ => unreachable!(),
                     },
@@ -3360,6 +3386,16 @@ impl SessionExecutor {
         req: &RequestEnvelope,
         steps: &[BatchStepParam],
     ) -> Result<(Value, Vec<Diagnostic>)> {
+        // Charge charged resize allocations against what is actually free
+        // after the current document, history and snapshots, not the
+        // configured maximum.
+        let edit_budget = hae_edit::EditBudget {
+            remaining_memory: self
+                .limits
+                .max_session_memory
+                .saturating_sub(self.memory_used_bytes()),
+            max_response_bytes: self.limits.max_response_bytes,
+        };
         let s = Self::require_doc_mut(&mut self.open_doc, req.document_id.as_deref())?;
         let before_version = Self::check_version(s, req.expected_version)?;
 
@@ -3372,7 +3408,7 @@ impl SessionExecutor {
             verify_ops.push(vop);
         }
 
-        let applied: Applied = hae_edit::apply(&s.current.doc, &edit_ops)?;
+        let applied: Applied = hae_edit::apply_with_budget(&s.current.doc, &edit_ops, edit_budget)?;
 
         let is_noop =
             applied.doc.state.payload_set_sha256() == s.current.doc.state.payload_set_sha256();

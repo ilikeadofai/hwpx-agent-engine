@@ -31,6 +31,7 @@
 //! preview entry may change. Thumbnails remain byte-identical and are stale
 //! after a material edit. PrvText is not regenerated from a full-document
 //! extraction, since its producer's serialization is not known.
+mod cell_resize;
 mod char_format;
 mod contract;
 mod create;
@@ -316,7 +317,7 @@ fn verify_inner(
     // Body text appeared or vanished without a PrvText line that could be
     // edited in place: PrvText is reported stale.
     let mut untracked_text = false;
-    for op in requests {
+    for (op_index, op) in requests.iter().enumerate() {
         if let VerifyOperation::ParagraphSetStyle { targets, style_id } = op {
             if targets.is_empty() {
                 return Err(fail("empty style targets"));
@@ -685,18 +686,79 @@ fn verify_inner(
             VerifyOperation::TextReplaceAll { .. } => unreachable!("handled before target lookup"),
             VerifyOperation::FormFill { .. } => unreachable!("handled before target lookup"),
             VerifyOperation::CellSetText { .. } | VerifyOperation::CellSetParagraphs { .. } => {
-                let (text, paragraphs, preserve) = match op {
+                let (text, paragraphs, preserve, allow_count_change, sources) = match op {
                     VerifyOperation::CellSetText { text, preserve, .. } => {
-                        (Some(text.as_str()), None, *preserve)
+                        (Some(text.as_str()), None, *preserve, false, None)
                     }
                     VerifyOperation::CellSetParagraphs {
                         paragraphs,
                         preserve,
+                        allow_paragraph_count_change,
+                        paragraph_sources,
                         ..
-                    } => (None, Some(paragraphs.as_slice()), *preserve),
+                    } => (
+                        None,
+                        Some(paragraphs.as_slice()),
+                        *preserve,
+                        *allow_paragraph_count_change,
+                        paragraph_sources.as_deref(),
+                    ),
                     _ => unreachable!(),
                 };
-                for (para, changed) in text::cell(
+                let later_touches_entry =
+                    requests[op_index + 1..].iter().any(|later| match later {
+                        VerifyOperation::TextReplaceAll { scope, .. }
+                        | VerifyOperation::FormFill { scope, .. } => {
+                            scope.as_ref().is_none_or(|s| s.entry.as_str() == entry)
+                        }
+                        VerifyOperation::ParagraphSetStyle { targets, .. } => {
+                            targets.iter().any(|t| t.entry.as_str() == entry)
+                        }
+                        _ => later.target().0 == entry,
+                    });
+                // Text-only later steps preserve the resized paragraphs'
+                // p/run provenance, so the structural candidate check remains
+                // valid. A later step that may change a paragraph/run start
+                // tag or cell geometry makes the pre-step candidate check
+                // ambiguous; the final exact package comparison and that
+                // step's own derivation remain the witness.
+                let later_text_only = requests[op_index + 1..].iter().all(|later| {
+                    let touches = match later {
+                        VerifyOperation::TextReplaceAll { scope, .. }
+                        | VerifyOperation::FormFill { scope, .. } => {
+                            scope.as_ref().is_none_or(|s| s.entry.as_str() == entry)
+                        }
+                        VerifyOperation::ParagraphSetStyle { targets, .. } => {
+                            targets.iter().any(|t| t.entry.as_str() == entry)
+                        }
+                        _ => later.target().0 == entry,
+                    };
+                    !touches
+                        || matches!(
+                            later,
+                            VerifyOperation::TextReplace { .. }
+                                | VerifyOperation::TextReplaceAll { .. }
+                                | VerifyOperation::CellSetText { .. }
+                                | VerifyOperation::FormFill { .. }
+                        )
+                });
+                let candidate_mode = if !allow_count_change {
+                    crate::cell_resize::CandidateMode::Skip
+                } else if !later_touches_entry {
+                    crate::cell_resize::CandidateMode::Strict
+                } else if later_text_only {
+                    crate::cell_resize::CandidateMode::Structural
+                } else {
+                    crate::cell_resize::CandidateMode::Skip
+                };
+                let candidate_doc = candidate_xml.get(entry).map(|d| d.as_ref());
+                let crate::text::CellOutcome {
+                    changes,
+                    resized,
+                    text_changed,
+                    table,
+                    remap,
+                } = text::cell(
                     &mut expected,
                     entry,
                     &doc,
@@ -704,7 +766,37 @@ fn verify_inner(
                     text,
                     paragraphs,
                     preserve,
-                )? {
+                    allow_count_change,
+                    sources,
+                    candidate_doc,
+                    candidate_mode,
+                )?;
+                if resized {
+                    let table = table.ok_or_else(|| fail("cell resize has no enclosing table"))?;
+                    if let Some(slot) = anchors.get_mut(entry) {
+                        let n = table.len();
+                        slot.1.retain(|p| !(p.len() > n && p[..n] == table[..]));
+                    }
+                    let new_doc = parse(&expected, entry, limits)?;
+                    let new_table = stable_at(&new_doc, &table)?;
+                    let carrier = new_doc
+                        .ancestors(new_table)
+                        .find(|&i| hp(new_doc.el(i), "p"))
+                        .ok_or_else(|| unsupported("table has no paragraph carrier"))?;
+                    anchor(&mut anchors, entry, &new_doc, carrier)?;
+                    for p in new_doc
+                        .descendants(new_table)
+                        .filter(|&i| hp(new_doc.el(i), "p"))
+                    {
+                        anchor(&mut anchors, entry, &new_doc, p)?;
+                    }
+                    untracked_text |= text_changed;
+                    if let Some(remap) = remap {
+                        remaps.push((entry.to_string(), PathRemap::Paragraphs(remap)));
+                    }
+                    material = true;
+                }
+                for (para, changed) in changes {
                     if let Some(pair) = changed {
                         anchor(&mut anchors, entry, &doc, para)?;
                         preview.push(pair);

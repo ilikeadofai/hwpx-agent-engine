@@ -11,6 +11,26 @@
 
 ### 추가
 
+- **(제안 r1, 격리 스크래치 구현·미실행)** `cell.setText` 문단 수 resize opt-in:
+  `allowParagraphCountChange`와 결과 문단별 원본 donor 인덱스
+  `paragraphSources`를 추가했습니다. 11문단 셀을 2문단으로 줄이면서 원본
+  7·8번 문단의 `paraPr`/`charPr` 서식을 그대로 복제할 수 있고, 기존 정확한
+  개수 경로는 두 필드를 생략하면 바이트·계약 그대로 유지됩니다. 결과의
+  `paragraph` 보고는 created/removed/retained(old→new)를, intent는 실제 donor
+  배열과 변경 전 문단 수를 노출합니다. r3의 독립 `hae-verify` 구현은 소스
+  문법·소유권/표 사전검사 후 **변경 전 후보**의 셀 밖 비캐시 바이트, 셀 기하,
+  결과 문단별 donor p/run 시작 태그·ref·텍스트, 네이티브 id 제거/중복을
+  인식하고, 기대 패키지는 두 번째 증인으로만 사용합니다. r2는 위치 기반
+  소스 문법으로 주석/PI/CDATA/직속 `hp:t`(run 뒤 포함)/한 run의 두 `hp:t`/
+  중첩 `hp:p`/인코딩 탭/비선택 run의 알 수 없는 속성을 변경 전에 거절하고,
+  공백·제로폭 run의 donor 오선택, O(S×N) 설정 스캔, 응답 크기 예산, 남은
+  세션 메모리 기준 과금(초기 Document clone·노드/문자열 용량·표/anchor
+  스캔 방문 포함), `Option<usize>` 16바이트 remap, 스키마 교차 제약을
+  보강했습니다. 병합 span>1과 두 번째 구역 픽스처, 전 표 grid/oracle 계약,
+  [1,0]/[1,1] 검증기 remap, 세션 1024/1025, 늦은 배치 ID/revision/history
+  시험도 포함합니다. 공유 엔진에는 적용하지 않았고 Rust/Cargo 실행도 하지
+  않았습니다.
+
 - **(제안 r3, 격리 스크래치에서 컴파일·시험)** `document.layoutMap`: 설정된
   격리 `rhwp`의 `dump-pages`와 `export-render-tree`를 양방향으로 대조해 1-based
   물리 쪽과 기존 `nodeId`를 읽기 전용으로 대응합니다. R7는

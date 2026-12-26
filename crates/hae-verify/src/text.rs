@@ -912,6 +912,22 @@ fn insert(
 }
 
 type CellChange = (usize, Option<(String, String)>);
+
+/// Result of one `cell.setText` expected-state derivation.
+pub(crate) struct CellOutcome {
+    /// Legacy text-replacement preview entries.
+    pub changes: Vec<CellChange>,
+    /// True when the paragraph-count resize path rebuilt the cell.
+    pub resized: bool,
+    /// True when paragraph text appeared or vanished without a PrvText line.
+    pub text_changed: bool,
+    /// Stable path of the enclosing table for resize cache invalidation.
+    pub table: Option<Vec<usize>>,
+    /// Verifier-side paragraph remap for later steps of this batch.
+    pub remap: Option<crate::paragraph_structure::Remap>,
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn cell(
     state: &mut PackageState,
     entry: &str,
@@ -920,7 +936,36 @@ pub(crate) fn cell(
     text: Option<&str>,
     paragraphs: Option<&[String]>,
     preserve: bool,
-) -> Result<Vec<CellChange>> {
+    allow_paragraph_count_change: bool,
+    paragraph_sources: Option<&[usize]>,
+    candidate: Option<&XmlDoc>,
+    candidate_mode: crate::cell_resize::CandidateMode,
+) -> Result<CellOutcome> {
+    if allow_paragraph_count_change || paragraph_sources.is_some() {
+        let Some(paragraphs) = paragraphs else {
+            return Err(fail(
+                "allowParagraphCountChange applies only to the paragraphs form",
+            ));
+        };
+        let outcome = crate::cell_resize::check(
+            state,
+            entry,
+            doc,
+            tc,
+            paragraphs,
+            allow_paragraph_count_change,
+            paragraph_sources,
+            candidate,
+            candidate_mode,
+        )?;
+        return Ok(CellOutcome {
+            changes: Vec::new(),
+            resized: true,
+            text_changed: true,
+            table: Some(outcome.table),
+            remap: Some(outcome.remap),
+        });
+    }
     if !hp(doc.el(tc), "tc") {
         return Err(fail("cell target is not hp:tc"));
     }
@@ -991,7 +1036,13 @@ pub(crate) fn cell(
         };
         changes.push((p, changed));
     }
-    Ok(changes)
+    Ok(CellOutcome {
+        changes,
+        resized: false,
+        text_changed: false,
+        table: None,
+        remap: None,
+    })
 }
 
 // ---------------------------------------------------------------------------

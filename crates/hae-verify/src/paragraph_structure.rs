@@ -35,6 +35,13 @@ pub(crate) struct Remap {
     children: Vec<Option<usize>>,
 }
 impl Remap {
+    /// Build the verifier-side remap for a paragraph sequence change. The
+    /// editor and verifier derive the same `children` vector independently
+    /// from the request/source pair.
+    pub(crate) fn new(scope: Vec<usize>, children: Vec<Option<usize>>) -> Self {
+        Self { scope, children }
+    }
+
     /// Path after the change; `None` when the element was removed.
     pub(crate) fn map(&self, path: &[usize]) -> Option<Vec<usize>> {
         let n = self.scope.len();

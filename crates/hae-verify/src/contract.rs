@@ -153,6 +153,12 @@ pub struct Visibility {
 /// an independently derived state, never to editor-produced text. A range is
 /// measured in extended graphemes of that step's pre-edit paragraph.
 /// Cache removal happens only after all requests, so source paths stay stable.
+/// Keep serialized verify operations unchanged when the resize opt-in is
+/// absent.
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "op", deny_unknown_fields)]
 pub enum VerifyOperation {
@@ -382,6 +388,12 @@ pub enum VerifyOperation {
         paragraphs: Vec<String>,
         #[serde(default)]
         preserve: bool,
+        /// Explicit opt-in for a result count different from the source.
+        #[serde(default, skip_serializing_if = "is_false")]
+        allow_paragraph_count_change: bool,
+        /// Per-result 0-based donor index into the ORIGINAL paragraph list.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        paragraph_sources: Option<Vec<usize>>,
     },
     /// Label → value form fill. The gate derives the label cells, the
     /// right/below target cell, emptiness and the skip set itself.

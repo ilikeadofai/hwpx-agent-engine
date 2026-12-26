@@ -15,7 +15,7 @@
 - **문서 전체 바꾸기 (`text_replace_all`)**: 문서 전체(또는 `scope`로 고른 표·셀·문단 아래)에서 같은 글자를 정확히 찾아 한 번에 바꿉니다. 개체·탭·줄바꿈을 가로지르거나 자소 경계가 맞지 않는 일치는 바꾸지 않고 건너뛴 위치를 알려 줍니다. 전체가 한 번의 되돌리기 단위입니다.
 - **문단 서식 변경 (`paragraph_format`)**: 문단의 정렬 방식(왼쪽·가운데·오른쪽·양쪽·배분·나눔 정렬)과 백분율 줄간격(`1%~1000%`, 정수 `1`~`1000`)을 바꿉니다. 문서 전체 스타일은 건드리지 않고 대상 문단에만 적용합니다.
 - **글자 서식 변경 (`text_format`)**: 문단 안의 자소 범위만 굵게·기울임·밑줄·취소선·글자 크기(`100`~`100000` HWPUNIT)·글자색(`#RRGGBB`)으로 바꿉니다. 값이 같은 기존 글자 모양을 재사용하거나 하나를 새로 만들어 붙이고, 범위 밖 글자의 모양은 그대로 둡니다.
-- **표 셀 텍스트 교체 (`cell_set_text`)**: 병합 기준 셀을 포함해 기존 셀의 텍스트를 바꿉니다. 문단 하나는 `text`, 여러 문단은 정확한 기존 문단 수의 `paragraphs` 배열을 줍니다.
+- **표 셀 텍스트 교체 (`cell_set_text`)**: 병합 기준 셀을 포함해 기존 셀의 텍스트를 바꿉니다. 기본 경로는 문단 하나면 `text`, 여러 문단이면 정확한 기존 문단 수의 `paragraphs` 배열을 줍니다. `allowParagraphCountChange`와 `paragraphSources`를 함께 쓰면 문단 수를 늘리거나 줄이면서 결과 문단별 원본 서식 donor를 지정할 수 있습니다(뒤 `cell.setText` 절).
 - **라벨로 양식 채우기 (`form_fill`)**: 표에서 라벨 글자("성명" 등)와 정확히 같은 셀을 찾아, 같은 행 오른쪽(없으면 바로 아래)의 **비어 있는** 셀에 값을 채웁니다. 실패한 라벨은 사유와 함께 보고하고, 기본 `strict`에서는 하나라도 실패하면 아무것도 바꾸지 않습니다.
 - **그림 교체 (`image_replace`)**: 기존 그림의 위치·크기·캡션을 그대로 유지한 채, 정적 PNG 또는 JPEG 이미지 파일로 교체합니다.
 - **문단 추가·삭제 (0.4, `paragraph_insert`·`paragraph_delete`)**: 기존 문단 앞이나 뒤에 새 문단을 넣거나, 같은 컨테이너의 문단을 이어서 지웁니다. 새 문단은 대상 문단의 문단 모양·첫 run의 글자 모양을 복제하고 글은 새로 넣거나 비웁니다. 표·개체·필드·각주가 든 문단과 구역 속성을 담은 문단은 지우지 않습니다(아래 ④-5).
@@ -320,6 +320,7 @@ AI 에이전트에게 *"보고서 제목을 바꾸고 가운데 정렬한 다음
 - 문단당 앞의 64개 구간까지 제공합니다. `textSpansTruncated: true`이면 뒤쪽 구간이 생략된 것이므로 목록 밖 전체를 편집 불가로 단정하지 마세요. 기본 인자에 맞는 구간이 없으면 `no_text_span`이며, 빈 문단은 `{start:0,end:0}` 삽입을 광고합니다(실행할 run이 없으면 `no_run`). `no_text_span` 문단도 일부 범위의 `controls:"preserve"` 교체가 가능할 수 있습니다. 광고는 기본 인자 기준이고 preserve 전용 범위를 전부 나열하지 않습니다. 문서 권한·노드 잠금이 막으면 명령이 모두 비활성화되고 `textSpans`는 빈 목록입니다.
 - 미해결 문서 자원 참조·중복 정의 ID는 `verify_invalid_references`, 최상위 문단 없는 중첩 대상은 `verify_no_top_level_paragraph`로 편집 명령이 비활성화됩니다. CDATA·주석/PI 교차·리터럴 제어 문자 때문에 셀 전체 교체가 불가능하면 `verify_unsupported_markup`, 중첩 셀이면 `nested_cell`을 보고합니다. 값이 바뀌지 않는 no-op 성공은 실제 편집 가능성을 뜻하지 않습니다.
 - 셀의 `cell.setText`가 `nested_table`·`no_run` 등으로 불가능해도 `childParagraphsEditable: true`일 수 있습니다. 이는 자손 문단 중 적어도 하나가 `text.replace` 가능하다는 뜻입니다. `ancestor: "<셀 nodeId>"`, `kind: "paragraph"`로 자손을 찾아 각 문단의 `edits`와 `textSpans`를 확인합니다.
+- `cell.setText`가 가능한 셀은 `edits["cell.setText"].supportsParagraphCountChange`로 opt-in 문단 수 resize 가능 여부를 함께 알립니다. `true`여도 실제 요청의 donor/문단 내용이 조건을 어기면 실행 시 reason과 함께 거절되므로, `requires`(기존 exact-count 안내)와 새 필드의 의미를 함께 확인합니다.
 - 같은 개요 계약을 `document_inspect.items`, `element_query.matches`, `element_get.outline`에 제공합니다. inspect 기본 페이지는 100개(최대 500개)입니다. 조회 최상위 `editable`(inspect/open)은 문서 전체 권한을 뜻하며 개별 노드의 편집 가능성과 구분합니다. `edits[명령].requires`가 있으면 그 인자를 반드시 함께 보냅니다. 예를 들어 `requires:{controls:"preserve"}`인 셀과 preserve 전용 `modes:["replace"]` 문단은 기본 `controls:"reject"` 대신 preserve가 필요합니다. 다문단 셀의 `requires:{paragraphs:3}`은 `paragraphs`에 정확히 문자열 3개의 배열을 보내라는 뜻입니다(숫자 3을 전달하는 것이 아닙니다). 개체도 있으면 `requires:{paragraphs:3,controls:"preserve"}`로 두 요건이 함께 표시됩니다. `requires`가 없으면 광고된 구간·모드는 기본 인자를 기준으로 합니다. `available`은 현재 노드에 지원되는 편집 경로가 있다는 뜻으로, 잘못된 인자·버전·자원 한도까지 면제하지는 않습니다.
 - 표의 특정 칸을 찾을 때는 `kind: "cell"`, `table: "<표 nodeId>"`, `row: 0`, `col: 0`(0부터 시작하는 행·열 번호)으로 검색하거나 `element_get`으로 문단 전체 텍스트와 글자 수를 확인합니다.
 
@@ -789,10 +790,17 @@ preserve 범위는 개체 앞·뒤 grapheme 경계를 사용할 수 있다. text
 {"command":"text.replace","expectedVersion":0,"params":{"target":"문단 nodeId","range":{"start":0,"end":12},"text":"교체 글","controls":"preserve"}}
 ```
 
-cell.setText는 실제 존재하는 병합 기준 셀도 지원한다. 한 문단이면 text, 여러 문단이면 정확한 기존 문단 수의 paragraphs 배열을 준다. 두 인자를 동시에 주거나 둘 다 생략하면 INVALID_ARGUMENT이며, 배열 길이가 다르면 detail.paragraphCount로 실제 수를 알려준다. 다문단 셀에 text를 주면 paragraphs 안내와 함께 UNSUPPORTED다. controls는 text.replace와 같다. 새 문단·행·개체를 만들지는 않는다.
+cell.setText는 실제 존재하는 병합 기준 셀도 지원한다. 한 문단이면 text, 여러 문단이면 정확한 기존 문단 수의 paragraphs 배열을 준다. 두 인자를 동시에 주거나 둘 다 생략하면 INVALID_ARGUMENT이며, 배열 길이가 다르면 detail.paragraphCount로 실제 수를 알려준다. 다문단 셀에 text를 주면 paragraphs 안내와 함께 UNSUPPORTED다. controls는 text.replace와 같다. 이 기본 경로는 문단 수를 바꾸지 않는다.
+
+문단 수를 직접 바꾸려면 `allowParagraphCountChange:true`를 명시한다. 이 opt-in은 paragraphs 형식에만 적용되며, 결과 개수는 paragraphs 배열 길이(1~1024)다. `paragraphSources`를 주면 각 결과 문단마다 **변경 전 셀 문단의 0부터 세는 원본 인덱스**를 하나씩 지정한다. 배열 길이는 paragraphs와 같아야 하고 모든 인덱스는 원본 문단 수 미만이어야 하며, 둘 중 하나라도 어긋나면 변경 전에 INVALID_ARGUMENT로 거절한다. 예를 들어 원본 11문단에서 7번·8번 문단의 서식을 빌려 2문단으로 줄이려면 `paragraphs:["...","..."], allowParagraphCountChange:true, paragraphSources:[7,8]`을 준다. 생략 시 앞쪽은 같은 위치의 원본을, 원본보다 늘어난 문단은 마지막 원본 문단을 donor로 쓴다.
+
+donor의 `hp:p` 시작 태그(paraPr/style 등)와 선택한 `hp:run` 시작 태그(charPr 등)를 원문 그대로 복제하고 네이티브 비한정 `id` 속성만 제거한다(`x:id`/`xml:id` 같은 외부 한정 속성은 보존). 선택 run은 실제 보이는 `hp:t` 텍스트가 있는 첫 run이다. 여러 run 중 선택되지 않은 run은 결과에서 사라지며 그 `charPrIDRef`와 네이티브 `id`는 의도적으로 옮기지 않는다. 그 외의 속성(예: `x:keep`)이 비선택 run에 있으면 조용히 버리지 않고 `paragraph_nonselected_run_attribute`로 변경 전에 거절한다. 따라서 보존 보장은 donor 문단과 **선택된** run의 속성에 대한 것이며, 모든 run의 모든 속성을 보존한다는 뜻이 아니다. 보이는 텍스트는 유니코드 공백도, U+00AD·U+200B–U+200F·U+2060–U+206F·U+FEFF 등 문서에 열거한 제로폭 문자도 아닌 스칼라가 하나 이상 있는 경우로 정의한다. 그런 run이 없으면(완전 공백/제로폭 셀) 첫 run을 쓰는 명시적 fallback이며, 이를 "보이는 텍스트"라고 부르지 않는다. 새 텍스트는 donor run의 `hp:t` 하나로 들어간다. 원본 문단의 존재하지 않는 paraPr/charPr를 새로 만들지 않고 기존 참조를 그대로 보존한다. donor가 처음 쓰인 결과 문단은 기존 nodeId를 새 위치로 옮기고, 같은 donor를 다시 쓰는 결과 문단과 원본보다 늘어난 문단만 새 nodeId를 받는다. 결과의 `paragraph` 보고에는 created/removed와 retained(old→new 인덱스, 실제로 이동한 문단만)가 들어가며, intent에는 실제 적용된 paragraphSources와 변경 전 문단 수가 들어간다. `paragraphSources:null`은 생략과 같은 뜻이 아니며 스키마/역직렬화에서 거절한다. `paragraphs`/`paragraphSources`는 최대 1024개이고 길이 동일성은 런타임에서 검사한다.
+
+resize 경로는 셀의 모든 원본 문단과 donor가 위치 기반의 엄격한 문법을 통과해야 한다. 허용 구조는 `hp:p` 아래의 `hp:run`/`hp:linesegarray`, `hp:run` 아래의 0~1개 `hp:t`, `hp:t` 안의 문자 데이터/엔티티 참조(속성 없음), `hp:linesegarray` 아래의 `hp:lineseg`뿐이다. 텍스트 앞뒤 주석·처리 명령, CDATA, `hp:p` 직속 `hp:t`, 중첩 `hp:p`, run 안의 두 번째 `hp:t`, `hp:nbSpace`/`hp:fwSpace`/`hp:hyphen`, 네이티브 탭·줄바꿈·컨트롤·필드·개체·각주/미주·중첩 표·중첩 셀·외부 네임스페이스·알 수 없는/빈 `hp:t` 속성, 원문의 리터럴/엔티티 인코딩 탭·줄바꿈은 조용히 버리지 않고 변경 전에 UNSUPPORTED와 reason/detail로 거절한다. 요소 사이의 공백-only 문자 데이터만 무시 가능한 구분으로 허용한다. 새 텍스트의 탭·줄바꿈도 계속 금지한다. 결과가 빈 배열이면 셀에 문단이 하나도 남지 않으므로 `cell_paragraph_empty`로 거절하고, 빈 문자열 결과 문단 하나는 허용한다. 표 격자·병합·`hp:cellSz`/`hp:cellMargin`/테두리 참조는 바꾸지 않는다. 줄 배치 캐시는 실제 기존 정책대로 표를 담은 최상위 문단 순번부터 구역 끝까지, 그리고 표 안의 모든 문단에서 무효화한다(표만이 아님).
 
 ```json
 {"command":"cell.setText","expectedVersion":0,"params":{"target":"셀 nodeId","paragraphs":["첫 문단","둘째 문단"],"controls":"preserve"}}
+{"command":"cell.setText","expectedVersion":0,"params":{"target":"셀 nodeId","paragraphs":["초록","주제어"],"allowParagraphCountChange":true,"paragraphSources":[7,8]}}
 ```
 
 한 명령은 문단 수와 무관하게 Undo 한 단위이며 batch·dryRun·expectedVersion·재전송 규칙은 같다. 변경한 셀 문단과 표를 담은 최상위 문단부터 구역 끝의 줄 배치 캐시를 지운다. PrvText 갱신과 썸네일 staleness 규칙은 0.1과 같다. 독립 저장 관문을 통과한 뒤에만 commit한다.

@@ -4,6 +4,7 @@
 //! of byte splices followed by [`Document::rebuild`] (the commit gate). Cache
 //! invalidation and PrvText run once at the end of a batch (spec §8, §11).
 
+mod cell_resize;
 mod char_format;
 mod equation;
 mod equation_insert;
@@ -51,6 +52,133 @@ pub use replace_all::{
 pub use section::{resolve_section, Margins, PageNumbering, PageSettings, Visibility};
 pub use table::{CellFormat, CellMargin};
 pub use text::{ControlsPlacement, TextInsertAt, TextPlacement};
+
+/// Resource allowance for one [`apply_with_budget`] call.
+///
+/// `remaining_memory` is the session budget that is still free after the
+/// current document, history and snapshots, not the configured maximum. The
+/// editor charges source walks, templates, synthesized bytes, remap lists and
+/// response-bound predictions against it before allocating. `apply` uses the
+/// configured document limits for standalone callers that do not own session
+/// accounting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EditBudget {
+    pub remaining_memory: u64,
+    pub max_response_bytes: u64,
+}
+
+impl EditBudget {
+    pub fn from_limits(limits: &hae_diag::Limits) -> Self {
+        Self {
+            remaining_memory: limits.max_session_memory,
+            max_response_bytes: limits.max_response_bytes,
+        }
+    }
+}
+
+/// Measured and conservatively pre-charged resource use of one
+/// [`apply_with_budget`] call. The counters are diagnostic: they let a caller
+/// distinguish the pre-clone reservation from resize work, response
+/// prediction and model/tree visits.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BudgetUsage {
+    /// Heap estimate reserved before `Document::clone()`.
+    pub clone_bytes: u64,
+    /// Per-operation envelope/index metadata reserved before the op loop.
+    pub operation_bytes: u64,
+    /// Resize-specific source/template/remap/synth/report bytes.
+    pub resize_bytes: u64,
+    /// Predicted resize response bytes accumulated across the batch.
+    pub response_bytes: u64,
+    /// Node/element visits accounted by resize scans and the anchor pass.
+    pub node_visits: u64,
+    /// Cache-finalizer paragraph/cut visits.
+    pub finalizer_visits: u64,
+    /// Nodes in the input document.
+    pub document_nodes: u64,
+    /// Paragraph nodes in the input document.
+    pub paragraph_nodes: u64,
+}
+
+/// Conservative heap estimate for cloning `doc` into a [`Draft`].
+///
+/// `Document::clone` copies `Vec<Node>` and every owned `String` in each node,
+/// the `by_id` map keys, the package-entry vector and names, and allocates
+/// BTreeMap nodes for the XML/analytics maps. Payload buffers are `Arc`-shared
+/// and are therefore not counted as copies. The estimate deliberately uses
+/// `size_of::<Node>()` plus live capacities rather than a small fixed
+/// per-node constant.
+pub fn estimated_clone_bytes(doc: &Document) -> u64 {
+    let mut total = std::mem::size_of::<Document>() as u64;
+    total = total.saturating_add(
+        doc.nodes
+            .capacity()
+            .saturating_mul(std::mem::size_of::<hae_model::Node>()) as u64,
+    );
+    for n in &doc.nodes {
+        total = total
+            .saturating_add(n.id.capacity() as u64)
+            .saturating_add(n.entry.capacity() as u64)
+            .saturating_add(
+                n.parent
+                    .as_ref()
+                    .map_or(0, |s| s.capacity())
+                    .saturating_add(n.locked.as_ref().map_or(0, |s| s.capacity()))
+                    as u64,
+            );
+    }
+    // by_id owns one key String per node plus bucket/entry overhead.
+    total = total.saturating_add(doc.nodes.len().saturating_mul(
+        std::mem::size_of::<String>().saturating_add(std::mem::size_of::<usize>() * 4),
+    ) as u64);
+    total = total.saturating_add(
+        doc.state
+            .entries
+            .capacity()
+            .saturating_mul(std::mem::size_of::<hae_package::Entry>()) as u64,
+    );
+    for e in &doc.state.entries {
+        total = total.saturating_add(e.name.capacity() as u64);
+    }
+    // BTreeMap/Arc and package-info vectors: a conservative per-entry envelope.
+    for name in doc.xml.keys() {
+        total = total
+            .saturating_add(name.capacity() as u64)
+            .saturating_add(192);
+    }
+    for section in &doc.info.sections {
+        total = total.saturating_add(section.capacity() as u64 + 128);
+    }
+    for signature in &doc.info.signature_entries {
+        total = total.saturating_add(signature.capacity() as u64 + 128);
+    }
+    for item in &doc.info.manifest {
+        total = total
+            .saturating_add(std::mem::size_of::<hae_package::ManifestItem>() as u64)
+            .saturating_add(item.id.capacity() as u64)
+            .saturating_add(item.href.capacity() as u64)
+            .saturating_add(item.entry.capacity() as u64)
+            .saturating_add(item.media_type.capacity() as u64);
+    }
+    total = total
+        .saturating_add(doc.info.rootfile.capacity() as u64)
+        .saturating_add(doc.info.header.as_ref().map_or(0, |s| s.capacity() + 16) as u64)
+        .saturating_add(doc.info.prv_text.as_ref().map_or(0, |s| s.capacity() + 16) as u64)
+        .saturating_add(doc.info.prv_image.as_ref().map_or(0, |s| s.capacity() + 16) as u64);
+    total = total.saturating_add((doc.stale_layout.capacity() as u64).saturating_mul(32));
+    for entry in &doc.stale_layout {
+        total = total.saturating_add(entry.capacity() as u64);
+    }
+    total = total.saturating_add(
+        doc.permissions
+            .readonly_reasons
+            .iter()
+            .map(|s| s.capacity() as u64 + 16)
+            .sum::<u64>(),
+    );
+    total
+}
 
 /// One edit command (spec §6). Ranges are grapheme-cluster indices.
 #[derive(Debug, Clone)]
@@ -178,6 +306,13 @@ pub enum EditOp {
         target: String,
         paragraphs: Vec<String>,
         preserve: bool,
+        /// Explicit opt-in: allow the result to have a different paragraph
+        /// count than the source cell. Omitted/false keeps the legacy
+        /// exact-count contract.
+        allow_paragraph_count_change: bool,
+        /// Optional per-result donor index into the ORIGINAL cell paragraph
+        /// list. Only valid with `allow_paragraph_count_change`.
+        paragraph_sources: Option<Vec<usize>>,
     },
     /// Label-based form fill over tables (0.3 TB-07).
     FormFill {
@@ -389,6 +524,21 @@ pub enum Intent {
         path: Vec<usize>,
         #[serde(rename = "expectedParagraphs")]
         expected_paragraphs: Vec<String>,
+        /// Resolved 0-based donors into the ORIGINAL paragraph list. `None`
+        /// for the legacy exact-count path.
+        #[serde(
+            rename = "paragraphSources",
+            default,
+            skip_serializing_if = "Option::is_none"
+        )]
+        paragraph_sources: Option<Vec<usize>>,
+        /// Source paragraph count. `None` for the legacy exact-count path.
+        #[serde(
+            rename = "paragraphCountBefore",
+            default,
+            skip_serializing_if = "Option::is_none"
+        )]
+        paragraph_count_before: Option<usize>,
     },
     #[serde(rename = "paragraph.format")]
     ParagraphFormat {
@@ -466,17 +616,34 @@ pub struct StructureReport {
     pub shifted: Vec<String>,
 }
 
+/// One surviving paragraph whose index changed without a new node id.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RetainedParagraph {
+    pub node_id: String,
+    /// 0-based index in the container before the change.
+    pub from_index: usize,
+    /// 0-based index in the container after the change.
+    pub to_index: usize,
+}
+
 /// What one paragraph structure step created and removed (0.4).
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ParagraphReport {
     pub command: String,
     pub entry: String,
-    /// `before` | `after` for insert, `None` for delete.
+    /// `before` | `after` for insert, `None` for delete and for
+    /// `cell.setText` paragraph-count resize.
     pub position: Option<&'static str>,
     pub count: usize,
     pub created: Vec<CreatedNode>,
     pub removed: Vec<String>,
+    /// Surviving paragraphs whose index moved. Empty and omitted for
+    /// insert/delete; `cell.setText` resize exposes the exact old→new map
+    /// here instead of making callers infer it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub retained: Vec<RetainedParagraph>,
 }
 
 /// What one object step created and removed (0.4 object creation). The new
@@ -530,6 +697,8 @@ pub struct Applied {
     pub paragraph: Vec<ParagraphReport>,
     /// One report per object step, in step order (0.4).
     pub objects: Vec<ObjectReport>,
+    /// Pre-charged clone/operation/resize resource counters for this call.
+    pub budget_usage: BudgetUsage,
 }
 
 /// Work-in-progress state while applying a batch.
@@ -551,9 +720,73 @@ pub(crate) struct Draft {
     /// Text appeared or vanished without a PrvText line to edit (deleted table
     /// cells, new paragraph text, deleted paragraphs).
     pub prv_extra: bool,
+    /// Session allowance supplied by the caller for charged allocations.
+    pub budget: EditBudget,
+    /// Heap reserved before the initial `Document::clone()`.
+    pub spent_clone_bytes: u64,
+    /// Charged per-operation/index allocations accumulated across this batch.
+    pub spent_op_bytes: u64,
+    /// Charged resize allocations accumulated across this batch.
+    pub spent_resize_bytes: u64,
+    /// Predicted resize report bytes accumulated across this batch.
+    pub spent_response_bytes: u64,
+    /// Model/element visits accounted by resize and anchor scans.
+    pub spent_visits: u64,
+    /// Paragraph/cut visits performed by the cache finalizer.
+    pub finalizer_visits: u64,
 }
 
 impl Draft {
+    /// Reserve a conservative, non-resize operation/index envelope before the
+    /// operation runs. The session allowance was already reduced by the clone
+    /// and by earlier resize/operation charges, so mixed batches aggregate.
+    fn charge_operation(&mut self, bytes: u64, what: &str) -> Result<()> {
+        let used = self
+            .spent_op_bytes
+            .saturating_add(self.spent_resize_bytes)
+            .saturating_add(bytes);
+        if used > self.budget.remaining_memory {
+            return Err(EngineError::new(
+                Code::ResourceLimit,
+                Stage::Validate,
+                format!(
+                    "edit budget cannot reserve {bytes} bytes for {what}: \
+                     {used} of {} remaining bytes charged",
+                    self.budget.remaining_memory
+                ),
+            )
+            .with_reason("edit_operation_budget")
+            .with_detail(serde_json::json!({
+                "charge": what,
+                "used": used,
+                "remaining": self.budget.remaining_memory,
+                "cloneBytes": self.spent_clone_bytes,
+                "operationBytes": self.spent_op_bytes,
+                "resizeBytes": self.spent_resize_bytes,
+            })));
+        }
+        self.spent_op_bytes = self.spent_op_bytes.saturating_add(bytes);
+        Ok(())
+    }
+
+    fn budget_usage(&self) -> BudgetUsage {
+        BudgetUsage {
+            clone_bytes: self.spent_clone_bytes,
+            operation_bytes: self.spent_op_bytes,
+            resize_bytes: self.spent_resize_bytes,
+            response_bytes: self.spent_response_bytes,
+            node_visits: self.spent_visits,
+            finalizer_visits: self.finalizer_visits,
+            document_nodes: self.doc.nodes.len() as u64,
+            paragraph_nodes: self
+                .doc
+                .nodes
+                .iter()
+                .filter(|n| n.kind == hae_model::Kind::Paragraph)
+                .count() as u64,
+        }
+    }
+
     pub fn opts(&self) -> ParseOptions {
         ParseOptions {
             max_depth: self.doc.limits.max_xml_depth as usize,
@@ -668,7 +901,18 @@ impl Draft {
 
 /// Apply edits in order to a candidate copy of `doc`. On error nothing of
 /// `doc` changes (the candidate is dropped).
+///
+/// Standalone callers use the configured document limits. Session executors
+/// that track history/snapshot memory should call [`apply_with_budget`] with
+/// the remaining allowance instead.
 pub fn apply(doc: &Document, ops: &[EditOp]) -> Result<Applied> {
+    apply_with_budget(doc, ops, EditBudget::from_limits(&doc.limits))
+}
+
+/// Apply edits with an explicit session resource allowance. `remaining_memory`
+/// must exclude memory already held by the document and its history; use
+/// [`EditBudget`] rather than the configured maximum.
+pub fn apply_with_budget(doc: &Document, ops: &[EditOp], budget: EditBudget) -> Result<Applied> {
     if !doc.permissions.editable() {
         return Err(EngineError::new(
             Code::Unsupported,
@@ -680,8 +924,57 @@ pub fn apply(doc: &Document, ops: &[EditOp]) -> Result<Applied> {
         )
         .with_reason("document_readonly"));
     }
+    // Reserve the draft clone before it exists. `Document::clone()` owns the
+    // node vector, every node String, the id map keys and the package entry
+    // names; payload buffers are Arc-shared. A budget that cannot hold this
+    // reservation fails here, before any temporary document is allocated.
+    let clone_bytes = estimated_clone_bytes(doc);
+    if clone_bytes > budget.remaining_memory {
+        return Err(EngineError::new(
+            Code::ResourceLimit,
+            Stage::Validate,
+            format!(
+                "edit cannot reserve {clone_bytes} bytes for the draft document clone: \
+                 {} bytes remaining",
+                budget.remaining_memory
+            ),
+        )
+        .with_reason("document_clone_budget")
+        .with_detail(serde_json::json!({
+            "charge": "document_clone",
+            "cloneBytes": clone_bytes,
+            "remaining": budget.remaining_memory,
+            "documentNodes": doc.nodes.len(),
+        })));
+    }
+    // Per-operation report/intent/index metadata is reserved from the same
+    // remaining allowance before the operation loop allocates anything.
+    let op_bytes = (ops.len() as u64).saturating_mul((std::mem::size_of::<EditOp>() + 512) as u64);
+    if clone_bytes.saturating_add(op_bytes) > budget.remaining_memory {
+        return Err(EngineError::new(
+            Code::ResourceLimit,
+            Stage::Validate,
+            format!(
+                "edit cannot reserve {op_bytes} bytes for {} operation envelopes \
+                 after the {clone_bytes}-byte draft clone",
+                ops.len()
+            ),
+        )
+        .with_reason("edit_operation_budget")
+        .with_detail(serde_json::json!({
+            "charge": "operation_index",
+            "cloneBytes": clone_bytes,
+            "operationBytes": op_bytes,
+            "remaining": budget.remaining_memory,
+        })));
+    }
+    let draft_budget = EditBudget {
+        remaining_memory: budget.remaining_memory - clone_bytes,
+        max_response_bytes: budget.max_response_bytes,
+    };
+    let doc_for_draft = doc.clone();
     let mut d = Draft {
-        doc: doc.clone(),
+        doc: doc_for_draft,
         changed: Vec::new(),
         resources: Vec::new(),
         diags: Vec::new(),
@@ -694,8 +987,19 @@ pub fn apply(doc: &Document, ops: &[EditOp]) -> Result<Applied> {
         paragraph: Vec::new(),
         objects: Vec::new(),
         prv_extra: false,
+        budget: draft_budget,
+        spent_clone_bytes: clone_bytes,
+        spent_op_bytes: 0,
+        spent_resize_bytes: 0,
+        spent_response_bytes: 0,
+        spent_visits: 0,
+        finalizer_visits: 0,
     };
     for (i, op) in ops.iter().enumerate() {
+        d.charge_operation(
+            (std::mem::size_of::<EditOp>() + 128) as u64,
+            "operation_envelope",
+        )?;
         let r = match op {
             EditOp::TableSetColumnWidths {
                 target,
@@ -838,12 +1142,22 @@ pub fn apply(doc: &Document, ops: &[EditOp]) -> Result<Applied> {
                 target,
                 text,
                 preserve,
-            } => text::cell_set_text(&mut d, target, Some(text), None, *preserve),
+            } => text::cell_set_text(&mut d, target, Some(text), None, *preserve, false, None),
             EditOp::CellSetParagraphs {
                 target,
                 paragraphs,
                 preserve,
-            } => text::cell_set_text(&mut d, target, None, Some(paragraphs), *preserve),
+                allow_paragraph_count_change,
+                paragraph_sources,
+            } => text::cell_set_text(
+                &mut d,
+                target,
+                None,
+                Some(paragraphs),
+                *preserve,
+                *allow_paragraph_count_change,
+                paragraph_sources.as_deref(),
+            ),
             EditOp::FormFill {
                 values,
                 scope,
@@ -950,8 +1264,11 @@ pub fn apply(doc: &Document, ops: &[EditOp]) -> Result<Applied> {
         })?;
     }
     if d.doc.state.payload_set_sha256() == doc.state.payload_set_sha256() {
+        let budget_usage = d.budget_usage();
         return Ok(Applied {
-            doc: doc.clone(),
+            // The draft already owns the only clone this call needed; return
+            // it instead of cloning the document a second time uncharged.
+            doc: d.doc,
             changed_ids: Vec::new(),
             resource_changes: Vec::new(),
             // Only text.replaceAll and form.fill can report (skipped matches
@@ -965,6 +1282,7 @@ pub fn apply(doc: &Document, ops: &[EditOp]) -> Result<Applied> {
             structure: Vec::new(),
             paragraph: Vec::new(),
             objects: Vec::new(),
+            budget_usage,
         });
     }
     let prv_extra = d.prv_extra;
@@ -975,6 +1293,7 @@ pub fn apply(doc: &Document, ops: &[EditOp]) -> Result<Applied> {
     }
     let mut changed = d.changed.clone();
     changed.dedup();
+    let budget_usage = d.budget_usage();
     Ok(Applied {
         doc: d.doc,
         changed_ids: changed,
@@ -988,17 +1307,27 @@ pub fn apply(doc: &Document, ops: &[EditOp]) -> Result<Applied> {
         structure: d.structure,
         paragraph: d.paragraph,
         objects: d.objects,
+        budget_usage,
     })
 }
 
 /// LinesegPolicy (spec §11): remove `hp:linesegarray` of top-level paragraphs
 /// from each section's anchor to its end, plus the edited nested paragraphs'.
+/// For a cell edit the anchor is the table carrier's top-level ordinal, so the
+/// actual scope is carrier-to-section-end plus every paragraph in the table,
+/// not merely the table. This is the documented contract; do not narrow it
+/// without a layout proof.
 fn clear_caches(d: &mut Draft) -> Result<BTreeMap<String, usize>> {
     let mut removed = BTreeMap::new();
     let anchors = std::mem::take(&mut d.anchors);
     for (entry, (from, nested)) in anchors {
         let doc = d.doc.xml[&entry].clone();
         let root = doc.root();
+        // Charge the finalizer's carrier/tail scan before walking it.
+        d.charge_operation(
+            (doc.el(root).children.len() + nested.len()) as u64,
+            "cache_finalizer_scan",
+        )?;
         let mut cuts = Vec::new();
         let lsa_of = |p: usize| -> Vec<Range<usize>> {
             doc.el(p)
@@ -1023,6 +1352,9 @@ fn clear_caches(d: &mut Draft) -> Result<BTreeMap<String, usize>> {
         cuts.sort_by_key(|r| r.start);
         cuts.dedup();
         let n = cuts.len();
+        d.finalizer_visits = d
+            .finalizer_visits
+            .saturating_add((doc.el(root).children.len() + n) as u64);
         if n > 0 {
             d.splice_entry(&entry, cuts.into_iter().map(|r| (r, Vec::new())).collect())?;
         }

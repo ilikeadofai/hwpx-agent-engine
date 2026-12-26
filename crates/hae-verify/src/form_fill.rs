@@ -329,7 +329,20 @@ pub(crate) fn check(
         let paragraphs = cell_paragraphs(doc, r.tc);
         let mut texts = vec![r.value.clone()];
         texts.resize(paragraphs.len(), String::new());
-        let changes = crate::text::cell(state, &r.entry, doc, r.tc, None, Some(&texts), false)?;
+        let changes = crate::text::cell(
+            state,
+            &r.entry,
+            doc,
+            r.tc,
+            None,
+            Some(&texts),
+            false,
+            false,
+            None,
+            None,
+            crate::cell_resize::CandidateMode::Skip,
+        )?
+        .changes;
         if changes.first().and_then(|(_, c)| c.as_ref()).is_none() {
             return Err(unsupported("form.fill target paragraph did not change"));
         }

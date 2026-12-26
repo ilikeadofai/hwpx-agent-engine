@@ -158,6 +158,13 @@ fn parse_oracle_op(op: &Value, candidate: &Archive) -> VerifyOperation {
             path,
             paragraphs: serde_json::from_value(op["paragraphs"].clone()).unwrap(),
             preserve: op["controls"] == "preserve",
+            allow_paragraph_count_change: op
+                .get("allowParagraphCountChange")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            paragraph_sources: op
+                .get("paragraphSources")
+                .map(|v| serde_json::from_value(v.clone()).unwrap()),
         },
         "cell.setText" => VerifyOperation::CellSetText {
             entry,

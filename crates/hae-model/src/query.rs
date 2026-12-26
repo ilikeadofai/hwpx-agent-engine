@@ -4,6 +4,7 @@ use crate::para::{text_element_supported, TextSpan, TextSpans};
 use crate::{is_hp, Document, Kind, Node, PieceKind};
 use hae_diag::{Code, EngineError, Result, Stage};
 use hae_package::{NS_HC, NS_HH};
+use hae_xml::Item;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -70,6 +71,10 @@ pub struct EditAvailability {
     pub control_anchors: Option<Vec<ControlAnchor>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub control_anchors_truncated: Option<bool>,
+    /// For `cell.setText`: this cell's paragraphs can be rebuilt with the
+    /// opt-in `allowParagraphCountChange`/`paragraphSources` path.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub supports_paragraph_count_change: Option<bool>,
 }
 
 /// Bounded response page for explicit control anchors, matching textSpans.
@@ -106,6 +111,7 @@ impl EditAvailability {
             requires: None,
             control_anchors: None,
             control_anchors_truncated: None,
+            supports_paragraph_count_change: None,
         }
     }
 }
@@ -380,6 +386,206 @@ const DELETABLE_PARAGRAPH: [&str; 10] = [
     "fwSpace",
     "hyphen",
 ];
+
+/// Zero-width/default-ignorable scalars that must not make a run "visible".
+/// Kept in sync with the editor/verifier visibility rule.
+fn resize_zero_width(c: char) -> bool {
+    matches!(
+        c,
+        '\u{00AD}'
+            | '\u{034F}'
+            | '\u{061C}'
+            | '\u{180B}'..='\u{180F}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{206F}'
+            | '\u{FEFF}'
+            | '\u{FFF9}'..='\u{FFFB}'
+    )
+}
+
+fn resize_visible(text: &str) -> bool {
+    text.chars()
+        .any(|c| !c.is_whitespace() && !resize_zero_width(c))
+}
+
+fn resize_text_visible(doc: &hae_xml::XmlDoc, t: usize) -> bool {
+    doc.el(t)
+        .items
+        .iter()
+        .filter_map(Item::text)
+        .any(resize_visible)
+}
+
+fn resize_selected_run(doc: &hae_xml::XmlDoc, para: usize) -> Option<usize> {
+    let mut first = None;
+    for &c in &doc.el(para).children {
+        if !is_hp(doc.el(c).ns.as_deref()) || doc.el(c).local != "run" {
+            continue;
+        }
+        first.get_or_insert(c);
+        let texts: Vec<usize> = doc
+            .el(c)
+            .children
+            .iter()
+            .copied()
+            .filter(|&t| is_hp(doc.el(t).ns.as_deref()) && doc.el(t).local == "t")
+            .collect();
+        if texts.len() == 1 && resize_text_visible(doc, texts[0]) {
+            return Some(c);
+        }
+    }
+    first
+}
+
+/// Source grammar for the `cell.setText` paragraph-count resize path.
+///
+/// This is deliberately an element/attribute/item walk, not an element-name
+/// allowlist: the resize path replaces every source paragraph with one
+/// synthesized `hp:t`, so every piece of source markup that would not survive
+/// must be refused before mutation. Allowed owned structure is exactly:
+///
+/// * `hp:p` -> `hp:run`* and `hp:linesegarray`*;
+/// * `hp:run` -> zero or one `hp:t` (an empty/self-closing run is a fallback
+///   donor only);
+/// * `hp:t` -> character data and entity references only, no attributes;
+/// * `hp:linesegarray` -> `hp:lineseg`* (layout cache, intentionally dropped).
+///
+/// Comments, processing instructions, CDATA, direct character data outside
+/// `hp:t` (except ignorable element-separating whitespace), literal or
+/// entity-encoded tabs/line breaks, direct `hp:t`, nested `hp:p`, inline
+/// `hp:nbSpace`/`hp:fwSpace`/`hp:hyphen`, native tabs/line breaks, fields,
+/// notes, objects, tables, foreign namespaces and unknown `hp:t` attributes
+/// all fail closed. Non-selected runs are replaced by the result, so their
+/// native `charPrIDRef`/`id` are the intended format difference; any other
+/// attribute on a non-selected run is refused
+/// (`paragraph_nonselected_run_attribute`) rather than silently dropped. A
+/// paragraph must have at least one direct run so it can serve as a
+/// formatting donor.
+fn resize_paragraph_violation(
+    doc: &hae_xml::XmlDoc,
+    root: usize,
+) -> Option<(&'static str, Option<String>)> {
+    for i in std::iter::once(root).chain(doc.descendants(root)) {
+        let e = doc.el(i);
+        if !is_hp(e.ns.as_deref()) {
+            return Some(("paragraph_content_unsupported", Some(e.qname.clone())));
+        }
+        if e.local == "tbl" {
+            return Some(("paragraph_holds_table", Some(e.qname.clone())));
+        }
+        if e.local == "p" && i != root {
+            return Some(("paragraph_nested", Some(e.qname.clone())));
+        }
+        let allowed = if i == root {
+            true
+        } else {
+            match e.parent.map(|p| doc.el(p)) {
+                Some(parent) if parent.local == "p" => {
+                    matches!(e.local.as_str(), "run" | "linesegarray")
+                }
+                Some(parent) if parent.local == "run" => e.local == "t",
+                Some(parent) if parent.local == "linesegarray" => e.local == "lineseg",
+                _ => false,
+            }
+        };
+        if !allowed {
+            return Some(("paragraph_content_unsupported", Some(e.qname.clone())));
+        }
+        if e.local == "t" {
+            if !e.attrs.is_empty() {
+                return Some(("paragraph_t_attribute", Some(e.qname.clone())));
+            }
+            for item in &e.items {
+                match item {
+                    Item::Element(_) => {
+                        return Some(("paragraph_content_unsupported", Some(e.qname.clone())))
+                    }
+                    Item::Text { text, .. } | Item::Ref { text, .. } => {
+                        if let Some(c) = text.chars().find(|c| matches!(c, '\t' | '\n' | '\r')) {
+                            return Some((
+                                "paragraph_text_control",
+                                Some(format!("U+{:04X}", c as u32)),
+                            ));
+                        }
+                    }
+                    Item::CData { .. } => {
+                        return Some(("paragraph_cdata", Some("#cdata".to_string())))
+                    }
+                    Item::Comment(_) => {
+                        return Some(("paragraph_markup_unsupported", Some("#comment".into())))
+                    }
+                    Item::Pi(_) => {
+                        return Some(("paragraph_markup_unsupported", Some("#pi".into())))
+                    }
+                }
+            }
+        } else {
+            for item in &e.items {
+                match item {
+                    Item::Element(_) => {}
+                    Item::Text { text, .. } if text.chars().all(char::is_whitespace) => {}
+                    Item::Text { .. } => {
+                        return Some(("paragraph_markup_unsupported", Some("#text".into())))
+                    }
+                    Item::Ref { .. } => {
+                        return Some(("paragraph_markup_unsupported", Some("#ref".into())))
+                    }
+                    Item::CData { .. } => {
+                        return Some(("paragraph_cdata", Some("#cdata".to_string())))
+                    }
+                    Item::Comment(_) => {
+                        return Some(("paragraph_markup_unsupported", Some("#comment".into())))
+                    }
+                    Item::Pi(_) => {
+                        return Some(("paragraph_markup_unsupported", Some("#pi".into())))
+                    }
+                }
+            }
+        }
+    }
+    let p = doc.el(root);
+    let runs: Vec<usize> = p
+        .children
+        .iter()
+        .copied()
+        .filter(|&c| is_hp(doc.el(c).ns.as_deref()) && doc.el(c).local == "run")
+        .collect();
+    if runs.is_empty() {
+        return Some(("paragraph_template_unsupported", Some("run".into())));
+    }
+    for &run in &runs {
+        let texts = doc
+            .el(run)
+            .children
+            .iter()
+            .filter(|&&c| is_hp(doc.el(c).ns.as_deref()) && doc.el(c).local == "t")
+            .count();
+        if texts > 1 {
+            return Some(("paragraph_multiple_text", Some(doc.el(run).qname.clone())));
+        }
+    }
+    // Multi-run donor policy: only the selected run's start tag and text
+    // survive. `charPrIDRef` and the native `id` of non-selected runs are the
+    // intended format difference; any other attribute would be a silent drop.
+    let selected = resize_selected_run(doc, root);
+    for &run in &runs {
+        if Some(run) == selected {
+            continue;
+        }
+        for attr in &doc.el(run).attrs {
+            let native_kept =
+                attr.ns.is_none() && (attr.local == "id" || attr.local == "charPrIDRef");
+            if !native_kept {
+                return Some((
+                    "paragraph_nonselected_run_attribute",
+                    Some(format!("{}@{}", doc.el(run).qname, attr.qname)),
+                ));
+            }
+        }
+    }
+    None
+}
 
 impl Document {
     /// Deterministic failures for material edits. No-op requests may bypass the
@@ -870,6 +1076,8 @@ impl Document {
                             .get_or_insert_with(BTreeMap::new)
                             .insert("paragraphs".into(), serde_json::json!(count));
                     }
+                    e.supports_paragraph_count_change =
+                        Some(self.cell_paragraph_resize_supported(n));
                 }
             }
             Kind::Equation => {
@@ -1343,6 +1551,130 @@ impl Document {
     pub fn paragraph_delete_content_block_reason(&self, n: &Node) -> Option<String> {
         self.paragraph_delete_content_violation(n)
             .map(|(reason, _)| reason.to_string())
+    }
+
+    /// Content rule for `cell.setText` paragraph-count resize. It is stricter
+    /// than the deletion rule: native `hp:tab`/`hp:lineBreak` controls and any
+    /// other source markup that the rebuild cannot preserve are refused
+    /// before mutation. The walk uses only the target element's subtree.
+    pub fn paragraph_resize_content_violation(
+        &self,
+        n: &Node,
+    ) -> Option<(&'static str, Option<String>)> {
+        resize_paragraph_violation(self.doc_of(n), n.el)
+    }
+
+    /// Source eligibility for the opt-in `cell.setText` resize path. It is the
+    /// same predicate the command uses, so capability discovery cannot
+    /// advertise a shape the command would refuse. The walk is bounded by the
+    /// target cell subtree and does not scan the document node list per
+    /// paragraph.
+    pub fn cell_resize_source_violation(&self, n: &Node) -> Option<(&'static str, Option<String>)> {
+        let doc = self.doc_of(n);
+        if doc
+            .ancestors(n.el)
+            .any(|a| is_hp(doc.el(a).ns.as_deref()) && doc.el(a).local == "tc")
+        {
+            return Some(("nested_cell", None));
+        }
+        if self.verification_block_reason(n).is_some() {
+            return Some((
+                if self.invalid_references {
+                    "verify_invalid_references"
+                } else {
+                    "verify_no_top_level_paragraph"
+                },
+                None,
+            ));
+        }
+        if !doc
+            .ancestors(n.el)
+            .any(|a| is_hp(doc.el(a).ns.as_deref()) && doc.el(a).local == "tbl")
+        {
+            return Some((
+                "cell_paragraph_resize_unsupported",
+                Some("cell has no enclosing table".into()),
+            ));
+        }
+        let sublists: Vec<usize> = doc
+            .el(n.el)
+            .children
+            .iter()
+            .copied()
+            .filter(|&c| is_hp(doc.el(c).ns.as_deref()) && doc.el(c).local == "subList")
+            .collect();
+        if sublists.len() != 1 {
+            return Some((
+                "cell_paragraph_resize_unsupported",
+                Some(format!("sublists={}", sublists.len())),
+            ));
+        }
+        let sublist = sublists[0];
+        for item in &doc.el(sublist).items {
+            match item {
+                Item::Element(i) if is_hp(doc.el(*i).ns.as_deref()) && doc.el(*i).local == "p" => {}
+                Item::Element(_) => {
+                    return Some((
+                        "cell_paragraph_resize_unsupported",
+                        Some("non-paragraph subList child".into()),
+                    ))
+                }
+                Item::Text { text, .. } if text.chars().all(char::is_whitespace) => {}
+                Item::CData { .. } => return Some(("paragraph_cdata", Some("#cdata".into()))),
+                Item::Comment(_) => {
+                    return Some(("paragraph_markup_unsupported", Some("#comment".into())))
+                }
+                Item::Pi(_) => return Some(("paragraph_markup_unsupported", Some("#pi".into()))),
+                Item::Text { .. } => {
+                    return Some(("paragraph_markup_unsupported", Some("#text".into())))
+                }
+                Item::Ref { .. } => {
+                    return Some(("paragraph_markup_unsupported", Some("#ref".into())))
+                }
+            }
+        }
+        if doc
+            .descendants(n.el)
+            .any(|i| is_hp(doc.el(i).ns.as_deref()) && doc.el(i).local == "tbl")
+        {
+            return Some(("nested_table", None));
+        }
+        let children = crate::structural_children(doc, sublist);
+        if children.is_empty() {
+            return Some(("cell_paragraph_empty", None));
+        }
+        for &el in &children {
+            if !is_hp(doc.el(el).ns.as_deref()) || doc.el(el).local != "p" {
+                return Some((
+                    "cell_paragraph_resize_unsupported",
+                    Some(doc.el(el).qname.clone()),
+                ));
+            }
+            if let Some(v) = resize_paragraph_violation(doc, el) {
+                return Some(v);
+            }
+        }
+        let paragraph_elements = doc
+            .descendants(n.el)
+            .filter(|&i| is_hp(doc.el(i).ns.as_deref()) && doc.el(i).local == "p")
+            .count();
+        if paragraph_elements != children.len() {
+            return Some((
+                "paragraph_outside_sublist",
+                Some(format!("{paragraph_elements} vs {}", children.len())),
+            ));
+        }
+        None
+    }
+
+    /// Capability predicate for the opt-in resize path: a body-section cell
+    /// whose exact source shape passes the same eligibility rule as the
+    /// command.
+    fn cell_paragraph_resize_supported(&self, n: &Node) -> bool {
+        if !self.info.sections.iter().any(|s| s == &n.entry) {
+            return false;
+        }
+        self.cell_resize_source_violation(n).is_none()
     }
 
     /// Number of `hp:p` children of a paragraph's container.

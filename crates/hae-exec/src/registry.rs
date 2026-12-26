@@ -710,6 +710,18 @@ pub struct ParagraphFormatParams {
     pub page_break_before: Option<bool>,
 }
 
+fn deserialize_paragraph_sources<'de, D>(
+    deserializer: D,
+) -> std::result::Result<Option<Vec<usize>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    // An explicit JSON null is not the same as an omitted optional array: the
+    // contract publishes `paragraphSources` as an array, so null is refused
+    // instead of silently becoming the default-donor form.
+    Vec::<usize>::deserialize(deserializer).map(Some)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CellSetTextParams {
@@ -720,6 +732,22 @@ pub struct CellSetTextParams {
     pub text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paragraphs: Option<Vec<String>>,
+    /// Explicit opt-in for a result paragraph count different from the source
+    /// cell. Omitted/false keeps the legacy exact-count contract.
+    #[serde(default)]
+    pub allow_paragraph_count_change: bool,
+    /// Per-result 0-based donor index into the cell's paragraph list BEFORE
+    /// this step (the ORIGINAL list for a single command).
+    /// Requires `allowParagraphCountChange: true`; length must equal
+    /// `paragraphs.length`; every entry must be in `0..sourceParagraphCount`;
+    /// the array has 1..=1024 items. Explicit JSON null is refused rather than
+    /// treated as an omitted array.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_paragraph_sources"
+    )]
+    pub paragraph_sources: Option<Vec<usize>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -1295,9 +1323,38 @@ fn schema_json<T: JsonSchema>() -> Value {
             {"required":["text"],"not":{"required":["paragraphs"]}},
             {"required":["paragraphs"],"not":{"required":["text"]}}
         ]);
+        // Cross-field constraints are part of the published contract, not
+        // only a runtime rejection. `paragraphSources` is an array, never a
+        // nullable placeholder; a text request cannot opt into resize.
+        schema["allOf"] = serde_json::json!([
+            {
+                "if":{"required":["text"]},
+                "then":{
+                    "not":{"required":["paragraphSources"]},
+                    "properties":{"allowParagraphCountChange":{"const":false}}
+                }
+            },
+            {
+                "if":{"required":["paragraphSources"]},
+                "then":{
+                    "required":["allowParagraphCountChange"],
+                    "properties":{"allowParagraphCountChange":{"const":true}}
+                }
+            }
+        ]);
         schema["properties"]["text"] = serde_json::json!({"type":"string"});
-        schema["properties"]["paragraphs"] =
-            serde_json::json!({"type":"array","items":{"type":"string"}});
+        schema["properties"]["paragraphs"] = serde_json::json!({"type":"array","minItems":1,"maxItems":1024,"items":{"type":"string"}});
+        schema["properties"]["paragraphSources"] = serde_json::json!({
+            "type":"array",
+            "minItems":1,
+            "maxItems":1024,
+            "items":{"type":"integer","minimum":0},
+            "description":"0-based donor index into the cell's paragraph list BEFORE this step, one per result paragraph; requires allowParagraphCountChange=true and the same length as paragraphs (length equality is checked at runtime)"
+        });
+        schema["properties"]["allowParagraphCountChange"] = serde_json::json!({
+            "type":"boolean","default":false,
+            "description":"Opt in to growing or shrinking the cell paragraph count; omitted keeps the legacy exact-count contract"
+        });
     }
     if schema["title"] == "ParagraphSetStyleParams" {
         schema["oneOf"] = serde_json::json!([
@@ -2097,7 +2154,7 @@ define_commands! {
         name: "cell.setText",
         cli: "cell-set-text",
         mcp: "cell_set_text",
-        summary: "Replace existing cell paragraphs (merged allowed); use paragraphs with exact count; controls preserve keeps objects",
+        summary: "Replace cell paragraphs (merged allowed); legacy paragraphs array requires the exact existing count, while allowParagraphCountChange with optional per-result paragraphSources (original 0-based donors) resizes and clones donor paraPr/charPr formats; controls preserve keeps objects only on the legacy path",
         category: Mutation,
         mutates: true, doc: true, ver: true, seq: true, dry: true, hist: true,
         stage1: true, reason: None,

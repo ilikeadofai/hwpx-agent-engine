@@ -29,6 +29,9 @@ HWPX 엔진 0.1 시험 자료 2차(**구현 계획 1-2b**). 편집 경계 자료
 | 경로 | 내용 |
 |---|---|
 | `gen_editing.py` | 합성기(Python 3 표준 라이브러리 전용, 결정적). 사례마다 결함/구조를 생성 시점에 assert 하고, 자소 군집·코드포인트·검색 oracle 로 기대 텍스트를 검산하며, 머리말 참조(`paraPr`·`charPr`·`style`·`borderFill`) 해소도 확인한다. |
+| `gen_cell_paragraph_resize.py` | `cell.setText` 문단 수 resize 시험용 결정적 합성기. 6×3 표에 11→2 donor 7·8, 1→3, 3→1, 탭/수식/중첩 표 거절, 공유 paraPr, legacy, trailing empty run, 공백/인코딩 공백/제로폭 donor fallback을 배치한다. 4~5행은 `rowSpan=2`/`colSpan=2` 병합 셀과 비병합 잔여 셀이다. 마지막 비병합 행은 `borderFillIDRef`/`cellSz`/`cellMargin` 기하를, 꼬리 문단과 표 문단은 `linesegarray` 캐시를 가진다. 두 번째 구역(`section1.xml`)은 구역/다른 셀 nodeId 비별칭 시험용 표를 가진다. |
+| `cell_resize_oracle.py` | 위 합성 결과를 엔진과 무관하게 raw ZIP/XML로 검산하는 독립 oracle. 비편집 ZIP 항목 byte 동일, 표 격자·셀 기하·테두리 참조, 결과 문단 수·`paraPrIDRef`·선택 run `charPrIDRef`·텍스트·p/run 속성 map(알 수 없는 `x:` 포함), 중복 native id, 비대상 셀 불변을 확인한다. `--expect-reject`는 forged 후보가 실제로 거절되는지 검사한다. |
+| `cell_paragraph_resize.provenance.json` | 합성기가 출력 폴더에 쓰는 SHA-256·바이트 수·셀별 목적·합성 출처. 저장소에는 고정 바이너리를 넣지 않고 시험 시작 시 재생성한다. |
 | `*.hwpx` | 편집 경계 패키지 17개(약 42KB). 각 패키지에 합성 기본 머리말(`header.xml`) 포함. |
 | `inputs/*` | `image.replace` 검증용 교체 이미지 8개(정적 PNG/JPEG, 거대 IHDR·SOF, APNG, 잘린 이미지, 이미지 아님). |
 | `editing_expected.json` | 사례별 `structure`(파서로 계산한 관찰 값)·`operations`(기대 outcome·코드·reason·보존)·`inputs`. |

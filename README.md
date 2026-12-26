@@ -29,7 +29,7 @@ AI 에이전트와 사람이 같은 명령으로 기존 `.hwpx` 문서를 안전
 - **서식 (3개)**:
   `text.format`(자소 범위 굵게·기울임·밑줄·취소선·크기·글자색, `charPr` 재사용·단일 추가), `paragraph.format`(정렬·백분율 줄간격), `paragraph.setStyle`(기존 `styleIDRef` 변경)
 - **표 (12개)**:
-  `table.get`(격자·병합·셀 조회), `table.insert`(새 직사각형 표), `table.delete`(표 부분 트리 삭제), `cell.setText`(단일·다문단 `paragraphs`·병합 기준 셀), `cell.setFormat`(기존 `borderFill`·배경색·여백), `cell.setSize`(비병합 셀 열·행 크기), `table.setColumnWidths`, `table.setRowHeights`, `table.insertRow`, `table.deleteRow`, `table.insertColumn`, `table.deleteColumn`
+  `table.get`(격자·병합·셀 조회), `table.insert`(새 직사각형 표), `table.delete`(표 부분 트리 삭제), `cell.setText`(단일·다문단 `paragraphs`·병합 기준 셀·opt-in 문단 수 resize/서식 donor), `cell.setFormat`(기존 `borderFill`·배경색·여백), `cell.setSize`(비병합 셀 열·행 크기), `table.setColumnWidths`, `table.setRowHeights`, `table.insertRow`, `table.deleteRow`, `table.insertColumn`, `table.deleteColumn`
 - **수식 (6개)**:
   `equation.list`, `equation.get`, `equation.insert`(새 네이티브 HWP 수식), `equation.measure`(설정된 rhwp 렌더러로 수식 스크립트의 HWPUNIT 상자 크기 측정 — 문서 불필요·읽기 전용), `equation.setScript`(일반 텍스트 수식 스크립트 교체), `equation.setProperties`(`baseLine`·`textColor`·`font`·`baseUnit`·`lineMode`·`version`)
 - **필드·양식 (3개)**:
@@ -150,7 +150,7 @@ Hosted Ubuntu에서는 탐색 시험의 설치 의존성이 드러나 시험 소
 [통합 웨이브 기록](docs/decisions/perfection-integration-2026-10-19.md)에 있습니다.
 이후 `198a47e`까지 제품 Rust 소스와 Cargo 의존성 파일 바이트는 같습니다.
 
-- Python 오라클의 독립 구현 범위는 `text.replace`·`text.replaceAll`·`cell.setText`·`paragraph.format`·`image.replace`와 0.3의 `equation.setScript`·`equation.setProperties` 7개 명령입니다. 나머지 편집은 `hae-verify` 독립 검증 게이트로 검사합니다.
+- Python 오라클의 독립 구현 범위는 `text.replace`·`text.replaceAll`·`cell.setText`(기존 exact-count 경로)·`paragraph.format`·`image.replace`와 0.3의 `equation.setScript`·`equation.setProperties` 7개 명령입니다. `cell.setText`의 opt-in 문단 수 resize는 `hae-verify`의 별도 독립 구현(`cell_resize`)이 소스 문법·provenance·대상 밖 원시 바이트를 재계산합니다. Python 오라클도 resize 결과의 문단별 p/run 속성(알 수 없는 `x:` 포함)과 표 격자·`cellSz`/`cellMargin`/테두리 참조를 검사하며, forged 후보를 `--expect-reject`로 거절하는 시험을 가집니다. Raw section byte 보존의 전체 증명은 Rust 검증기 몫이고 Python 오라클은 그보다 좁은 범위입니다. 나머지 편집은 `hae-verify` 독립 검증 게이트로 검사합니다.
 - 실제 문서 읽기·편집·Undo 원본 바이트 일치와 Linux 한컴 2020 Beta 게이트·화면 관찰은 [0.3 최종 통합 검증](docs/decisions/0.3-final-verification.md)에 기록했습니다.
 - 이 수치는 모든 문서·인자 조합의 성공이나 Windows 한컴 조판 호환성을 보장하지 않습니다.
 

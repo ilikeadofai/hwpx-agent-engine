@@ -75,6 +75,13 @@ fn build_edit_op(doc: &Document, op: &Value, base_dir: &Path, limits: &Limits) -
             target,
             paragraphs: serde_json::from_value(args["paragraphs"].clone()).unwrap(),
             preserve: args["controls"] == "preserve",
+            allow_paragraph_count_change: args
+                .get("allowParagraphCountChange")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            paragraph_sources: args
+                .get("paragraphSources")
+                .map(|v| serde_json::from_value(v.clone()).unwrap()),
         },
         "cell.setText" => EditOp::CellSetText {
             target,
