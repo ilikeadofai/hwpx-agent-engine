@@ -178,7 +178,7 @@ fn visible(c: char) -> bool {
     !c.is_whitespace() && !zero_width(c)
 }
 
-fn text_has_visible(doc: &XmlDoc, t: usize) -> bool {
+pub(crate) fn text_has_visible(doc: &XmlDoc, t: usize) -> bool {
     doc.el(t)
         .items
         .iter()

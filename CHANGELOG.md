@@ -25,6 +25,15 @@
   `textContinuation`을 준다. MCP에서는 도구 이름과 `documentId`까지 채워 그대로 호출할 수 있다. 세 값을 모두 생략한 응답은 이전과 같다.
 - `text.format`의 `range` 생략: 문단 전체에 적용한다. 글자 모양이 여럿인 문단은 모양마다 새 `charPr`를
   하나씩 만들거나 재사용한다. 빈 문단은 `INVALID_RANGE`(`empty_paragraph`)로 거절한다.
+- `paragraph.format`의 `marginLeft`·`marginRight`·`indent`(음수는 내어쓰기)·`spacingBefore`·
+  `spacingAfter`. 정렬·줄간격·쪽 나눔 플래그와 한 요청에 섞을 수 있고 문단 모양은 하나만 추가한다.
+  한컴 문서는 `HwpUnitChar` 가지에 `hp:default`의 절반을 저장하므로 가지마다 제 단위로 쓰고, 그 관계를
+  확인할 수 없는 모양은 `UNSUPPORTED`(`paraPr_shape`)로 거절한다.
+- `element.get`의 `paragraphFormat`: 문단의 현재 줄간격·여백·들여쓰기·간격·쪽 나눔 플래그. 알 수 없는
+  값은 `null`이다.
+- `paragraph.insert`의 `formatFrom`: 새 문단의 문단 모양·스타일·글자 모양을 기준 문단 대신 지정한
+  문단에서 가져온다. 생략하면 결과 바이트가 이전과 같다. 원본 모양의 `pageBreakBefore`를 끌 수 없는
+  문서에서는 쪽 나눔을 들여오는 대신 `UNSUPPORTED`(`format_source_unsupported`)로 거절한다.
 
 ### 수정
 

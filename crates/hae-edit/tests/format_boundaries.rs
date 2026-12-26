@@ -82,6 +82,7 @@ fn center(target: String) -> EditOp {
         keep_lines: None,
         widow_orphan: None,
         page_break_before: None,
+        margins: Default::default(),
     }
 }
 

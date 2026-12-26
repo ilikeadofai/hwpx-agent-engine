@@ -15,6 +15,7 @@ pub mod fields;
 pub mod links;
 pub mod owpml;
 pub mod para;
+pub mod para_shape;
 pub mod query;
 pub mod resource_query;
 pub mod trackchange;

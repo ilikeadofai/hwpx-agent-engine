@@ -46,6 +46,7 @@ fn insert(target: &str, position: &str, text: Option<&str>, count: Option<usize>
         position: position.into(),
         text: text.map(str::to_string),
         count,
+        format_from: None,
     }
 }
 

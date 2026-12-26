@@ -1,5 +1,5 @@
-//! paragraph.format: alignment, percent line spacing and pagination flags
-//! (spec §2, §6).
+//! paragraph.format: alignment, percent line spacing, margins and pagination
+//! flags (spec §2, §6).
 //!
 //! The paragraph's current `hh:paraPr` is copied byte-for-byte; only `id`, the
 //! requested `hh:align@horizontal`, every `hh:lineSpacing` and the requested
@@ -11,9 +11,14 @@
 //! and only the value span of a requested attribute is spliced (`1`/`0`), so
 //! every other byte — including malformed values of unrequested flags and
 //! unknown elements/attributes — is preserved.
+//!
+//! Margins are requested in the `hp:default`/plain unit. The `HwpUnitChar` case
+//! stores half of it, so each branch is written in its own scale; a paraPr that
+//! does not show that relation is refused (`hae_model::para_shape`).
 
 use crate::{Draft, Intent, ResourceChange};
 use hae_diag::{Code, EngineError, Result, Stage};
+use hae_model::para_shape::{margin_sites, margin_value};
 use hae_model::Kind;
 use hae_package::NS_HH;
 use hae_xml::{escape_attr, XmlDoc};
@@ -95,6 +100,119 @@ impl Pagination {
     }
 }
 
+/// Largest margin, indent or spacing magnitude (default-branch HWPUNIT).
+pub(crate) const MAX_MARGIN: i64 = 200_000;
+
+/// Optional paragraph margins for `paragraph.format`, in the unit of the
+/// `hp:default` branch. `indent` is the first-line indent; negative hangs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ParagraphMargins {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub margin_left: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub margin_right: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub indent: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spacing_before: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spacing_after: Option<i64>,
+}
+
+impl ParagraphMargins {
+    /// `(request field, hc:* child of hh:margin, requested value)`.
+    fn fields(self) -> [(&'static str, &'static str, Option<i64>); 5] {
+        [
+            ("marginLeft", "left", self.margin_left),
+            ("marginRight", "right", self.margin_right),
+            ("indent", "intent", self.indent),
+            ("spacingBefore", "prev", self.spacing_before),
+            ("spacingAfter", "next", self.spacing_after),
+        ]
+    }
+
+    /// True when no margin is requested.
+    pub fn is_empty(&self) -> bool {
+        self.fields().iter().all(|(_, _, value)| value.is_none())
+    }
+
+    fn check_range(self) -> Result<()> {
+        for (name, _, value) in self.fields() {
+            let min = if name == "indent" { -MAX_MARGIN } else { 0 };
+            if value.is_some_and(|v| !(min..=MAX_MARGIN).contains(&v)) {
+                return Err(EngineError::new(
+                    Code::InvalidArgument,
+                    Stage::Validate,
+                    format!("{name} must be {min}..={MAX_MARGIN}"),
+                )
+                .with_reason("margin_out_of_range"));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Everything one `paragraph.format` request changes in a paraPr.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct ShapeChange {
+    pub align: Option<Alignment>,
+    pub line_spacing: Option<LineSpacing>,
+    pub pagination: Pagination,
+    pub margins: ParagraphMargins,
+}
+
+impl ShapeChange {
+    fn is_empty(self) -> bool {
+        self.align.is_none()
+            && self.line_spacing.is_none()
+            && self.pagination.is_empty()
+            && self.margins.is_empty()
+    }
+}
+
+/// Value splices for the requested margins, each branch in its own scale.
+fn margin_edits(
+    doc: &XmlDoc,
+    pp: usize,
+    margins: ParagraphMargins,
+) -> Result<Vec<(Range<usize>, Vec<u8>)>> {
+    let mut edits = Vec::new();
+    if margins.is_empty() {
+        return Ok(edits);
+    }
+    let sites = margin_sites(doc, pp)
+        .ok_or_else(|| unsupported("paraPr margins are missing or have no determinable unit"))?;
+    for site in sites {
+        for (name, child, value) in margins.fields() {
+            let Some(value) = value else { continue };
+            let el = margin_value(doc, site.el, child).ok_or_else(|| {
+                unsupported(format!(
+                    "paraPr margin has no single HWPUNIT value for {name}"
+                ))
+            })?;
+            let written = if !site.halved {
+                value
+            } else if value % 2 == 0 {
+                value / 2
+            } else {
+                return Err(EngineError::new(
+                    Code::InvalidArgument,
+                    Stage::Validate,
+                    format!("{name} must be even: this paragraph shape also stores half of it"),
+                )
+                .with_reason("margin_not_representable"));
+            };
+            let a = doc
+                .el(el)
+                .attr("value")
+                .ok_or_else(|| unsupported("margin without value"))?;
+            edits.push((a.value_span.clone(), written.to_string().into_bytes()));
+        }
+    }
+    Ok(edits)
+}
+
 fn hh(doc: &XmlDoc, i: usize, local: &str) -> bool {
     let e = doc.el(i);
     e.local == local && e.ns.as_deref() == Some(NS_HH)
@@ -109,10 +227,14 @@ pub(crate) fn rewrite(
     doc: &XmlDoc,
     pp: usize,
     new_id: &str,
-    align: Option<Alignment>,
-    ls: Option<LineSpacing>,
-    pagination: Pagination,
+    change: ShapeChange,
 ) -> Result<Vec<u8>> {
+    let ShapeChange {
+        align,
+        line_spacing: ls,
+        pagination,
+        margins,
+    } = change;
     let base = doc.el(pp).outer();
     let mut edits: Vec<(Range<usize>, Vec<u8>)> = Vec::new();
     let id = doc.el(pp).attr("id").ok_or_else(|| {
@@ -197,6 +319,7 @@ pub(crate) fn rewrite(
         )
         .with_reason("paraPr_shape"));
     }
+    edits.extend(margin_edits(doc, pp, margins)?);
     edits.sort_by_key(|(r, _)| r.start);
     let src = &doc.bytes()[base.clone()];
     let mut out = Vec::with_capacity(src.len());
@@ -220,15 +343,15 @@ fn canonical(doc: &XmlDoc, pp: usize) -> Option<Vec<u8>> {
     Some(v)
 }
 
-pub(crate) fn paragraph_format(
-    d: &mut Draft,
-    target: &str,
-    align: Option<Alignment>,
-    ls: Option<LineSpacing>,
-    pagination: Pagination,
-) -> Result<()> {
+pub(crate) fn paragraph_format(d: &mut Draft, target: &str, change: ShapeChange) -> Result<()> {
+    let ShapeChange {
+        align,
+        line_spacing: ls,
+        pagination,
+        margins,
+    } = change;
     let para = d.node(target, Some(Kind::Paragraph))?;
-    if align.is_none() && ls.is_none() && pagination.is_empty() {
+    if change.is_empty() {
         return Err(
             EngineError::new(Code::InvalidRequest, Stage::Validate, "nothing to change")
                 .with_target(target),
@@ -243,6 +366,7 @@ pub(crate) fn paragraph_format(
             ));
         }
     }
+    margins.check_range()?;
     let sdoc = d.doc.doc_of(&para).clone();
     let pref = sdoc.el(para.el).attr("paraPrIDRef").ok_or_else(|| {
         EngineError::new(
@@ -252,7 +376,7 @@ pub(crate) fn paragraph_format(
         )
         .with_reason("no_paraPr")
     })?;
-    let (use_id, added) = resolve_para_pr(d, &pref.value, align, ls, pagination)?;
+    let (use_id, added) = resolve_para_pr(d, &pref.value, change)?;
     if use_id == pref.value {
         return Ok(()); // already formatted that way
     }
@@ -285,6 +409,7 @@ pub(crate) fn paragraph_format(
         keep_lines: pagination.keep_lines,
         widow_orphan: pagination.widow_orphan,
         page_break_before: pagination.page_break_before,
+        margins,
     });
     d.changed.push(target.to_string());
     Ok(())
@@ -311,9 +436,7 @@ pub(crate) fn breaks_page_before(d: &Draft, id: &str) -> bool {
 pub(crate) fn resolve_para_pr(
     d: &mut Draft,
     pref: &str,
-    align: Option<Alignment>,
-    ls: Option<LineSpacing>,
-    pagination: Pagination,
+    change: ShapeChange,
 ) -> Result<(String, bool)> {
     let header_name = d.doc.info.header.clone().ok_or_else(|| {
         EngineError::new(
@@ -374,7 +497,7 @@ pub(crate) fn resolve_para_pr(
     // Canonical requested definition: the current bytes with the requested
     // changes and a blank id. Reusing an equivalent definition (or the current
     // one, when it already matches) must never allocate a new id.
-    let cand_canon = rewrite(&hdoc, cur, "", align, ls, pagination)?;
+    let cand_canon = rewrite(&hdoc, cur, "", change)?;
     let reuse = pps
         .iter()
         .copied()
@@ -389,7 +512,7 @@ pub(crate) fn resolve_para_pr(
                 .and_then(|m| m.checked_add(1))
                 .ok_or_else(|| unsupported("paragraph property ID exhausted"))?
                 .to_string();
-            let candidate = rewrite(&hdoc, cur, &new_id, align, ls, pagination)?;
+            let candidate = rewrite(&hdoc, cur, &new_id, change)?;
             // Append before </hh:paraProperties> and bump itemCnt. A count we
             // cannot trust is rejected instead of being silently repaired.
             let end = hdoc.el(props).end.clone().ok_or_else(|| {

@@ -40,6 +40,23 @@ pub enum LineSpacingKind {
     Percent,
 }
 
+/// Requested paragraph margins in the unit of the `hp:default` branch, owned by
+/// the verifier. A negative `indent` is a hanging indent.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ParagraphMargins {
+    pub margin_left: Option<i64>,
+    pub margin_right: Option<i64>,
+    pub indent: Option<i64>,
+    pub spacing_before: Option<i64>,
+    pub spacing_after: Option<i64>,
+}
+impl ParagraphMargins {
+    pub(crate) fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 /// Where inserted text goes relative to an explicitly named control.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -262,6 +279,13 @@ pub enum VerifyOperation {
         text: Option<String>,
         #[serde(default = "one")]
         count: usize,
+        /// Paragraph lending its shape, style and character shape.
+        #[serde(
+            default,
+            rename = "formatFrom",
+            skip_serializing_if = "Option::is_none"
+        )]
+        format_from: Option<VerifyScope>,
     },
     /// Delete `count` paragraphs starting at the paragraph at `path` (0.4).
     #[serde(rename = "paragraph.delete")]
@@ -455,6 +479,8 @@ pub enum VerifyOperation {
         widow_orphan: Option<bool>,
         #[serde(default, rename = "pageBreakBefore")]
         page_break_before: Option<bool>,
+        #[serde(default, skip_serializing_if = "ParagraphMargins::is_empty")]
+        margins: ParagraphMargins,
     },
     /// Fixed request bytes, not a pathname or an editor-reported hash. Static
     /// image decoding/CRC validation belongs to input validation; this gate

@@ -109,6 +109,7 @@ fn op(
         keep_lines,
         widow_orphan,
         page_break_before,
+        margins: Default::default(),
     }
 }
 

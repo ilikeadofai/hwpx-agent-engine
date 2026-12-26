@@ -829,7 +829,7 @@ impl Document {
         )
     }
 
-    /// At least one of alignment/lineSpacing/pagination flag must be
+    /// At least one of alignment/lineSpacing/margin/pagination flag must be
     /// changeable. Availability does not promise that every combination of
     /// formatting parameters works.
     pub fn paragraph_format_block_reason(&self, n: &Node) -> Option<String> {
@@ -883,7 +883,14 @@ impl Document {
                 .iter()
                 .any(|name| header.el(p).attr(name).is_some())
         });
-        if can_align || can_space || can_break {
+        let can_margin = crate::para_shape::margin_sites(header, pp).is_some_and(|sites| {
+            crate::para_shape::MARGIN_CHILDREN.iter().any(|name| {
+                sites
+                    .iter()
+                    .all(|s| crate::para_shape::margin_value(header, s.el, name).is_some())
+            })
+        });
+        if can_align || can_space || can_break || can_margin {
             None
         } else {
             Some("paraPr_shape".into())

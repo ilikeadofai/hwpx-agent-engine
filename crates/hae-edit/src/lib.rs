@@ -46,7 +46,7 @@ pub use form_fill::{
     SKIP_AMBIGUOUS_TARGET, SKIP_CONFLICTING_TARGET, SKIP_LABEL_NOT_FOUND, SKIP_NO_CELL_GEOMETRY,
     SKIP_NO_TARGET_CELL, SKIP_TARGET_NOT_EMPTY,
 };
-pub use format::{Alignment, LineSpacing};
+pub use format::{Alignment, LineSpacing, ParagraphMargins};
 pub use image::ImageBytes;
 pub use replace_all::{
     GraphemeRange, MatchPreview, ReplaceAllReport, SkippedGroup, SkippedLocation,
@@ -301,6 +301,7 @@ pub enum EditOp {
         keep_lines: Option<bool>,
         widow_orphan: Option<bool>,
         page_break_before: Option<bool>,
+        margins: ParagraphMargins,
     },
     CellSetText {
         target: String,
@@ -335,6 +336,9 @@ pub enum EditOp {
         position: String,
         text: Option<String>,
         count: Option<usize>,
+        /// Paragraph whose shape, style and character shape are used instead
+        /// of the target's.
+        format_from: Option<String>,
     },
     /// Delete `count` (default 1) paragraphs starting at `target` (0.4).
     ParagraphDelete {
@@ -572,6 +576,9 @@ pub enum Intent {
         widow_orphan: Option<bool>,
         #[serde(rename = "pageBreakBefore")]
         page_break_before: Option<bool>,
+        /// Present only when requested, so older intents keep their shape.
+        #[serde(skip_serializing_if = "ParagraphMargins::is_empty")]
+        margins: ParagraphMargins,
     },
     #[serde(rename = "image.replace")]
     ImageReplace {
@@ -1186,16 +1193,20 @@ pub fn apply_with_budget(doc: &Document, ops: &[EditOp], budget: EditBudget) -> 
                 keep_lines,
                 widow_orphan,
                 page_break_before,
+                margins,
             } => format::paragraph_format(
                 &mut d,
                 target,
-                *alignment,
-                *line_spacing,
-                format::Pagination {
-                    keep_with_next: *keep_with_next,
-                    keep_lines: *keep_lines,
-                    widow_orphan: *widow_orphan,
-                    page_break_before: *page_break_before,
+                format::ShapeChange {
+                    align: *alignment,
+                    line_spacing: *line_spacing,
+                    pagination: format::Pagination {
+                        keep_with_next: *keep_with_next,
+                        keep_lines: *keep_lines,
+                        widow_orphan: *widow_orphan,
+                        page_break_before: *page_break_before,
+                    },
+                    margins: *margins,
                 },
             ),
             EditOp::ImageReplace { target, image } => image::image_replace(&mut d, target, image),
@@ -1204,6 +1215,7 @@ pub fn apply_with_budget(doc: &Document, ops: &[EditOp], budget: EditBudget) -> 
                 position,
                 text,
                 count,
+                format_from,
             } => paragraph_structure::insert(
                 &mut d,
                 "paragraph.insert",
@@ -1211,6 +1223,7 @@ pub fn apply_with_budget(doc: &Document, ops: &[EditOp], budget: EditBudget) -> 
                 position,
                 text.as_deref(),
                 *count,
+                format_from.as_deref(),
             ),
             EditOp::ParagraphDelete { target, count } => {
                 paragraph_structure::delete(&mut d, "paragraph.delete", target, *count)

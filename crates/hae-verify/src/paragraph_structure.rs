@@ -129,6 +129,11 @@ fn mixed(tag: &str, text: &str, plan: Option<&crate::text::TabPlan>) -> Result<S
 /// `id`, with explicit page/column breaks cleared and, when `shape` is given,
 /// that paragraph shape. Derived independently of the editor.
 pub(crate) fn opening(d: &XmlDoc, p: usize, shape: Option<&str>) -> Result<Vec<u8>> {
+    retagged(d, p, shape, None)
+}
+
+/// [`opening`] with an optional replacement style as well.
+fn retagged(d: &XmlDoc, p: usize, shape: Option<&str>, style: Option<&str>) -> Result<Vec<u8>> {
     let tag = d.el(p).start.clone();
     let raw = d.raw(tag.clone());
     let mut cuts: Vec<Splice> = Vec::new();
@@ -148,6 +153,11 @@ pub(crate) fn opening(d: &XmlDoc, p: usize, shape: Option<&str>) -> Result<Vec<u
             "pageBreak" | "columnBreak" if a.value != "0" => cuts.push((value, b"0".to_vec())),
             "paraPrIDRef" => {
                 if let Some(id) = shape {
+                    cuts.push((value, hae_xml::escape_attr(id).into_bytes()));
+                }
+            }
+            "styleIDRef" => {
+                if let Some(id) = style {
                     cuts.push((value, hae_xml::escape_attr(id).into_bytes()));
                 }
             }
@@ -208,6 +218,85 @@ fn blank(
     }
     out.extend_from_slice(format!("</{}>", d.el(p).qname).as_bytes());
     Ok(out)
+}
+
+/// Character shape lent by paragraph `p`: that of the first referencing run
+/// with something to see (text or a tab), otherwise of the first referencing
+/// run at all.
+fn lent_char_shape(d: &XmlDoc, p: usize) -> Option<String> {
+    let mut fallback = None;
+    for &run in &d.el(p).children {
+        let Some(id) = d
+            .el(run)
+            .attr_value("charPrIDRef")
+            .filter(|_| hp(d.el(run), "run"))
+        else {
+            continue;
+        };
+        for &t in d.el(run).children.iter().filter(|&&t| hp(d.el(t), "t")) {
+            let tab = d.el(t).children.iter().any(|&c| hp(d.el(c), "tab"));
+            if tab || crate::cell_resize::text_visible(d, t) {
+                return Some(id.to_string());
+            }
+        }
+        fallback.get_or_insert_with(|| id.to_string());
+    }
+    fallback
+}
+
+/// Expected bytes of a paragraph next to `p` formatted like paragraph `from` of
+/// `source`: `p`'s start tag with both references set, one bare run and at most
+/// one text element, all under `p`'s own prefix.
+fn lent(
+    d: &XmlDoc,
+    header: Option<&XmlDoc>,
+    p: usize,
+    (source, from): (&XmlDoc, usize),
+    text: &str,
+    shape: Option<&str>,
+) -> Result<Vec<u8>> {
+    if !hp(source.el(from), "p") {
+        return Err(fail("format source is not a paragraph"));
+    }
+    let el = d.el(p);
+    if el.end.is_none() {
+        return Err(unsupported("target paragraph is self-closing"));
+    }
+    let need = |v: Option<String>| v.ok_or_else(|| unsupported("format source lacks a reference"));
+    let own = |name: &str| source.el(from).attr_value(name).map(str::to_string);
+    let para = need(shape.map(str::to_string).or_else(|| own("paraPrIDRef")))?;
+    let style = need(own("styleIDRef"))?;
+    let char_shape = need(lent_char_shape(source, from))?;
+
+    let opened = retagged(d, p, Some(&para), Some(&style))?;
+    let mut tag = String::from_utf8(opened).map_err(|_| fail("start tag is not UTF-8"))?;
+    // References the target does not carry go at the end of its tag.
+    tag.truncate(tag.len() - 1);
+    for (name, id) in [("paraPrIDRef", &para), ("styleIDRef", &style)] {
+        if el.attr(name).is_none() {
+            tag += &format!(" {name}=\"{}\"", hae_xml::escape_attr(id));
+        }
+    }
+    let prefix = el
+        .qname
+        .find(':')
+        .map_or("", |colon| &el.qname[..colon + 1]);
+    tag += &format!(
+        "><{prefix}run charPrIDRef=\"{}\"",
+        hae_xml::escape_attr(&char_shape)
+    );
+    if text.is_empty() {
+        tag += "/>";
+    } else {
+        let plan = crate::text::tab_plan_at(source, header, from, 0, text)?;
+        let t = format!("{prefix}t");
+        tag += &format!(
+            "><{t}>{}</{t}></{prefix}run>",
+            mixed(&t, text, plan.as_ref())?
+        );
+    }
+    tag += &format!("</{}>", el.qname);
+    Ok(tag.into_bytes())
 }
 
 fn check_text(text: &str) -> Result<()> {
@@ -272,6 +361,7 @@ pub(crate) fn check(
     d: &XmlDoc,
     header: Option<&XmlDoc>,
     target: usize,
+    lender: Option<(&XmlDoc, usize)>,
     op: &crate::VerifyOperation,
     info: &hae_package::PackageInfo,
     limits: &hae_diag::Limits,
@@ -321,8 +411,13 @@ pub(crate) fn check(
                     "inserting before the paragraph that owns the section properties",
                 ));
             }
-            let shape = crate::format::created_shape(state, info, d, target, limits)?;
-            let blob = blank(d, header, target, text, shape.as_deref())?;
+            let blob = if let Some((source, from)) = lender {
+                let shape = crate::format::created_shape(state, info, source, from, true, limits)?;
+                lent(d, header, target, (source, from), text, shape.as_deref())?
+            } else {
+                let shape = crate::format::created_shape(state, info, d, target, false, limits)?;
+                blank(d, header, target, text, shape.as_deref())?
+            };
             let mut repeated = Vec::with_capacity(blob.len() * count);
             for _ in 0..count {
                 repeated.extend_from_slice(&blob);

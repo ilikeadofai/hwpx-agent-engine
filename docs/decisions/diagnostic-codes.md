@@ -206,6 +206,7 @@ batch 롤백 뒤 현재 문서에서 재조회한다. 코드는 추가하지 않
 | `INVALID_ARGUMENT` | `paragraph_count_out_of_range` | 삭제 구간이 그 컨테이너의 문단 열을 넘어감 |
 | `UNSUPPORTED` | `paragraph_scope_unsupported` | 대상 문단의 컨테이너가 구역 루트도 표 셀 `hp:subList`도 아님(각주·미주·글상자 등) |
 | `UNSUPPORTED` | `paragraph_template_unsupported` | `paragraph.insert` 대상에 첫 `hp:run` 또는 그 `charPrIDRef`가 없음 |
+| `UNSUPPORTED` | `format_source_unsupported` | `paragraph.insert`의 `formatFrom` 문단에 `paraPrIDRef`·`styleIDRef`나 `charPrIDRef`가 있는 run이 없음, 또는 그 문단 모양의 `pageBreakBefore`를 끈 모양을 만들 수 없음(`itemCnt` 불일치 등) |
 | `UNSUPPORTED` | `paragraph_before_section_property` | `position: "before"` 대상 문단이 `hp:secPr`를 담음 |
 | `UNSUPPORTED` | `paragraph_delete_not_contiguous` | 삭제 구간에 문단이 아닌 형제 요소가 끼어 있음. `detail.element` |
 | `UNSUPPORTED` | `paragraph_holds_table` | 삭제할 문단이 표(`hp:tbl`)를 담음. `detail.element` |
@@ -223,6 +224,19 @@ batch 롤백 뒤 현재 문서에서 재조회한다. 코드는 추가하지 않
 - `document.create`가 만드는 문서에는 `Preview/PrvText.txt`가 없으므로 `stale.prvText`가 생기지 않습니다.
 - 응답 필드(코드 아님): `paragraph[]`(`{command, entry, position, count, created[], removed[]}`),
   `document.create`의 `{path, sha256, bytes, entries, paragraphCount, title}`.
+
+## 문단 여백·들여쓰기·간격(`paragraph.format`)
+
+새 `Code` enum은 추가하지 않습니다.
+
+| 코드 | reason | 조건 |
+|---|---|---|
+| `INVALID_ARGUMENT` | `margin_out_of_range` | 여백·간격이 `0..=200000` 밖, 또는 `indent`가 `-200000..=200000` 밖 |
+| `INVALID_ARGUMENT` | `margin_not_representable` | 절반 값을 함께 저장하는 문단 모양에 홀수를 요청함 |
+| `UNSUPPORTED` | `paraPr_shape` | `hh:margin`이나 요청한 항목이 없음, `hp:switch` 안 여백에 같은 항목이 되풀이됨, 단위가 `HWPUNIT`이 아님, 또는 `HwpUnitChar` 가지와 `hp:default` 가지가 1:2 관계가 아님 |
+
+근거: `tests/fixtures/`의 `.hwpx`에서 두 가지를 모두 가진 문단 모양 737개의 다섯 항목이 전부 정확히
+1:2였고(0이 아닌 쌍 1,359개), 고정 줄간격 값도 같은 비율이었다.
 
 ## 0.4 표 스타일 자원(`table.insert` 선택 필드·`cell.setFormat`)
 

@@ -187,6 +187,7 @@ fn insert_op(
         position: position.into(),
         text: text.map(str::to_string),
         count,
+        format_from: None,
     }
 }
 

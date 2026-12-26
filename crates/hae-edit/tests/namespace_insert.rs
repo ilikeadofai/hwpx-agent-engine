@@ -105,6 +105,7 @@ fn insert_after(target: &str, text: &str) -> EditOp {
         position: "after".into(),
         text: Some(text.into()),
         count: None,
+        format_from: None,
     }
 }
 
