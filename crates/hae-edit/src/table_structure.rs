@@ -363,7 +363,8 @@ fn is_header(d: &XmlDoc, g: &Layout, row: usize) -> bool {
 /// Rewrite the row span of a vertically merged cell that gains `add` or loses
 /// `sub` HWPUNIT of rows. Its stored height follows only when it covers the
 /// rows the cell spans; many real files store the last row's height instead,
-/// and that value stays as it is.
+/// and that value stays as it is. A cell left with one row takes that row's
+/// height, so it cannot carry the height of a deleted one.
 fn set_cell_rows(
     d: &XmlDoc,
     g: &Layout,
@@ -384,12 +385,38 @@ fn set_cell_rows(
         .filter_map(|r| g.row_heights[r])
         .map(u64::from)
         .sum();
-    if own >= spanned && own > sub {
+    let single = (span == 1).then(|| g.row_heights[c.row]).flatten();
+    if let Some(height) = single {
+        put(d, c.sz, "height", height, &mut plan.cuts)?;
+    } else if own >= spanned && own > sub {
         let height = size_value(c.h, add, sub)?;
         put(d, c.sz, "height", height, &mut plan.cuts)?;
     }
     plan.respanned.push((c.el, span));
     Ok(())
+}
+
+/// Table height once `range` is deleted. Hancom stores only part of a table
+/// that spans pages; such a height never included the deleted rows, so it is
+/// kept, or lowered to the remaining rows when these are all known and less.
+fn height_without(stored: u32, g: &Layout, range: &std::ops::Range<usize>) -> Result<u32> {
+    let sum = |deleted: bool| -> u64 {
+        let rows = (0..g.rows).filter(|r| range.contains(r) == deleted);
+        rows.filter_map(|r| g.row_heights[r]).map(u64::from).sum()
+    };
+    let (gone, left) = (sum(true), sum(false));
+    let own = u64::from(stored);
+    if own >= gone + left && own > gone {
+        return size_value(stored, 0, gone);
+    }
+    // A row of height 0 is sized by its text, so the sum would be too low.
+    let known = (0..g.rows)
+        .filter(|r| !range.contains(r))
+        .all(|r| g.row_heights[r].is_some_and(|h| h > 0));
+    if known && left < own {
+        return size_value(0, left, 0);
+    }
+    Ok(stored)
 }
 
 fn insert_rows(d: &XmlDoc, g: &Layout, index: usize, count: usize) -> Result<Plan> {
@@ -417,12 +444,10 @@ fn insert_rows(d: &XmlDoc, g: &Layout, index: usize, count: usize) -> Result<Pla
         .into_iter()
         .flatten()
         .collect();
-    let pick = |rows: &[usize]| {
-        let ordinary = rows.iter().find(|&&t| !is_header(d, g, t));
-        ordinary.or(rows.first()).copied()
-    };
+    let ordinary = |rows: &[usize]| rows.iter().copied().find(|&t| !is_header(d, g, t));
     // A row without vertical merges comes first; else a row with a height of
-    // its own, whose merged neighbours contribute one single-row cell each.
+    // its own, whose merged neighbours contribute one single-row cell each. A
+    // title row is copied only when neither neighbour is an ordinary row.
     let simple: Vec<usize> = near
         .iter()
         .copied()
@@ -433,12 +458,16 @@ fn insert_rows(d: &XmlDoc, g: &Layout, index: usize, count: usize) -> Result<Pla
         .copied()
         .filter(|&t| g.row_heights[t].is_some())
         .collect();
-    let template = pick(&simple).or_else(|| pick(&measured)).ok_or_else(|| {
-        unsupported(
-            "no_simple_template_line",
-            "every cell of the neighbouring rows is merged vertically, so there is no row to copy",
-        )
-    })?;
+    let template = ordinary(&simple)
+        .or_else(|| ordinary(&measured))
+        .or_else(|| simple.first().copied())
+        .or_else(|| measured.first().copied())
+        .ok_or_else(|| {
+            unsupported(
+                "no_simple_template_line",
+                "every cell of the neighbouring rows is merged vertically, so there is no row to copy",
+            )
+        })?;
     let height = g.row_heights[template].ok_or_else(|| shape("template row has no height"))?;
     let mut sources: Vec<&Cell> = g
         .cells
@@ -610,7 +639,9 @@ fn delete_rows(d: &XmlDoc, g: &Layout, index: usize, count: usize) -> Result<Pla
     if !blocking.is_empty() {
         return Err(merged_error(
             "merged_cell_blocks_delete",
-            "a merged cell starts in the rows to delete and continues below them",
+            "a merged cell starts in the rows to delete and continues below them; delete all \
+             of its rows, or split it first (cell.split leaves its text in the top row, so \
+             write that text again after deleting the row)",
             blocking,
             &g.ids,
         ));
@@ -647,8 +678,7 @@ fn delete_rows(d: &XmlDoc, g: &Layout, index: usize, count: usize) -> Result<Pla
         }
     }
     put(d, g.table, "rowCnt", g.rows - count, &mut plan.cuts)?;
-    let removed: u64 = heights.iter().sum();
-    let height = size_value(number(d, g.sz, "height")?, 0, removed)?;
+    let height = height_without(number(d, g.sz, "height")?, g, &range)?;
     put(d, g.sz, "height", height, &mut plan.cuts)?;
     let mut shift = 0;
     plan.children = (0..d.el(g.table).children.len())

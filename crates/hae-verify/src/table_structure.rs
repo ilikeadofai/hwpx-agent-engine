@@ -341,7 +341,8 @@ fn checked(base: u32, plus: u64, minus: u64) -> Result<u32> {
 
 /// New row span of a merged cell whose rows were added to or removed. The
 /// stored height moves along if it accounts for the spanned rows, else it is
-/// unrelated to them and must be left alone.
+/// unrelated to them and must be left alone. When one row is left, the cell is
+/// as high as the other single cells of that row.
 fn resize_rows(
     d: &XmlDoc,
     g: &Grid,
@@ -352,6 +353,9 @@ fn resize_rows(
     cuts: &mut Vec<Splice>,
 ) -> Result<()> {
     set(d, one(d, c.el, "cellSpan")?, "rowSpan", span, cuts)?;
+    if let (1, Some(row)) = (span, g.row_height(c.row)) {
+        return set(d, one(d, c.el, "cellSz")?, "height", row, cuts);
+    }
     let mut accounted = 0u64;
     for r in c.row..c.row + c.rs {
         accounted += u64::from(g.row_height(r).unwrap_or(0));
@@ -362,6 +366,30 @@ fn resize_rows(
     }
     let height = checked(c.h, plus, minus)?;
     set(d, one(d, c.el, "cellSz")?, "height", height, cuts)
+}
+
+/// Stored table height after losing rows `from..to`: less those rows if it
+/// accounted for all rows; otherwise untouched, except that it may not exceed
+/// remaining rows that all state a height.
+fn shorter_table(g: &Grid, stored: u32, from: usize, to: usize) -> Result<u32> {
+    let (mut lost, mut kept, mut stated) = (0u64, 0u64, true);
+    for r in 0..g.nr {
+        let h = g.row_height(r).unwrap_or(0);
+        if r >= from && r < to {
+            lost += u64::from(h);
+        } else {
+            kept += u64::from(h);
+            stated &= h != 0;
+        }
+    }
+    let total = u64::from(stored);
+    if total >= lost + kept && total > lost {
+        return checked(stored, 0, lost);
+    }
+    if stated {
+        return checked(0, total.min(kept), 0);
+    }
+    Ok(stored)
 }
 
 pub(crate) fn check(
@@ -435,17 +463,14 @@ pub(crate) fn check(
                 .any(|c| d.el(c.el).attr_value("header").is_some_and(|v| v != "0"))
         };
         let template = if rows {
-            let choose = |from: &[usize]| {
-                from.iter()
-                    .copied()
-                    .find(|&t| !header(t))
-                    .or(from.first().copied())
-            };
             // Without a merge-free neighbour, one with a height of its own.
             let own_height: Vec<usize> = (index.saturating_sub(1)..lines.min(index + 1))
                 .filter(|&t| g.row_height(t).is_some())
                 .collect();
-            choose(&neighbours).or(choose(&own_height))
+            // Ordinary rows before title rows, merge-free before merged.
+            let ranked: Vec<usize> = neighbours.iter().chain(&own_height).copied().collect();
+            let ordinary = ranked.iter().copied().find(|&t| !header(t));
+            ordinary.or(ranked.first().copied())
         } else {
             neighbours.first().copied()
         }
@@ -597,7 +622,7 @@ pub(crate) fn check(
                 d,
                 g.size,
                 "height",
-                checked(num(d, g.size, "height")?, 0, gone)?,
+                shorter_table(&g, num(d, g.size, "height")?, index, end)?,
                 &mut cuts,
             )?;
             let removed: Vec<usize> = (index..end).map(|r| g.trs[r].1).collect();

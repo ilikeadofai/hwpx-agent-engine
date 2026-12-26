@@ -556,6 +556,149 @@ fn work_plan_gets_a_new_section() {
     assert!(!all.iter().any(|l| l.starts_with("    ※")));
 }
 
+/// `(row, col, rowSpan, stored height)` of a cell.
+type CellHeight = (usize, usize, u32, u32);
+
+/// Stored height of the `table`-th table of a section, and of its cells.
+fn heights(doc: &Document, section: &str, table: usize) -> (u32, Vec<CellHeight>) {
+    let xml = &doc.xml[section];
+    let num =
+        |el: usize, name: &str| -> u32 { xml.el(el).attr_value(name).unwrap().parse().unwrap() };
+    let child = |el: usize, name: &str| {
+        let mut found = xml.el(el).children.iter().copied();
+        found.find(|&c| xml.el(c).local == name).unwrap()
+    };
+    let tables: Vec<usize> = (xml.iter())
+        .filter(|(_, e)| e.local == "tbl")
+        .map(|(i, _)| i)
+        .collect();
+    let t = tables[table];
+    let cells = xml.descendants(t).filter(|&i| xml.el(i).local == "tc");
+    let cells = cells.map(|c| {
+        let (a, s) = (child(c, "cellAddr"), child(c, "cellSpan"));
+        (
+            num(a, "rowAddr") as usize,
+            num(a, "colAddr") as usize,
+            num(s, "rowSpan"),
+            num(child(c, "cellSz"), "height"),
+        )
+    });
+    (num(child(t, "sz"), "height"), cells.collect())
+}
+
+/// 업무계획: the half-year schedule spans pages, so its stored height (14134)
+/// is far below the sum of its rows (75443). Whole groups, rows inside a group
+/// and most of the table can go; a new first item looks like the items.
+#[test]
+fn work_plan_schedule_groups_are_deleted_and_extended() {
+    let mut f = Form::open("gyehoek-reference");
+    let tables = f.all(json!({"kind":"table"}));
+    let at = tables.iter().position(|t| t["rows"] == 26).unwrap();
+    let schedule = id(&tables[at]);
+    let source = Document::open(f.source.clone(), &Limits::default()).unwrap();
+    let (stored, cells) = heights(&source, SECTION, at);
+    assert_eq!(stored, 14134);
+    let label =
+        |cells: &[CellHeight], row: usize| *cells.iter().find(|c| (c.0, c.1) == (row, 0)).unwrap();
+    let edit = |f: &mut Form, steps: &[(usize, usize)]| {
+        for (index, count) in steps {
+            f.ok(
+                "table.deleteRow",
+                json!({"target":schedule,"index":index,"count":count}),
+            );
+        }
+        let path = f.root.join(format!("step{}.hwpx", f.version));
+        f.read("document.export", json!({"path":path}));
+        let doc = Document::open(fs::read(&path).unwrap(), &Limits::default()).unwrap();
+        for _ in steps {
+            f.ok("history.undo", json!({}));
+        }
+        f.undo_units = 0;
+        heights(&doc, SECTION, at)
+    };
+    // Whole groups, one after another: the stored height never covered them.
+    let (height, now) = edit(&mut f, &[(1, 10)]);
+    assert_eq!((height, label(&now, 1)), (stored, (1, 0, 4, 11660)));
+    let (height, now) = edit(&mut f, &[(15, 9), (1, 10)]);
+    assert_eq!((height, label(&now, 5)), (stored, (5, 0, 2, 6394)));
+    // Rows inside a group: its label loses exactly those rows.
+    let (height, now) = edit(&mut f, &[(2, 5)]);
+    let gone: u32 = (cells.iter())
+        .filter(|c| (2..7).contains(&c.0) && c.1 == 1)
+        .map(|c| c.3)
+        .sum();
+    assert_eq!((height, label(&now, 1)), (stored, (1, 0, 5, 29309 - gone)));
+    // Once the remaining rows are lower than the stored height, they set it.
+    let (height, now) = edit(&mut f, &[(1, 23)]);
+    assert_eq!(height, 2270 + 2898 + 3496);
+    assert_eq!(label(&now, 1), (1, 0, 2, 6394));
+
+    // Under the title row the item row is copied, not the title.
+    f.ok("table.insertRow", json!({"target":schedule,"index":1}));
+    let item = f.cell(&schedule, 1, 1);
+    f.ok(
+        "cell.setText",
+        json!({"target":id(&item),"text":" 신규 과제"}),
+    );
+    f.ok(
+        "table.deleteRow",
+        json!({"target":schedule,"index":2,"count":10}),
+    );
+    let doc = f.finish(&[SECTION]);
+    let xml = part(&doc, SECTION);
+    let look = |marker: &str| {
+        let text = xml.find(marker).unwrap();
+        let cell = &xml[xml[..text].rfind("<hp:tc ").unwrap()..text];
+        let value = |name: &str| {
+            let rest = &cell[cell.rfind(name).unwrap() + name.len()..];
+            rest[..rest.find('"').unwrap()].to_string()
+        };
+        (value("borderFillIDRef=\""), value("charPrIDRef=\""))
+    };
+    let title = |s: &(String, String)| ["27", "28", "29"].contains(&s.0.as_str());
+    assert!(!title(&look("신규 과제")), "{:?}", look("신규 과제"));
+    assert_ne!(look("신규 과제").1, "140");
+    let (height, now) = heights(&doc, SECTION, at);
+    assert_eq!(height, stored + 2898);
+    assert_eq!(label(&now, 1), (1, 0, 1, 2898));
+}
+
+/// 업무계획: deleting the first row of a group takes the label with it, and
+/// the refusal says so; the label is written again after the merge.
+#[test]
+fn first_row_of_a_group_goes_after_a_split() {
+    let mut f = Form::open("gyehoek-reference");
+    let tables = f.all(json!({"kind":"table"}));
+    let schedule = id(tables.iter().find(|t| t["rows"] == 26).unwrap());
+    let label = f.cell(&schedule, 1, 0);
+    let words: Vec<String> = f
+        .all(json!({"ancestor":id(&label),"kind":"paragraph"}))
+        .iter()
+        .map(|p| text(p).to_string())
+        .collect();
+    assert_eq!(words.len(), 2);
+    let r = f.send("table.deleteRow", json!({"target":schedule,"index":1}));
+    let d = &r.diagnostics[0];
+    assert_eq!(d.reason.as_deref(), Some("merged_cell_blocks_delete"));
+    assert!(d.message.contains("top row"), "{}", d.message);
+    f.ok("cell.split", json!({"target":id(&label)}));
+    f.ok("table.deleteRow", json!({"target":schedule,"index":1}));
+    f.ok(
+        "cell.merge",
+        json!({"target":schedule,"row":1,"col":0,"rowSpan":9,"colSpan":1}),
+    );
+    let label = f.cell(&schedule, 1, 0);
+    let left = f.all(json!({"ancestor":id(&label),"kind":"paragraph"}));
+    assert!(left.iter().all(|p| text(p).trim().is_empty()));
+    f.ok(
+        "cell.setText",
+        json!({"target":id(&label),"paragraphs":words,"allowParagraphCountChange":true}),
+    );
+    let doc = f.finish(&[SECTION]);
+    let all = lines(&doc);
+    assert!(words.iter().all(|w| all.contains(w)));
+}
+
 /// 연구학교 계획서, 26 sections: rename the school, add a subsection and change
 /// the schedule table, whose every row lies in a vertical merge.
 #[test]
@@ -655,7 +798,28 @@ fn research_plan_schedule_gains_and_loses_rows() {
     touched.extend(named.iter().map(String::as_str));
     touched.sort_unstable();
     touched.dedup();
+    // A label that covered two rows and stored the second one's height takes
+    // the first one's when the second goes.
+    let goals = tables.iter().find(|t| t["rows"] == 4).unwrap();
+    f.ok("table.deleteRow", json!({"target":id(goals),"index":1}));
+    let part_of = |doc: &Document, rows: &str| {
+        let mut parts = doc.info.sections.iter();
+        let found = parts.find(|s| part(doc, s).contains(&format!("rowCnt=\"{rows}\"")));
+        found.unwrap().clone()
+    };
+    let source = Document::open(f.source.clone(), &Limits::default()).unwrap();
+    let (schedule_part, goals_part) = (part_of(&source, "20"), part_of(&source, "4"));
+    touched.push(&goals_part);
     let doc = f.finish(&touched);
+    let (height, cells) = heights(&doc, &goals_part, 0);
+    assert_eq!(height, 15389 - 1240);
+    let first: Vec<CellHeight> = cells.into_iter().filter(|c| c.0 == 0).collect();
+    assert!(first.iter().all(|c| (c.2, c.3) == (1, 1120)), "{first:?}");
+    // 49936, two rows of 2505 more and three less. The first stage's label
+    // stored one row's height and keeps it while it covers several.
+    let (height, cells) = heights(&doc, &schedule_part, 0);
+    assert_eq!(height, 49936 - 2505);
+    assert!(cells.contains(&(2, 0, 3, 2505)), "{cells:?}");
     let all = lines(&doc);
     assert!(all.contains(&"연구 윤리\t6".to_string()));
     assert!(all.contains(&"예산 편성".to_string()));

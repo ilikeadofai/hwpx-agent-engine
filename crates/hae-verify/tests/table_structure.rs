@@ -43,7 +43,16 @@ struct Build {
 }
 impl Build {
     fn new() -> Self {
-        let archive = Archive::open(SOURCE.to_vec(), &Limits::default()).unwrap();
+        Self::open(SOURCE.to_vec())
+    }
+    /// The fixture with some attributes changed, as a source of its own.
+    fn edited(edit: impl FnOnce(&mut Build)) -> Self {
+        let mut b = Self::new();
+        edit(&mut b);
+        Self::open(b.candidate().0)
+    }
+    fn open(source: Vec<u8>) -> Self {
+        let archive = Archive::open(source, &Limits::default()).unwrap();
         let state = PackageState::from_archive(&archive);
         let d = parse(state.get(SECTION).unwrap());
         Self {
@@ -272,6 +281,134 @@ fn a_merged_cell_grows_and_shrinks_only_by_the_requested_rows() {
         let b = shrink_merge(span, height);
         reject(&b, delete(&b), why);
     }
+}
+
+/// TALL (rows 2-3 of table 1) storing `height`, and the table `total`.
+fn stored(height: u32, total: u32) -> Build {
+    Build::edited(|b| {
+        let tall = b.tcs(1, 2)[0];
+        let z = kids(&b.d, tall, "cellSz")[0];
+        b.attr(z, "height", height);
+        b.size(1, "height", total);
+    })
+}
+
+/// Many files store only the last row's height on a merged cell. Such a value
+/// says nothing about the rows, so a span above one changes alone.
+#[test]
+fn a_height_that_does_not_cover_the_merged_rows_stays() {
+    let grown = |height: Option<u32>| {
+        let mut b = stored(2400, 9600);
+        let at = b.d.el(b.tr(1, 3)).outer().start;
+        let row: String = (1..3).map(|c| blank_tc(3, c, 14000, 2400, 3, 0)).collect();
+        b.insert(at, format!("<hp:tr>{row}</hp:tr>"));
+        for tc in b.tcs(1, 3) {
+            b.addr(tc, "rowAddr", 4);
+        }
+        let tall = b.tcs(1, 2)[0];
+        let s = kids(&b.d, tall, "cellSpan")[0];
+        b.attr(s, "rowSpan", 3);
+        if let Some(height) = height {
+            let z = kids(&b.d, tall, "cellSz")[0];
+            b.attr(z, "height", height);
+        }
+        b.table_attr(1, "rowCnt", 5);
+        b.size(1, "height", 12000);
+        b.clear_caches(1);
+        b
+    };
+    let op = |b: &Build| b.op("table.insertRow", 1, 3, 1);
+    let b = grown(None);
+    b.verify(&[op(&b)]).unwrap();
+    for height in [4800, 7200] {
+        let b = grown(Some(height));
+        reject(&b, op(&b), "height changed with the span");
+    }
+}
+
+/// Delete row 3 of table 1; TALL becomes a single cell of row 2.
+fn shrunk(mut b: Build, tall_height: u32, total: Option<u32>) -> Build {
+    b.cut(b.d.el(b.tr(1, 3)).outer());
+    let tall = b.tcs(1, 2)[0];
+    let (s, z) = (
+        kids(&b.d, tall, "cellSpan")[0],
+        kids(&b.d, tall, "cellSz")[0],
+    );
+    b.attr(s, "rowSpan", 1);
+    b.attr(z, "height", tall_height);
+    b.table_attr(1, "rowCnt", 3);
+    if let Some(total) = total {
+        b.size(1, "height", total);
+    }
+    b.clear_caches(1);
+    b
+}
+
+#[test]
+fn a_merge_reduced_to_one_row_takes_that_rows_height() {
+    let op = |b: &Build| b.op("table.deleteRow", 1, 3, 1);
+    // Below, at and above the height of the two rows.
+    for before in [1000, 3100, 5000] {
+        let b = shrunk(stored(before, 9600), 2400, Some(7200));
+        b.verify(&[op(&b)]).unwrap();
+        for wrong in [before, before.abs_diff(2400)] {
+            let b = shrunk(stored(before, 9600), wrong, Some(7200));
+            reject(&b, op(&b), "not the row's height");
+        }
+    }
+}
+
+/// A table that spans pages may store less than its rows add up to.
+#[test]
+fn a_table_height_below_its_rows_is_not_reduced_by_them() {
+    let op = |b: &Build| b.op("table.deleteRow", 1, 3, 1);
+    // Still below the remaining rows (7200): unchanged.
+    let b = shrunk(stored(4800, 3000), 2400, None);
+    b.verify(&[op(&b)]).unwrap();
+    for wrong in [600, 7200] {
+        let b = shrunk(stored(4800, 3000), 2400, Some(wrong));
+        reject(&b, op(&b), "partial height changed");
+    }
+    // Above them: the remaining rows are the height.
+    let b = shrunk(stored(4800, 8000), 2400, Some(7200));
+    b.verify(&[op(&b)]).unwrap();
+    let b = shrunk(stored(4800, 8000), 2400, None);
+    reject(&b, op(&b), "higher than the remaining rows");
+    let b = shrunk(stored(4800, 8000), 2400, Some(5600));
+    reject(&b, op(&b), "full row subtracted");
+}
+
+/// Row 1 of table 1 is made a title row; row 2 starts TALL. The new row below
+/// the title copies the item row, not the title.
+#[test]
+fn a_row_under_a_title_copies_the_merged_item_row() {
+    let candidate = |border: u32| {
+        let mut b = Build::edited(|b| {
+            for tc in b.tcs(1, 1) {
+                b.attr(tc, "header", 1);
+                b.attr(tc, "borderFillIDRef", 4);
+            }
+        });
+        let at = b.d.el(b.tr(1, 2)).outer().start;
+        let row: String = (0..3)
+            .map(|c| blank_tc(2, c, 14000, 2400, border, 0))
+            .collect();
+        b.insert(at, format!("<hp:tr>{row}</hp:tr>"));
+        for r in 2..4 {
+            for tc in b.tcs(1, r) {
+                b.addr(tc, "rowAddr", r + 1);
+            }
+        }
+        b.table_attr(1, "rowCnt", 5);
+        b.size(1, "height", 12000);
+        b.clear_caches(1);
+        b
+    };
+    let op = |b: &Build| b.op("table.insertRow", 1, 2, 1);
+    let b = candidate(3);
+    b.verify(&[op(&b)]).unwrap();
+    let b = candidate(4);
+    reject(&b, op(&b), "title row copied");
 }
 
 fn insert_row_op(b: &Build) -> VerifyOperation {
