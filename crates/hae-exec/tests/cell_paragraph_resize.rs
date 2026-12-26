@@ -440,7 +440,7 @@ fn raw_zip_xml_independent_oracle_accepts_the_export() {
 
 #[test]
 fn schema_adds_fields_without_changing_the_global_command_count() {
-    assert_eq!(command_list().len(), 67);
+    assert_eq!(command_list().len(), 69);
     let d = command_describe("cell.setText").unwrap();
     let p = &d.input_schema["properties"];
     assert_eq!(p["allowParagraphCountChange"]["type"], "boolean");

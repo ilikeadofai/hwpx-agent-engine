@@ -634,6 +634,33 @@ pub struct CellSetSizeParams {
     pub width: Option<u32>,
     pub height: Option<u32>,
 }
+/// What `cell.merge` does with the content of the cells it absorbs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum MergeContentParam {
+    #[default]
+    Refuse,
+    Append,
+    Discard,
+}
+/// `row`/`col` is the 0-based address of the area's top-left cell in the table
+/// `target`; `rowSpan`/`colSpan` is its extent in rows and columns.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CellMergeParams {
+    pub target: String,
+    pub row: usize,
+    pub col: usize,
+    pub row_span: usize,
+    pub col_span: usize,
+    #[serde(default)]
+    pub content: MergeContentParam,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CellSplitParams {
+    pub target: String,
+}
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum BorderFillId {
@@ -1075,7 +1102,7 @@ pub struct MutationResultShape {
 }
 
 /// Result of `command.batch`. Per-step reports (`paragraph`, `objects`,
-/// `structure`, `replaceAll`, `formFill`) are added when a step has one.
+/// `structure`, `cellSpans`, `replaceAll`, `formFill`) are added when a step has one.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CommandBatchResultShape {
@@ -1144,6 +1171,23 @@ pub struct TableStructureResultShape {
     /// `columnsBefore/After`, `created` [{nodeId, kind, row, col}], `removed`
     /// [nodeId], `shifted` [nodeId of surviving cells whose address moved].
     pub structure: Vec<Value>,
+}
+
+/// Result of `cell.merge`/`cell.split` (batch results carry the same objects
+/// per step in `cellSpans`). In `dryRun` the created `nodeId`s are null because
+/// the candidate is discarded.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CellSpanResultShape {
+    pub outcome: String,
+    pub before_version: u64,
+    pub after_version: u64,
+    pub changed_ids: Vec<String>,
+    pub history_evicted: bool,
+    /// Per step: `command`, `table`, `cell` (the surviving top-left cell),
+    /// `row`, `col`, `rowSpan`, `colSpan`, `created` [{nodeId, kind, row, col}],
+    /// `removed` [nodeId] and `moved` [nodeId of paragraphs carried into `cell`].
+    pub cell_spans: Vec<Value>,
 }
 
 /// Result of `paragraph.insert`/`paragraph.delete` (batch results carry the
@@ -1450,6 +1494,8 @@ pub enum ParsedCommand {
     TableSetRowHeights(TableSetRowHeightsParams),
     CellSetFormat(CellSetFormatParams),
     CellSetSize(CellSetSizeParams),
+    CellMerge(CellMergeParams),
+    CellSplit(CellSplitParams),
     TableInsertRow(TableInsertRowParams),
     TableDeleteRow(TableDeleteRowParams),
     TableInsertColumn(TableInsertColumnParams),
@@ -1806,6 +1852,32 @@ fn schema_json<T: JsonSchema>() -> Value {
                 serde_json::json!({"type":"integer","minimum":1,"maximum":2147483647});
         }
     }
+    if schema["title"] == "CellMergeParams" {
+        for (key, minimum, maximum, description) in [
+            (
+                "row",
+                0,
+                1023,
+                "0-based row address of the area's top-left cell",
+            ),
+            (
+                "col",
+                0,
+                1023,
+                "0-based column address of the area's top-left cell",
+            ),
+            ("rowSpan", 1, 1024, "Rows the merged cell covers"),
+            ("colSpan", 1, 1024, "Columns the merged cell covers"),
+        ] {
+            schema["properties"][key] = serde_json::json!({
+                "type":"integer","minimum":minimum,"maximum":maximum,"description":description
+            });
+        }
+        schema["properties"]["content"] = serde_json::json!({
+            "type":"string","enum":["refuse","append","discard"],"default":"refuse",
+            "description":"Content of the absorbed cells: refuse (default) refuses the merge when there is any; append carries those paragraphs behind the top-left cell's own; discard deletes it."
+        });
+    }
     if schema["title"] == "FormFillParams" {
         schema["properties"]["values"] = serde_json::json!({
             "type":"object","additionalProperties":{"type":"string"},"minProperties":1
@@ -1873,6 +1945,8 @@ mod schema_tests {
             ("table_set_row_heights", [false, true, false, false]),
             ("cell_set_format", [false, true, false, false]),
             ("cell_set_size", [false, true, false, false]),
+            ("cell_merge", [false, true, false, false]),
+            ("cell_split", [false, true, false, false]),
             ("table_insert_row", [false, true, false, false]),
             ("table_delete_row", [false, true, false, false]),
             ("table_insert_column", [false, true, false, false]),
@@ -2213,6 +2287,18 @@ define_commands! {
         summary: "Resize a nonmerged cell by changing its whole column/row tracks and table total; report affected cells; merged anchors explicitly unsupported", category: Mutation,
         mutates: true, doc: true, ver: true, seq: true, dry: true, hist: true,
         stage1: true, reason: None, params: CellSetSizeParams, output: MutationResultShape,
+    },
+    CellMerge {
+        name: "cell.merge", cli: "cell-merge", mcp: "cell_merge",
+        summary: "Merge the `rowSpan` x `colSpan` area of table `target` whose top-left cell has the 0-based address `row`,`col` into one cell; the top-left cell keeps its nodeId, attributes, borders and margins; the area must cover whole cells; content of the other cells is refused by default, kept with content=append, deleted only with content=discard; refuses an area that would leave a row or column in which no cell starts", category: Mutation,
+        mutates: true, doc: true, ver: true, seq: true, dry: true, hist: true,
+        stage1: true, reason: None, params: CellMergeParams, output: CellSpanResultShape,
+    },
+    CellSplit {
+        name: "cell.split", cli: "cell-split", mcp: "cell_split",
+        summary: "Undo a merge: turn merged cell `target` into rowSpan x colSpan single cells; the top-left one keeps the content and nodeId, the new empty cells copy its attributes, borders and margins; sizes come from the table's own columns and rows; refuses a cell that is not merged", category: Mutation,
+        mutates: true, doc: true, ver: true, seq: true, dry: true, hist: true,
+        stage1: true, reason: None, params: CellSplitParams, output: CellSpanResultShape,
     },
     TableInsertRow {
         name: "table.insertRow", cli: "table-insert-row", mcp: "table_insert_row",

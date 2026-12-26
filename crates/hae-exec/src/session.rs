@@ -3,20 +3,21 @@
 
 use crate::registry::FieldSetTextParams;
 use crate::registry::{
-    command_describe, command_list, BatchStepParam, BookmarkListParams, CellSetFormatParams,
-    CellSetSizeParams, CellSetTextParams, CommandBatchParams, CommandDescriptor,
-    DocumentCreateParams, DocumentDiffParams, DocumentExportParams, DocumentExportTextParams,
-    DocumentOpenParams, DocumentPreviewParams, EquationInsertParams, EquationMeasureParams,
-    EquationSetPropertiesParams, EquationSetScriptParams, ExportTextFormat, FormFillParams,
-    HeaderSetTextParams, Hwp5FileHeaderShape, Hwp5InspectParams, Hwp5InspectResultShape,
-    Hwp5ParagraphShape, Hwp5SectionShape, ImageFitParams, ImageInsertParams, ImageReplaceParams,
-    LineSpacingParam, LinkListParams, MemoListParams, ParagraphDeleteParams, ParagraphFormatParams,
-    ParagraphInsertParams, ParagraphSetStyleParams, ParsedCommand, ProjectSaveParams,
-    SectionSetPageNumberingParams, SectionSetPageParams, SectionSetVisibilityParams,
-    SnapshotCreateParams, SnapshotReleaseParams, TableColumnAlign, TableDeleteColumnParams,
-    TableDeleteParams, TableDeleteRowParams, TableInsertColumnParams, TableInsertParams,
-    TableInsertRowParams, TableSetColumnWidthsParams, TableSetRowHeightsParams, TextFormatParams,
-    TextReplaceAllParams, TextReplaceParams, TrackChangeListParams,
+    command_describe, command_list, BatchStepParam, BookmarkListParams, CellMergeParams,
+    CellSetFormatParams, CellSetSizeParams, CellSetTextParams, CellSplitParams, CommandBatchParams,
+    CommandDescriptor, DocumentCreateParams, DocumentDiffParams, DocumentExportParams,
+    DocumentExportTextParams, DocumentOpenParams, DocumentPreviewParams, EquationInsertParams,
+    EquationMeasureParams, EquationSetPropertiesParams, EquationSetScriptParams, ExportTextFormat,
+    FormFillParams, HeaderSetTextParams, Hwp5FileHeaderShape, Hwp5InspectParams,
+    Hwp5InspectResultShape, Hwp5ParagraphShape, Hwp5SectionShape, ImageFitParams,
+    ImageInsertParams, ImageReplaceParams, LineSpacingParam, LinkListParams, MemoListParams,
+    MergeContentParam, ParagraphDeleteParams, ParagraphFormatParams, ParagraphInsertParams,
+    ParagraphSetStyleParams, ParsedCommand, ProjectSaveParams, SectionSetPageNumberingParams,
+    SectionSetPageParams, SectionSetVisibilityParams, SnapshotCreateParams, SnapshotReleaseParams,
+    TableColumnAlign, TableDeleteColumnParams, TableDeleteParams, TableDeleteRowParams,
+    TableInsertColumnParams, TableInsertParams, TableInsertRowParams, TableSetColumnWidthsParams,
+    TableSetRowHeightsParams, TextFormatParams, TextReplaceAllParams, TextReplaceParams,
+    TrackChangeListParams,
 };
 use crate::registry::{
     ControlsPlacement as ParamControlsPlacement, TextPlacement as ParamTextPlacement,
@@ -209,6 +210,11 @@ fn with_paragraph(result: Value, reports: &[hae_edit::ParagraphReport], dry_run:
 /// the candidate is discarded (same rule as `paragraph`/`structure`).
 fn with_objects(result: Value, reports: &[hae_edit::ObjectReport], dry_run: bool) -> Value {
     with_node_reports(result, "objects", reports, dry_run, |r| &r.created)
+}
+
+/// Attach per-step `cellSpans` reports (`cell.merge`/`cell.split`).
+fn with_cell_spans(result: Value, reports: &[hae_edit::CellSpanReport], dry_run: bool) -> Value {
+    with_node_reports(result, "cellSpans", reports, dry_run, |r| &r.created)
 }
 
 /// Shared dryRun handling for node-creating reports (`structure`, `paragraph`).
@@ -499,6 +505,8 @@ fn add_op_bytes(seen: &mut HashSet<(usize, usize)>, total: &mut u64, op: &Verify
             *total = total.saturating_add(heights.as_ref().map_or(0, |v| v.len() as u64 * 4));
         }
         VerifyOperation::CellSetSize { entry, .. }
+        | VerifyOperation::CellMerge { entry, .. }
+        | VerifyOperation::CellSplit { entry, .. }
         | VerifyOperation::TableInsertRow { entry, .. }
         | VerifyOperation::TableDeleteRow { entry, .. }
         | VerifyOperation::TableInsertColumn { entry, .. }
@@ -1363,6 +1371,20 @@ impl SessionExecutor {
                 req,
                 &[BatchStepParam {
                     command: "cell.setFormat".into(),
+                    params: serde_json::to_value(p).unwrap(),
+                }],
+            ),
+            ParsedCommand::CellMerge(p) => self.handle_edit_steps(
+                req,
+                &[BatchStepParam {
+                    command: "cell.merge".into(),
+                    params: serde_json::to_value(p).unwrap(),
+                }],
+            ),
+            ParsedCommand::CellSplit(p) => self.handle_edit_steps(
+                req,
+                &[BatchStepParam {
+                    command: "cell.split".into(),
                     params: serde_json::to_value(p).unwrap(),
                 }],
             ),
@@ -2761,6 +2783,71 @@ impl SessionExecutor {
                     },
                 ))
             }
+            "cell.merge" => {
+                let p: CellMergeParams =
+                    serde_json::from_value(step.params.clone()).map_err(|e| {
+                        wrap_err(EngineError::new(
+                            Code::InvalidRequest,
+                            Stage::Request,
+                            e.to_string(),
+                        ))
+                    })?;
+                let (entry, path) = doc
+                    .node(&p.target)
+                    .map(|n| (n.entry.clone(), doc.doc_of(n).path(n.el)))
+                    .unwrap_or_default();
+                let (edit, verify) = match p.content {
+                    MergeContentParam::Refuse => (
+                        hae_edit::MergeContent::Refuse,
+                        hae_verify::MergeContent::Refuse,
+                    ),
+                    MergeContentParam::Append => (
+                        hae_edit::MergeContent::Append,
+                        hae_verify::MergeContent::Append,
+                    ),
+                    MergeContentParam::Discard => (
+                        hae_edit::MergeContent::Discard,
+                        hae_verify::MergeContent::Discard,
+                    ),
+                };
+                Ok((
+                    EditOp::CellMerge {
+                        target: p.target,
+                        row: p.row,
+                        col: p.col,
+                        row_span: p.row_span,
+                        col_span: p.col_span,
+                        content: edit,
+                    },
+                    VerifyOperation::CellMerge {
+                        entry,
+                        path,
+                        row: p.row,
+                        col: p.col,
+                        row_span: p.row_span,
+                        col_span: p.col_span,
+                        content: verify,
+                    },
+                ))
+            }
+            "cell.split" => {
+                let p: CellSplitParams =
+                    serde_json::from_value(step.params.clone()).map_err(|e| {
+                        wrap_err(EngineError::new(
+                            Code::InvalidRequest,
+                            Stage::Request,
+                            e.to_string(),
+                        ))
+                    })?;
+                let (entry, path) = doc
+                    .node(&p.target)
+                    .map(|n| (n.entry.clone(), doc.doc_of(n).path(n.el)))
+                    .unwrap_or_default();
+                Ok((
+                    EditOp::CellSplit { target: p.target },
+                    VerifyOperation::CellSplit { entry, path },
+                ))
+            }
             "cell.setSize" => {
                 let p: CellSetSizeParams =
                     serde_json::from_value(step.params.clone()).map_err(|e| {
@@ -3616,6 +3703,7 @@ impl SessionExecutor {
                 &applied.objects,
                 true,
             );
+            result = with_cell_spans(result, &applied.cell_spans, true);
             crate::step_refs::report(
                 &mut result,
                 &mut diags,
@@ -3713,6 +3801,7 @@ impl SessionExecutor {
             &applied.objects,
             false,
         );
+        result = with_cell_spans(result, &applied.cell_spans, false);
         crate::step_refs::report(
             &mut result,
             &mut diags,

@@ -270,6 +270,24 @@ pub enum VerifyOperation {
         width: Option<u32>,
         height: Option<u32>,
     },
+    /// Merge the area of the table at `path` whose top-left address is
+    /// (`row`, `col`) into one cell.
+    #[serde(rename = "cell.merge")]
+    CellMerge {
+        entry: String,
+        path: Vec<usize>,
+        row: usize,
+        col: usize,
+        #[serde(rename = "rowSpan")]
+        row_span: usize,
+        #[serde(rename = "colSpan")]
+        col_span: usize,
+        #[serde(default)]
+        content: MergeContent,
+    },
+    /// Turn the merged cell at `path` back into single cells.
+    #[serde(rename = "cell.split")]
+    CellSplit { entry: String, path: Vec<usize> },
     /// Insert `count` paragraphs before/after the paragraph at `path` (0.4).
     #[serde(rename = "paragraph.insert")]
     ParagraphInsert {
@@ -501,6 +519,15 @@ pub enum VerifyOperation {
         operation: Box<VerifyOperation>,
     },
 }
+/// What `cell.merge` may do with the content of the cells it absorbs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MergeContent {
+    #[default]
+    Refuse,
+    Append,
+    Discard,
+}
 fn one() -> usize {
     1
 }
@@ -561,6 +588,8 @@ impl VerifyOperation {
             | Self::TableDeleteColumn { entry, path, .. }
             | Self::CellSetFormat { entry, path, .. }
             | Self::CellSetSize { entry, path, .. }
+            | Self::CellMerge { entry, path, .. }
+            | Self::CellSplit { entry, path }
             | Self::ParagraphInsert { entry, path, .. }
             | Self::ParagraphDelete { entry, path, .. }
             | Self::TableInsert { entry, path, .. }

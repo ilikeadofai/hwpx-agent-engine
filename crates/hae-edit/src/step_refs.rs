@@ -7,7 +7,7 @@
 //! inserted later do not renumber `cell[r][c]`.
 use crate::{CreatedNode, Draft, EditOp};
 use hae_diag::{Code, EngineError, Result, Stage};
-use hae_model::Kind;
+use hae_model::{Document, Kind};
 use serde::Serialize;
 use serde_json::{json, Value};
 
@@ -179,12 +179,16 @@ pub fn collect_step_references(ops: &[EditOp]) -> Result<Vec<StepReference>> {
 
 /// How many reports of each kind existed after each finished operation.
 #[derive(Default)]
-pub(crate) struct StepLog(Vec<[usize; 3]>);
+pub(crate) struct StepLog(Vec<[usize; 4]>);
 
 impl StepLog {
     pub(crate) fn push(&mut self, d: &Draft) {
-        self.0
-            .push([d.paragraph.len(), d.objects.len(), d.structure.len()]);
+        self.0.push([
+            d.paragraph.len(),
+            d.objects.len(),
+            d.structure.len(),
+            d.cell_spans.len(),
+        ]);
     }
 
     fn range(&self, op: usize, kind: usize) -> std::ops::Range<usize> {
@@ -201,6 +205,9 @@ impl StepLog {
                 .any(|r| has(&r.removed))
                 || d.objects[self.range(op, 1)].iter().any(|r| has(&r.removed))
                 || d.structure[self.range(op, 2)]
+                    .iter()
+                    .any(|r| has(&r.removed))
+                || d.cell_spans[self.range(op, 3)]
                     .iter()
                     .any(|r| has(&r.removed))
         })
@@ -305,8 +312,31 @@ impl StepLog {
     }
 }
 
-/// Say the reference, not the id behind it: that id dies with the draft.
-pub(crate) fn unresolve(mut e: EngineError, resolved: &[ResolvedReference]) -> EngineError {
+/// Say the reference, not the id behind it: that id dies with the draft. A
+/// `nodeId` in the detail that names any other node of the draft becomes null.
+pub(crate) fn unresolve(
+    mut e: EngineError,
+    resolved: &[ResolvedReference],
+    source: &Document,
+) -> EngineError {
+    fn forget(v: &mut Value, source: &Document) {
+        match v {
+            Value::Array(a) => a.iter_mut().for_each(|v| forget(v, source)),
+            Value::Object(o) => {
+                for (key, v) in o {
+                    let dead = v
+                        .as_str()
+                        .is_some_and(|id| !is_step_reference(id) && source.node(id).is_none());
+                    if key == "nodeId" && dead {
+                        *v = Value::Null;
+                    } else {
+                        forget(v, source);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
     fn walk(v: &mut Value, plain: &dyn Fn(&str) -> String) {
         match v {
             Value::String(s) => *s = plain(s),
@@ -328,6 +358,7 @@ pub(crate) fn unresolve(mut e: EngineError, resolved: &[ResolvedReference]) -> E
     e.0.target = e.0.target.take().map(|t| plain(&t));
     if let Some(detail) = e.0.detail.as_mut() {
         walk(detail, &plain);
+        forget(detail, source);
     }
     e
 }

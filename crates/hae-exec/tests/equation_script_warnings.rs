@@ -348,7 +348,7 @@ fn warning_code_is_registered_as_a_warning_without_a_new_command() {
         "EQUATION_FONT_PREFIX_AMBIGUOUS"
     );
     let list = hae_exec::command_list();
-    assert_eq!(list.len(), 67, "command count is unchanged");
+    assert_eq!(list.len(), 69, "equation warnings add no command");
     assert!(!list.iter().any(|d| d.name == "equation.warn"));
 }
 

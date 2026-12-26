@@ -6,6 +6,7 @@
 
 mod budget;
 mod cell_resize;
+mod cell_span;
 mod char_format;
 mod equation;
 mod equation_insert;
@@ -40,6 +41,7 @@ use std::sync::Arc;
 pub use budget::{
     preflight_batch_budget, preflight_edit_budget, preflight_edit_budget_plan, EditBudgetPlan,
 };
+pub use cell_span::MergeContent;
 pub use char_format::{CharProps, CharScript};
 pub use equation::EquationProps;
 pub use equation_insert::validate_script;
@@ -236,6 +238,20 @@ pub enum EditOp {
         width: Option<u32>,
         height: Option<u32>,
     },
+    /// Turn the `row_span` x `col_span` area of table `target` whose top-left
+    /// address is (`row`, `col`) into one cell.
+    CellMerge {
+        target: String,
+        row: usize,
+        col: usize,
+        row_span: usize,
+        col_span: usize,
+        content: MergeContent,
+    },
+    /// Turn merged cell `target` back into single cells.
+    CellSplit {
+        target: String,
+    },
     EquationSetScript {
         target: String,
         script: String,
@@ -401,6 +417,8 @@ impl EditOp {
             | EditOp::TableDeleteColumn { target, .. }
             | EditOp::CellSetFormat { target, .. }
             | EditOp::CellSetSize { target, .. }
+            | EditOp::CellMerge { target, .. }
+            | EditOp::CellSplit { target }
             | EditOp::EquationSetScript { target, .. }
             | EditOp::EquationSetProperties { target, .. }
             | EditOp::ImageFit { target, .. }
@@ -447,6 +465,8 @@ impl EditOp {
             | EditOp::TableDeleteColumn { target, .. }
             | EditOp::CellSetFormat { target, .. }
             | EditOp::CellSetSize { target, .. }
+            | EditOp::CellMerge { target, .. }
+            | EditOp::CellSplit { target }
             | EditOp::EquationSetScript { target, .. }
             | EditOp::EquationSetProperties { target, .. }
             | EditOp::ImageFit { target, .. }
@@ -487,6 +507,8 @@ impl EditOp {
             | EditOp::TableDeleteColumn { target, .. }
             | EditOp::CellSetFormat { target, .. }
             | EditOp::CellSetSize { target, .. }
+            | EditOp::CellMerge { target, .. }
+            | EditOp::CellSplit { target }
             | EditOp::EquationSetScript { target, .. }
             | EditOp::EquationSetProperties { target, .. }
             | EditOp::ImageFit { target, .. }
@@ -534,6 +556,21 @@ pub enum Intent {
         path: Vec<usize>,
         index: usize,
         count: usize,
+    },
+    /// One entry per `cell.merge`/`cell.split` step; `path` is the table.
+    #[serde(rename = "cell.span")]
+    CellSpan {
+        command: String,
+        entry: String,
+        path: Vec<usize>,
+        row: usize,
+        col: usize,
+        #[serde(rename = "rowSpan")]
+        row_span: usize,
+        #[serde(rename = "colSpan")]
+        col_span: usize,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        content: Option<MergeContent>,
     },
     #[serde(rename = "cell.setFormat")]
     CellFormat {
@@ -728,6 +765,24 @@ pub struct StructureReport {
     pub shifted: Vec<String>,
 }
 
+/// What one `cell.merge`/`cell.split` step did to one area of a table.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CellSpanReport {
+    pub command: String,
+    pub table: String,
+    /// The surviving cell at the top-left address.
+    pub cell: String,
+    pub row: usize,
+    pub col: usize,
+    pub row_span: usize,
+    pub col_span: usize,
+    pub created: Vec<CreatedNode>,
+    pub removed: Vec<String>,
+    /// Paragraphs carried into the surviving cell; they keep their nodeIds.
+    pub moved: Vec<String>,
+}
+
 /// One surviving paragraph whose index changed without a new node id.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -805,6 +860,8 @@ pub struct Applied {
     pub form_fill: Vec<FormFillReport>,
     /// One report per table structure step, in step order.
     pub structure: Vec<StructureReport>,
+    /// One report per `cell.merge`/`cell.split` step, in step order.
+    pub cell_spans: Vec<CellSpanReport>,
     /// One report per paragraph structure step, in step order (0.4).
     pub paragraph: Vec<ParagraphReport>,
     /// One report per object step, in step order (0.4).
@@ -832,6 +889,7 @@ pub(crate) struct Draft {
     pub replace_all: Vec<ReplaceAllReport>,
     pub form_fill: Vec<FormFillReport>,
     pub structure: Vec<StructureReport>,
+    pub cell_spans: Vec<CellSpanReport>,
     pub paragraph: Vec<ParagraphReport>,
     pub objects: Vec<ObjectReport>,
     /// Text appeared or vanished without a PrvText line to edit (deleted table
@@ -1122,6 +1180,7 @@ fn run(
         replace_all: Vec::new(),
         form_fill: Vec::new(),
         structure: Vec::new(),
+        cell_spans: Vec::new(),
         paragraph: Vec::new(),
         objects: Vec::new(),
         prv_extra: false,
@@ -1230,6 +1289,21 @@ fn run(
                 width,
                 height,
             } => table::cell_size(&mut d, target, *width, *height),
+            EditOp::CellMerge {
+                target,
+                row,
+                col,
+                row_span,
+                col_span,
+                content,
+            } => cell_span::merge(
+                &mut d,
+                target,
+                (*row, *col),
+                (*row_span, *col_span),
+                *content,
+            ),
+            EditOp::CellSplit { target } => cell_span::split(&mut d, target),
             EditOp::EquationSetScript { target, script } => {
                 equation::set(&mut d, target, Some(script), None)
             }
@@ -1422,7 +1496,7 @@ fn run(
                 *height,
             ),
         };
-        r.map_err(|e| step_refs::unresolve(e, &resolved))
+        r.map_err(|e| step_refs::unresolve(e, &resolved, doc))
             .map_err(|mut e| {
                 if total > 1 {
                     let mut detail = e.0.detail.take().unwrap_or_else(|| serde_json::json!({}));
@@ -1447,6 +1521,7 @@ fn run(
         (d.paragraph.iter().flat_map(|r| &r.created))
             .chain(d.objects.iter().flat_map(|r| &r.created))
             .chain(d.structure.iter().flat_map(|r| &r.created))
+            .chain(d.cell_spans.iter().flat_map(|r| &r.created))
             .map(|c| c.node_id.clone())
             .collect()
     };
@@ -1467,6 +1542,7 @@ fn run(
             replace_all: d.replace_all,
             form_fill: d.form_fill,
             structure: Vec::new(),
+            cell_spans: Vec::new(),
             paragraph: Vec::new(),
             objects: Vec::new(),
             references: resolved,
@@ -1494,6 +1570,7 @@ fn run(
         replace_all: d.replace_all,
         form_fill: d.form_fill,
         structure: d.structure,
+        cell_spans: d.cell_spans,
         paragraph: d.paragraph,
         objects: d.objects,
         references: resolved,

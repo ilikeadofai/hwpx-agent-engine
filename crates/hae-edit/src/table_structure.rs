@@ -30,11 +30,11 @@ pub(crate) enum Mode {
     Delete,
 }
 
-fn invalid(reason: &str, message: impl Into<String>) -> EngineError {
+pub(crate) fn invalid(reason: &str, message: impl Into<String>) -> EngineError {
     EngineError::new(Code::InvalidArgument, Stage::Validate, message).with_reason(reason)
 }
 
-fn merged_error(
+pub(crate) fn merged_error(
     reason: &str,
     message: &str,
     cells: Vec<&Cell>,
@@ -49,22 +49,22 @@ fn merged_error(
     }))
 }
 
-struct Layout {
-    table: usize,
-    sz: usize,
-    rows: usize,
-    cols: usize,
+pub(crate) struct Layout {
+    pub(crate) table: usize,
+    pub(crate) sz: usize,
+    pub(crate) rows: usize,
+    pub(crate) cols: usize,
     /// `hp:tr` elements and their positions among the table's children.
-    tr_el: Vec<usize>,
-    tr_pos: Vec<usize>,
-    cells: Vec<Cell>,
+    pub(crate) tr_el: Vec<usize>,
+    pub(crate) tr_pos: Vec<usize>,
+    pub(crate) cells: Vec<Cell>,
     /// Cell element -> node id, filled by `structure` for diagnostics.
-    ids: BTreeMap<usize, String>,
+    pub(crate) ids: BTreeMap<usize, String>,
     /// Indexes into `cells`, per row, in element order (= tc position in the tr).
-    by_row: Vec<Vec<usize>>,
+    pub(crate) by_row: Vec<Vec<usize>>,
 }
 
-fn layout(d: &XmlDoc, table: usize, rows_axis: bool) -> Result<Layout> {
+pub(crate) fn layout(d: &XmlDoc, table: usize, rows_axis: bool) -> Result<Layout> {
     let rows = number(d, table, "rowCnt")? as usize;
     let cols = number(d, table, "colCnt")? as usize;
     if !(1..=MAX_LINES).contains(&rows) || !(1..=MAX_LINES).contains(&cols) {
@@ -174,7 +174,7 @@ fn layout(d: &XmlDoc, table: usize, rows_axis: bool) -> Result<Layout> {
     })
 }
 
-fn patch(raw: &[u8], base: usize, mut cuts: Vec<Cut>) -> Result<Vec<u8>> {
+pub(crate) fn patch(raw: &[u8], base: usize, mut cuts: Vec<Cut>) -> Result<Vec<u8>> {
     cuts.sort_by_key(|(r, _)| (r.start, r.end));
     let mut out = Vec::with_capacity(raw.len());
     let mut pos = base;
@@ -282,7 +282,7 @@ const DELETABLE: &[&str] = &[
 ];
 
 /// `Ok(true)` when the cell holds text.
-fn deletable_text(d: &XmlDoc, cell: usize) -> Result<bool> {
+pub(crate) fn deletable_text(d: &XmlDoc, cell: usize) -> Result<bool> {
     let mut text = false;
     for i in std::iter::once(cell).chain(d.descendants(cell)) {
         let e = d.el(i);
@@ -432,7 +432,7 @@ fn insert_rows(d: &XmlDoc, g: &Layout, index: usize, count: usize) -> Result<Pla
     Ok(plan)
 }
 
-fn column_widths(d: &XmlDoc, g: &Layout) -> Result<Vec<u32>> {
+pub(crate) fn column_widths(d: &XmlDoc, g: &Layout) -> Result<Vec<u32>> {
     axis(&g.cells, g.cols, Some(number(d, g.sz, "width")?), true)
 }
 
@@ -727,6 +727,7 @@ pub(crate) fn structure(
         table: d.doc.stable_path_of(&table),
         children: plan.children,
         cells: plan.cells,
+        moved: BTreeMap::new(),
     };
     let path = xml.path(table.el);
     let delta = d.splice_structural(&table.entry, plan.cuts, &remap)?;

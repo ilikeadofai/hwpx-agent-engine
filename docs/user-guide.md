@@ -546,6 +546,27 @@ AI 에이전트에게 *"보고서 제목을 바꾸고 가운데 정렬한 다음
 - **미리보기 텍스트**: 새 글은 `PrvText`에 줄을 끼워 넣지 않고, 지운 글도 빼지 않습니다. 대신 `stale.prvText: true`로 낡음을 알립니다.
 - **되돌리기**: `history_undo`는 지운 문단을 **원래 `nodeId`로** 되살리고 삽입한 문단을 없애며, 내보낸 파일은 **원본과 바이트가 같습니다**. `history_redo`는 처음 만든 **같은 새 `nodeId`**를 복원합니다. `command_batch`에서 앞 단계가 문단을 밀어도 뒷 단계의 기존 문단 대상은 따라갑니다. 새로 만든 문단은 뒤 단계에서 `$steps[N].paragraph[i]`로 가리킵니다(⑤-2의 "앞 단계가 만든 것 가리키기" 참고).
 
+### ④-6 셀 병합·분할 (`cell_merge`, `cell_split`)
+
+표의 직사각형 영역을 **한 칸으로 합치거나**, 합쳐진 칸을 **원래 칸들로 나눕니다**. 근거는 `docs/decisions/cell-merge-split-2026-12-26.md`에 있습니다.
+
+```json
+{ "documentId": "doc-1", "expectedVersion": 4,
+  "target": "node-tbl1", "row": 0, "col": 1, "rowSpan": 1, "colSpan": 3, "content": "append" }
+```
+
+- **병합 영역**: `target`은 **표**입니다. `row`·`col`은 왼쪽 위 칸의 주소(0부터), `rowSpan`·`colSpan`은 차지할 행·열 수입니다. 이미 합쳐진 칸은 영역 안에 통째로 들어올 때만 함께 합칩니다. 일부만 걸치면 `merge_cuts_merged_cell`로 거절합니다.
+- **남는 칸**: 왼쪽 위 칸이 `nodeId`·내용·속성·테두리·여백을 그대로 유지하고, 크기는 덮은 열 너비와 행 높이의 합이 됩니다. 나머지 칸은 사라집니다(`cellSpans[].removed`).
+- **나머지 칸의 내용** (`content`):
+  - `refuse`(기본): 글(공백 포함)이나 개체가 하나라도 있으면 `merge_would_drop_content`로 거절하고 `detail.cells`에 그 칸들을 알려 줍니다.
+  - `append`: 내용이 있는 문단을 남는 칸의 문단 뒤에 행 순서대로 옮깁니다. 문단은 바이트와 `nodeId`가 그대로입니다(`cellSpans[].moved`). 빈 문단은 옮기지 않습니다.
+  - `discard`: 지웁니다. 그림·수식·필드·각주가 든 칸은 지우지 않고 `delete_content_unsupported`로 거절합니다.
+  - 사라질 칸에 셀 이름(`name`)이 있으면 `discard`일 때만 합칩니다(`merge_would_drop_cell_name`).
+- **합칠 수 없는 모양**: 합친 뒤 어떤 행이나 열에서 시작하는 칸이 하나도 없으면 거절합니다(`merge_leaves_empty_row`, `merge_leaves_empty_column`). 예를 들어 두 행 전체, 또는 한 행짜리 표의 두 칸은 합칠 수 없습니다. 이때는 필요 없는 행·열을 지우세요. 제목 셀과 일반 셀도 섞어 합치지 않습니다(`merge_mixes_header_cells`).
+- **분할**: `cell_split`의 `target`은 **병합된 칸**입니다. 왼쪽 위 칸이 내용과 `nodeId`를 모두 유지하고, 새 칸들은 속성·테두리·여백을 복제한 빈 칸입니다(셀 이름과 쪽 나눔은 복제하지 않음). 새 `nodeId`와 주소는 `cellSpans[].created`에 나옵니다. 너비·높이는 표의 실제 열·행 값이며, 알 수 없으면 짐작하지 않고 `row_height_undetermined` 등으로 거절합니다. 합쳐지지 않은 칸을 여러 칸으로 쪼개는 기능은 없습니다(`cell_not_merged`).
+- **미리 확인**: 조회 결과에서 표의 `edits["cell.merge"]`, 셀의 `edits["cell.split"]`을 보세요. 중첩 표가 든 표와 셀 구역(`cellzoneList`)이 있는 표는 둘 다 지원하지 않습니다.
+- **배치와 되돌리기**: 배치에서 `$steps[N].table`을 합치고 `$steps[N].cell[r][c]`를 나눌 수 있습니다. 되돌리면 원본과 바이트가 같고 사라진 칸의 `nodeId`도 돌아옵니다.
+
 ### ⑤ 실행 취소 (`history_undo`)와 다시 실행 (`history_redo`)
 방금 바꾼 문단 서식이 마음에 들지 않아 직전 상태로 되돌립니다. 되돌리기 역시 문서 상태를 바꾸는 작업이므로 현재 버전(`2`)을 `expectedVersion`으로 보냅니다.
 ```json
@@ -577,7 +598,7 @@ AI 에이전트에게 *"보고서 제목을 바꾸고 가운데 정렬한 다음
   - `table.insert` 단계: `table`, `cell[행][열]`, `cell[행][열].paragraph[i]`
   - `equation.insert`·`image.insert` 단계: 각각 `equation`, `picture`
   - 표·수식·그림을 담은 새 문단: `carrier`
-  - 번호는 모두 0부터이고 **만들 때의 위치**입니다. 뒤에서 행을 끼워 넣어도 `cell[0][0]`은 처음 만든 그 칸입니다. `table.insertRow`로 늘린 칸이나 `cell.setText`로 늘린 문단은 가리킬 수 없습니다.
+  - 번호는 모두 0부터이고 **만들 때의 위치**입니다. 뒤에서 행을 끼워 넣어도 `cell[0][0]`은 처음 만든 그 칸입니다. `table.insertRow`로 늘린 칸, `cell.split`으로 생긴 칸, `cell.setText`로 늘린 문단은 가리킬 수 없습니다. `cell.merge`가 흡수한 칸은 지운 요소로 봅니다(`step_reference_deleted`).
   - 응답의 `references`가 단계마다 쓴 표현과 실제 `nodeId`를 알려 줍니다. `dryRun`에서는 새 노드가 남지 않으므로 `null`입니다.
   - 잘못된 표현, 자기·뒤 단계, 종류가 다른 요소, 범위 밖 번호, 중간에 지운 요소는 `step_reference_*` 사유와 `detail.failedStep`으로 거절하고 문서를 바꾸지 않습니다. 단일 명령에서는 쓸 수 없습니다(`TARGET_NOT_FOUND`).
   - `hae script`에서도 그대로 씁니다. `$lastMatchNodeId` 같은 스크립트 변수와 한 배치에 섞어도 됩니다.
@@ -1278,9 +1299,9 @@ external은 null로 남기되 ZIP payload가 있으면 해시는 제공합니다
 
 지도교사 이름·실험 수치 등 누락된 사실은 입력으로 받아야 합니다. 객체 생성은 내용의 정확성이나 실제 연구 수행을 확인하는 기능이 아닙니다. 검증 계획·구현 경계는 [보고서 객체 생성 계획](decisions/report-object-creation-plan.md), 이전 스크립트 출처는 [워크벤치 참고 기록](decisions/new-node-prior-art.md)에 있습니다.
 
-## 부록. 명령 67개 색인
+## 부록. 명령 69개 색인
 
-`hae run --command command.list --params '{}'`로 얻은 67개 명령 전체입니다. 「문서를 바꿈」이 「예」인 명령만 현재 상태를 편집합니다(이력 명령 `history.undo`·`history.redo`도 문서 상태를 복원하므로 「예」). 「아니오」인 명령 중 `document.exportText`, `document.export`, `document.create`, `project.save`는 문서가 아니라 새 파일을 만듭니다. 「문서를 바꿈」이 「아니오」여도 `document.validate`는 문서를 읽고 아무것도 쓰지 않습니다. 분류는 `command.list`의 `category`를 풀어 쓴 것이며, 같은 이름의 내부 정책과 인자는 `command.describe`로 확인합니다.
+`hae run --command command.list --params '{}'`로 얻은 69개 명령 전체입니다. 「문서를 바꿈」이 「예」인 명령만 현재 상태를 편집합니다(이력 명령 `history.undo`·`history.redo`도 문서 상태를 복원하므로 「예」). 「아니오」인 명령 중 `document.exportText`, `document.export`, `document.create`, `project.save`는 문서가 아니라 새 파일을 만듭니다. 「문서를 바꿈」이 「아니오」여도 `document.validate`는 문서를 읽고 아무것도 쓰지 않습니다. 분류는 `command.list`의 `category`를 풀어 쓴 것이며, 같은 이름의 내부 정책과 인자는 `command.describe`로 확인합니다.
 
 | 명령 | MCP 도구 | 분류 | 문서를 바꿈 | 설명 위치 |
 |---|---|---|---|---|
@@ -1303,6 +1324,8 @@ external은 null로 남기되 ZIP payload가 있으면 해시는 제공합니다
 | `table.setRowHeights` | `table_set_row_heights` | 편집 | 예 | ④-3 |
 | `cell.setFormat` | `cell_set_format` | 편집 | 예 | ④-3 |
 | `cell.setSize` | `cell_set_size` | 편집 | 예 | ④-3 |
+| `cell.merge` | `cell_merge` | 편집 | 예 | ④-6 |
+| `cell.split` | `cell_split` | 편집 | 예 | ④-6 |
 | `table.insertRow` | `table_insert_row` | 편집 | 예 | ④-4 |
 | `table.deleteRow` | `table_delete_row` | 편집 | 예 | ④-4 |
 | `table.insertColumn` | `table_insert_column` | 편집 | 예 | ④-4 |

@@ -9,6 +9,7 @@
 //! [`Document::rebuild_table_structure`] (docs/decisions/table-structure-node-creation-design.md).
 
 pub mod annotations;
+pub mod cell_span;
 pub mod equation;
 pub mod export_text;
 pub mod fields;
@@ -174,6 +175,9 @@ pub struct TableRemap {
     pub children: Vec<Option<usize>>,
     /// Old position of a `tr` → (old position of its `tc` → new position, `None`: removed).
     pub cells: BTreeMap<usize, Vec<Option<usize>>>,
+    /// Paragraphs carried from one cell into another (`cell.merge`): old
+    /// stable path → new stable path. They take precedence over `cells`.
+    pub moved: BTreeMap<Vec<usize>, Vec<usize>>,
 }
 
 impl TableRemap {
@@ -182,6 +186,10 @@ impl TableRemap {
         let n = self.table.len();
         if path.len() <= n || path[..n] != self.table[..] {
             return Some(path.to_vec());
+        }
+        // [.., tr, tc, subList, p] is a cell paragraph.
+        if let Some(to) = path.get(..n + 4).and_then(|p| self.moved.get(p)) {
+            return Some([&to[..], &path[n + 4..]].concat());
         }
         let first = path[n];
         let mut out = path[..n].to_vec();

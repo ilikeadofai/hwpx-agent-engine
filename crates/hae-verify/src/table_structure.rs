@@ -19,9 +19,11 @@ const LIMIT: usize = 1024;
 /// of a table changed by an earlier step of the same batch.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Remap {
-    table: Vec<usize>,
-    children: Vec<Option<usize>>,
-    cells: BTreeMap<usize, Vec<Option<usize>>>,
+    pub(crate) table: Vec<usize>,
+    pub(crate) children: Vec<Option<usize>>,
+    pub(crate) cells: BTreeMap<usize, Vec<Option<usize>>>,
+    /// Cell paragraphs carried into another cell: old path to new path.
+    pub(crate) moved: BTreeMap<Vec<usize>, Vec<usize>>,
 }
 impl Remap {
     /// Path after the change; `None` when the element was removed.
@@ -29,6 +31,13 @@ impl Remap {
         let t = self.table.len();
         if path.len() <= t || path[..t] != self.table[..] {
             return Some(path.to_vec());
+        }
+        // A cell paragraph sits four levels below its table.
+        if path.len() >= t + 4 {
+            if let Some(to) = self.moved.get(&path[..t + 4]) {
+                let rest = path[t + 4..].iter();
+                return Some(to.iter().chain(rest).copied().collect());
+            }
         }
         let mut out = self.table.clone();
         out.push(self.children.get(path[t]).copied().flatten()?);
@@ -49,26 +58,26 @@ pub(crate) struct Outcome {
     pub text_deleted: bool,
 }
 
-struct Tc {
-    el: usize,
-    row: usize,
-    col: usize,
-    rs: usize,
-    cs: usize,
-    w: u32,
-    h: u32,
+pub(crate) struct Tc {
+    pub(crate) el: usize,
+    pub(crate) row: usize,
+    pub(crate) col: usize,
+    pub(crate) rs: usize,
+    pub(crate) cs: usize,
+    pub(crate) w: u32,
+    pub(crate) h: u32,
 }
-struct Grid {
+pub(crate) struct Grid {
     table: usize,
     size: usize,
-    nr: usize,
-    nc: usize,
+    pub(crate) nr: usize,
+    pub(crate) nc: usize,
     /// `tr` element and its position among the table's children.
-    trs: Vec<(usize, usize)>,
-    tcs: Vec<Tc>,
+    pub(crate) trs: Vec<(usize, usize)>,
+    pub(crate) tcs: Vec<Tc>,
 }
 impl Grid {
-    fn row(&self, r: usize) -> impl Iterator<Item = &Tc> {
+    pub(crate) fn row(&self, r: usize) -> impl Iterator<Item = &Tc> {
         self.tcs.iter().filter(move |c| c.row == r)
     }
     fn covers_row(c: &Tc, r: usize) -> bool {
@@ -80,7 +89,7 @@ impl Grid {
     fn row_height(&self, r: usize) -> u32 {
         self.row(r).map(|c| c.h).max().unwrap_or(0)
     }
-    fn widths(&self, d: &XmlDoc) -> Result<Vec<u32>> {
+    pub(crate) fn widths(&self, d: &XmlDoc) -> Result<Vec<u32>> {
         let regions: Vec<Region> = self
             .tcs
             .iter()
@@ -99,7 +108,7 @@ impl Grid {
     }
 }
 
-fn grid(d: &XmlDoc, table: usize, rows: bool) -> Result<Grid> {
+pub(crate) fn grid(d: &XmlDoc, table: usize, rows: bool) -> Result<Grid> {
     let nr = num(d, table, "rowCnt")? as usize;
     let nc = num(d, table, "colCnt")? as usize;
     if !(1..=LIMIT).contains(&nr)
@@ -187,7 +196,7 @@ fn grid(d: &XmlDoc, table: usize, rows: bool) -> Result<Grid> {
     })
 }
 
-fn splice(raw: &[u8], base: usize, mut cuts: Vec<Splice>) -> Result<Vec<u8>> {
+pub(crate) fn splice(raw: &[u8], base: usize, mut cuts: Vec<Splice>) -> Result<Vec<u8>> {
     cuts.sort_by_key(|(r, _)| (r.start, r.end));
     let mut out = Vec::new();
     let mut at = base;
@@ -294,7 +303,7 @@ const PLAIN: [&str; 16] = [
 ];
 
 /// True when the cell carries text. Rejects any non-plain content.
-fn plain_cell(d: &XmlDoc, tc: usize) -> Result<bool> {
+pub(crate) fn plain_cell(d: &XmlDoc, tc: usize) -> Result<bool> {
     let mut text = false;
     for i in std::iter::once(tc).chain(d.descendants(tc)) {
         let e = d.el(i);
@@ -343,6 +352,7 @@ pub(crate) fn check(
         table: crate::stable_path(d, table),
         children: (0..d.el(table).children.len()).map(Some).collect(),
         cells: BTreeMap::new(),
+        moved: BTreeMap::new(),
     };
     let mut text_deleted = false;
     let move_addr = |c: &Tc, delta: i64, cuts: &mut Vec<Splice>| -> Result<()> {

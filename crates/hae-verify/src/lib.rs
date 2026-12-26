@@ -32,6 +32,7 @@
 //! after a material edit. PrvText is not regenerated from a full-document
 //! extraction, since its producer's serialization is not known.
 mod cell_resize;
+mod cell_span;
 mod char_format;
 mod contract;
 mod create;
@@ -56,9 +57,9 @@ mod text;
 
 pub use contract::{
     Alignment, CellFormat, CellMargin, CharProps, CharScript, ControlsPlacement, CreateSpec,
-    EquationProps, FitMode, LineSpacing, LineSpacingKind, Margins, PageNumbering, PageSettings,
-    ParagraphMargins, TableStyle, TextInsertAt, TextPlacement, VerifyOperation, VerifyReport,
-    VerifyScope, Visibility,
+    EquationProps, FitMode, LineSpacing, LineSpacingKind, Margins, MergeContent, PageNumbering,
+    PageSettings, ParagraphMargins, TableStyle, TextInsertAt, TextPlacement, VerifyOperation,
+    VerifyReport, VerifyScope, Visibility,
 };
 pub use created::{CreatedSelector, CreatedTarget};
 pub use format::Pagination;
@@ -491,8 +492,21 @@ fn verify_inner(
             VerifyOperation::TableInsertRow { .. }
             | VerifyOperation::TableDeleteRow { .. }
             | VerifyOperation::TableInsertColumn { .. }
-            | VerifyOperation::TableDeleteColumn { .. } => {
-                let outcome = table_structure::check(&mut expected, entry, &doc, target, op)?;
+            | VerifyOperation::TableDeleteColumn { .. }
+            | VerifyOperation::CellMerge { .. }
+            | VerifyOperation::CellSplit { .. } => {
+                let outcome = if matches!(
+                    op,
+                    VerifyOperation::CellMerge { .. } | VerifyOperation::CellSplit { .. }
+                ) {
+                    let changed = (doc.ancestors(target).find(|&i| hp(doc.el(i), "tbl")))
+                        .filter(|_| hp(doc.el(target), "tc"))
+                        .unwrap_or(target);
+                    check_opaque_refs(&xml, entry, &doc, changed)?;
+                    cell_span::check(&mut expected, &info, entry, &doc, target, op, limits)?
+                } else {
+                    table_structure::check(&mut expected, entry, &doc, target, op)?
+                };
                 // Paragraph paths below the table are void after the change;
                 // every paragraph of the table is re-anchored in the new tree.
                 if let Some(slot) = anchors.get_mut(entry) {

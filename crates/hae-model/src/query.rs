@@ -1060,6 +1060,7 @@ impl Document {
                 for name in TABLE_STRUCTURE_COMMANDS {
                     add(name, self.table_command_block_reason(name, n));
                 }
+                add("cell.merge", self.cell_merge_block_reason(n));
                 add(
                     TABLE_DELETE_COMMAND,
                     self.object_delete_block_reason(TABLE_DELETE_COMMAND, n),
@@ -1074,6 +1075,7 @@ impl Document {
                     "cell.setSize",
                     self.cell_command_block_reason("cell.setSize", n),
                 );
+                add("cell.split", self.cell_split_block_reason(n));
                 add("cell.setText", self.cell_set_text_block_reason(n));
                 let e = edits.get_mut("cell.setText").unwrap();
                 if e.available

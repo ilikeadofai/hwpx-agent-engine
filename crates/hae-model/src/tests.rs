@@ -402,6 +402,7 @@ fn drop_third_row(d: &Document) -> (PackageState, TableRemap) {
             })
             .collect(),
         cells: Default::default(),
+        moved: Default::default(),
     };
     (state, remap)
 }
@@ -475,6 +476,7 @@ fn remap_maps_paths_inside_and_outside_the_table() {
         table: vec![1, 0],
         children: vec![Some(0), Some(1), None, Some(2)],
         cells: [(1usize, vec![Some(0), None, Some(1)])].into(),
+        moved: Default::default(),
     };
     assert_eq!(remap.map(&[0, 4]), Some(vec![0, 4]), "outside");
     assert_eq!(remap.map(&[1, 0]), Some(vec![1, 0]), "the table itself");
