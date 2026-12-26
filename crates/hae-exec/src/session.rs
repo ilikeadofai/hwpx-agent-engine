@@ -1889,6 +1889,10 @@ impl SessionExecutor {
         // Identical notation gate as `equation.insert`, before any renderer
         // work, so a script the insert would later reject can never be measured.
         hae_edit::validate_script(&p.script)?;
+        // The font-prefix warning is about the native script lexer, not the
+        // measured box. It is computed before the renderer and does not change
+        // the request; the same predicate is emitted by `equation.insert`.
+        let diagnostics = hae_edit::equation_script_diagnostics(&p.script);
         if !(1..=crate::registry::MAX_EQUATION_BASE_UNIT).contains(&p.base_unit) {
             return Err(EngineError::new(
                 Code::InvalidRequest,
@@ -1950,7 +1954,7 @@ impl SessionExecutor {
                 "renderer": measurement.renderer,
                 "nativeComparison": measurement.native_comparison,
             }),
-            Vec::new(),
+            diagnostics,
         ))
     }
 

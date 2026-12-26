@@ -7,6 +7,7 @@
 mod char_format;
 mod equation;
 mod equation_insert;
+mod equation_script;
 mod fields;
 mod fit;
 mod form_fill;
@@ -34,6 +35,7 @@ use std::sync::Arc;
 pub use char_format::CharProps;
 pub use equation::EquationProps;
 pub use equation_insert::validate_script;
+pub use equation_script::diagnostics as equation_script_diagnostics;
 pub use fit::FitMode;
 pub use form_fill::{
     FilledCell, FormFillIntent, FormFillReport, SkippedFill, SKIP_AMBIGUOUS_LABEL,

@@ -181,6 +181,9 @@ pub(crate) fn set(
     }
     let path = x.path(n.el);
     d.splice_entry(&n.entry, cuts)?;
+    if let Some(s) = script {
+        d.diags.extend(crate::equation_script::diagnostics(s));
+    }
     let p = d.doc.require(&para.id, Some(Kind::Paragraph))?.clone();
     d.anchor(&p);
     d.changed.push(target.into());

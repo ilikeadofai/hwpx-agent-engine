@@ -31,6 +31,7 @@
 | FORMAT_COLLAPSED | §6 | 1 | (경고) 여러 글자 모양이 하나로 합쳐짐 |
 | MATCHES_SKIPPED | 0.2 §7-2 | 1 | (경고) text.replaceAll이 건너뛴 일치가 있음. detail.count는 총 건너뛴 수, detail.reasons[]는 사유별 {reason, count, locations[{nodeId, range}] 최대 50, locationsTruncated}. 사유: crosses_control(개체·탭·줄바꿈·필드 표식을 가로지름), grapheme_boundary(자소 경계가 맞지 않음), unsupported_markup(CDATA·주석·PI·리터럴 제어문자·해석 불가 속성 등), paragraph_not_editable(잠긴 문단 또는 불투명 요소가 가리키는 문단). range는 명령 전 문단의 grapheme 반열린 구간이며 경계가 맞지 않으면 바깥쪽으로 올린 구간 |
 | FORM_FILL_SKIPPED | 추가 | 1 | (경고) form.fill이 strict:false에서 채우지 못한 라벨이 있음. detail.count와 detail.skipped[]({label, reason, detail?}) 참고 |
+| EQUATION_FONT_PREFIX_AMBIGUOUS | 추가 | 1 | (경고) HWP 수식 스크립트의 정확한 대소문자 `rm`·`RM`·`it`·`IT`·`bold`·`BOLD`가 ASCII 영숫자에 바로 붙어 있어 고정된 rhwp 0.8.7 HWP 수식 렉서가 글꼴 명령으로 소비함. 토큰 시작은 이전 글자가 아니라 네이티브 상위 토큰 경계로 판정한다: 숫자 토큰 뒤의 `1RMS`는 `RM`+`S`로 경고하지만, 한 명령 실행 안의 숫자인 `x1RMS`·`1e3RMS`는 경고하지 않는다. `equation.insert`·`equation.setScript`·`equation.measure`가 같은 판정을 내며 스크립트를 바꾸거나 거절하지 않음. detail: command, offset(코드포인트), utf8Offset, next, occurrenceCount, occurrences[≤8]{command, offset, end, utf8Offset, utf8End, next, remainder(≤24자), remainderTruncated}, occurrencesTruncated, scriptCodePoints, scannedCodePoints(≤65536), scanTruncated |
 | RENDERER_UNAVAILABLE | §9 | 3 | 렌더러 없음·격리 미검증. 단계 1·2는 항상 이 코드 |
 | PREVIEW_PAGE_LIMIT | §10 | 3 | (경고) 100쪽 초과로 partial |
 | INVALID_REQUEST | 추가 | 1 | 요청 형식 오류·정의되지 않은 속성 |

@@ -368,6 +368,38 @@ fn real_renderer_measures_a_over_b_then_inserts_with_scale_one() {
     );
 }
 
+/// `equation.measure` uses the same bounded font-prefix predicate as
+/// `equation.insert`: `RMS` warns (the native lexer consumes `RM`) but the
+/// measured box is still returned and no document state changes. Ignored for
+/// the same renderer reason as the test above.
+#[test]
+#[ignore = "requires a configured sandboxed rhwp renderer plus the equation measurement backend; parent wires the full gate"]
+fn real_renderer_measure_reports_the_font_prefix_warning() {
+    let (mut exec, _dir) = doc_session();
+    let cfg = AdapterConfig::from_env_detailed().unwrap_or_else(|failure| {
+        panic!(
+            "explicit renderer test requires a configured renderer: {}",
+            failure.to_error()
+        )
+    });
+    exec.set_renderer(Arc::new(RhwpAdapter::new(cfg)));
+    let before = exec.current_revision().unwrap();
+    let measured = measure(&mut exec, json!({ "script": "RMS", "baseUnit": 1000 }));
+    assert!(measured.ok, "measure: {:?}", measured.diagnostics);
+    let hits: Vec<_> = measured
+        .diagnostics
+        .iter()
+        .filter(|d| d.code == Code::EquationFontPrefixAmbiguous)
+        .collect();
+    assert_eq!(hits.len(), 1, "{:?}", measured.diagnostics);
+    assert_eq!(hits[0].severity, hae_diag::Severity::Warning);
+    let m = measured.result.unwrap();
+    assert_eq!(m["width"], 682);
+    assert_eq!(m["height"], 1000);
+    assert_eq!(m["nativeComparison"], "not_checked");
+    assert_eq!(exec.current_revision().unwrap(), before);
+}
+
 /// First `scale(<x>, …)` horizontal factor in an SVG page (approximate: the
 /// minimal probe page has exactly one equation group).
 fn first_scale_x(svg: &str) -> Option<f64> {

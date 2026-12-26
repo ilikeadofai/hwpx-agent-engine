@@ -376,6 +376,10 @@ pub(crate) fn insert_equation(
     check_carrier(&d.doc, &node, position)?;
     let xml = d.doc.doc_of(&node).clone();
     let object = equation_insert::build(&d.doc.state, &xml, node.el, script, width, height)?;
+    // A font-command prefix is a warning about how the native script lexer
+    // will read the token; it never rewrites or rejects the request. Pushing
+    // it only after the object was built keeps a rejected insert error-only.
+    d.diags.extend(crate::equation_script::diagnostics(script));
     insert_object(
         d,
         command,

@@ -13,7 +13,7 @@ macro_rules! codes {
 
         impl Code {
             /// All codes in table order.
-            pub const ALL: [Code; 35] = [ $( Code::$variant, )* ];
+            pub const ALL: [Code; 36] = [ $( Code::$variant, )* ];
 
             /// The wire string of the code.
             pub fn as_str(self) -> &'static str {
@@ -61,6 +61,7 @@ codes! {
     FormatCollapsed => "FORMAT_COLLAPSED", Some("§6"), true;
     MatchesSkipped => "MATCHES_SKIPPED", Some("0.2 §7-2"), true;
     FormFillSkipped => "FORM_FILL_SKIPPED", None, true;
+    EquationFontPrefixAmbiguous => "EQUATION_FONT_PREFIX_AMBIGUOUS", None, true;
     RendererUnavailable => "RENDERER_UNAVAILABLE", Some("§9"), false;
     PreviewPageLimit => "PREVIEW_PAGE_LIMIT", Some("§10"), true;
     InvalidRequest => "INVALID_REQUEST", None, false;
@@ -319,7 +320,7 @@ mod tests {
     use super::*;
     use std::collections::BTreeSet;
 
-    const DOC_CODES: [&str; 35] = [
+    const DOC_CODES: [&str; 36] = [
         "PACKAGE_REJECTED",
         "RESOURCE_LIMIT",
         "STATE_INVARIANT_ERROR",
@@ -347,6 +348,7 @@ mod tests {
         "FORMAT_COLLAPSED",
         "MATCHES_SKIPPED",
         "FORM_FILL_SKIPPED",
+        "EQUATION_FONT_PREFIX_AMBIGUOUS",
         "RENDERER_UNAVAILABLE",
         "PREVIEW_PAGE_LIMIT",
         "INVALID_REQUEST",
@@ -362,7 +364,7 @@ mod tests {
         let got: BTreeSet<&str> = Code::ALL.iter().map(|c| c.as_str()).collect();
         let want: BTreeSet<&str> = DOC_CODES.into_iter().collect();
         assert_eq!(got, want);
-        assert_eq!(got.len(), 35);
+        assert_eq!(got.len(), 36);
         for c in Code::ALL {
             let j = serde_json::to_string(&c).unwrap();
             assert_eq!(j, format!("\"{}\"", c.as_str()));
@@ -395,6 +397,7 @@ mod tests {
                 Code::FormatCollapsed,
                 Code::MatchesSkipped,
                 Code::FormFillSkipped,
+                Code::EquationFontPrefixAmbiguous,
                 Code::PreviewPageLimit
             ]
         );
