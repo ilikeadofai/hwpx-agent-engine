@@ -72,6 +72,9 @@ fn binds_names(d: &XmlDoc, i: usize) -> bool {
     d.el(i).attrs.iter().any(|a| a.qname.starts_with("xmlns"))
 }
 
+/// New cells one split may ask for.
+const SPLIT_LIMIT: usize = 1024;
+
 /// Heights of rows `from..to`. A row's own single-row cells decide; without
 /// one the whole table's heights must form one consistent system.
 fn heights(g: &Grid, from: usize, to: usize) -> Result<Vec<u32>> {
@@ -83,6 +86,11 @@ fn heights(g: &Grid, from: usize, to: usize) -> Result<Vec<u32>> {
     if let Some(found) = (from..to).map(|r| known.get(&r).copied()).collect() {
         return Ok(found);
     }
+    Ok(system(g)?[from..to].to_vec())
+}
+
+/// Every row height as implied by all cells together.
+fn system(g: &Grid) -> Result<Vec<u32>> {
     let regions: Vec<Region> = g
         .tcs
         .iter()
@@ -97,7 +105,7 @@ fn heights(g: &Grid, from: usize, to: usize) -> Result<Vec<u32>> {
             height: c.h,
         })
         .collect();
-    Ok(tracks(&regions, g.nr, None, false)?[from..to].to_vec())
+    tracks(&regions, g.nr, None, false)
 }
 
 fn sum(values: &[u32]) -> Result<u32> {
@@ -203,6 +211,10 @@ fn merge(
     let (ys, xs) = (starts(|c| c.row), starts(|c| c.col));
     if (row + 1..bottom).any(|y| !ys.contains(&y)) || (col + 1..right).any(|x| !xs.contains(&x)) {
         return Err(unsupported("merge leaves a row or column without a cell"));
+    }
+    let bare = |y: usize| !others.iter().any(|c| c.row == y && c.rs == 1);
+    if dy > 1 && (row..bottom).any(bare) && system(&g).is_err() {
+        return Err(unsupported("merge loses a row height"));
     }
 
     let mut text_deleted = false;
@@ -348,6 +360,11 @@ fn split(
         .ok_or_else(|| fail("cell is not in its table's grid"))?;
     if c.rs * c.cs == 1 {
         return Err(fail("cell is not merged"));
+    }
+    if c.rs * c.cs - 1 > SPLIT_LIMIT {
+        return Err(unsupported(format!(
+            "split adds more than {SPLIT_LIMIT} cells"
+        )));
     }
     let (ps, _) = cell_paragraphs(d, tc);
     if d.el(tc).children.iter().any(|&i| {

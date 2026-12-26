@@ -12,7 +12,7 @@ use crate::table_structure::{
 };
 use crate::{CellSpanReport, CreatedNode, Draft, Intent};
 use hae_diag::{EngineError, Result};
-use hae_model::cell_span::{declares_namespace, is_header_cell, CELL_PARTS};
+use hae_model::cell_span::{declares_namespace, is_header_cell, CELL_PARTS, MAX_SPLIT_CELLS};
 use hae_model::{stable_path, structural_children, Kind, Node, TableRemap};
 use hae_xml::{escape_attr, Item, XmlDoc};
 use serde::{Deserialize, Serialize};
@@ -319,6 +319,23 @@ pub(crate) fn merge(
         )
         .with_detail(json!({"column": c})));
     }
+    let heights = row_heights(&g, rows.clone())?;
+    // The merged cell reaches over several rows, so it tells the height of none
+    // of them. A row that loses its last single-row cell keeps a height only
+    // when all heights in the table agree.
+    let told: BTreeSet<usize> = left()
+        .filter(|c| c.rs == 1 && c.el != survivor.el)
+        .map(|c| c.row)
+        .collect();
+    let untold = rows.clone().find(|r| !told.contains(r));
+    if let Some(r) = untold.filter(|_| row_span > 1 && axis(&g.cells, g.rows, None, false).is_err())
+    {
+        return Err(unsupported(
+            "merge_loses_row_height",
+            "no cell outside the area tells the height of a covered row and the table's heights disagree, so the height would be lost and the merge could not be split again",
+        )
+        .with_detail(json!({"row": r})));
+    }
     let holding: Vec<&Cell> = absorbed
         .iter()
         .copied()
@@ -430,7 +447,6 @@ pub(crate) fn merge(
     }
 
     let widths = column_widths(&xml, &g)?;
-    let heights = row_heights(&g, rows.clone())?;
     let span = child(&xml, survivor.el, "cellSpan")?;
     put(&xml, span, "colSpan", col_span, &mut cuts)?;
     put(&xml, span, "rowSpan", row_span, &mut cuts)?;
@@ -536,7 +552,18 @@ fn single_cell(
 
 pub(crate) fn split(d: &mut Draft, target: &str) -> Result<()> {
     let node = d.node(target, Some(Kind::Cell))?;
-    gate(d.doc.cell_split_block_reason(&node))?;
+    let reason = d.doc.cell_split_block_reason(&node);
+    if let (Some("split_too_many_cells"), Some(a)) = (reason.as_deref(), d.doc.cell_addr(&node)) {
+        return Err(unsupported(
+            "split_too_many_cells",
+            &format!("cell.split adds at most {MAX_SPLIT_CELLS} cells"),
+        )
+        .with_detail(json!({
+            "newCells": u64::from(a.row_span) * u64::from(a.col_span) - 1,
+            "limit": MAX_SPLIT_CELLS,
+        })));
+    }
+    gate(reason)?;
     let table = parent_table(d, &node)?;
     let g = open(d, &table)?;
     let xml = d.doc.doc_of(&table).clone();

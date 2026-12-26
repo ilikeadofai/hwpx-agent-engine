@@ -1,7 +1,10 @@
 //! Paged `element.query` with optional full text, bounded by response bytes.
 use crate::registry::{QueryMatchShape, QueryParagraphShape, TextContinuationShape};
 use hae_diag::{Code, EngineError, Result, Stage};
-use hae_model::{query::Query, Document, Kind, Node};
+use hae_model::{
+    query::{Outlines, Query},
+    Document, Kind, Node,
+};
 use serde::Serialize;
 use serde_json::{json, Value};
 use unicode_segmentation::UnicodeSegmentation;
@@ -77,9 +80,10 @@ pub(crate) fn page(doc: &Document, q: &Query, p: &Page) -> Result<Value> {
         .ok_or_else(too_small)?;
     let mut used = 0;
     let mut matches = Vec::new();
+    let outlines = doc.outlines();
     for (i, &n) in nodes.iter().enumerate().skip(start).take(limit) {
         let text_start = p.text_start.filter(|_| i == start);
-        let mut item = full_match(doc, n, p.include_text, text_start)?;
+        let mut item = full_match(doc, &outlines, n, p.include_text, text_start)?;
         // One byte for the comma between matches.
         let mut size = encoded_len(&item) + 1;
         if used + size > room {
@@ -116,12 +120,13 @@ fn bad_text_start() -> EngineError {
 
 fn full_match(
     doc: &Document,
+    outlines: &Outlines,
     n: &Node,
     include_text: bool,
     text_start: Option<usize>,
 ) -> Result<QueryMatchShape> {
     let mut item = QueryMatchShape {
-        outline: doc.outline(n),
+        outline: outlines.outline(n),
         text: None,
         text_start,
         grapheme_count: None,

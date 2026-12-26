@@ -972,6 +972,220 @@ fn forged_candidates_are_refused() {
     }
 }
 
+/// `[row, col, rowSpan, colSpan, height, header]` of one synthetic cell.
+type Shape = [usize; 6];
+/// A file whose only table has exactly these empty cells, 1000 wide per column.
+/// Heights are stored as given, also when they disagree.
+fn shaped(rows: usize, cols: usize, cells: &[Shape]) -> Vec<u8> {
+    let (mut c, _) = made(1, 2, &[]);
+    let xml = c.section();
+    let (first, last) = (xml.find("<hp:tr>").unwrap(), xml.rfind("</hp:tr>").unwrap());
+    let tc = &xml[xml.find("<hp:tc ").unwrap()..xml.find("</hp:tc>").unwrap() + 8];
+    let set = |s: &str, name: &str, v: usize| {
+        let at = s.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+        let end = at + s[at..].find('"').unwrap();
+        format!("{}{v}{}", &s[..at], &s[end..])
+    };
+    let mut body = String::new();
+    for r in 0..rows {
+        body.push_str("<hp:tr>");
+        for &[row, col, rs, cs, h, header] in cells.iter().filter(|c| c[0] == r) {
+            let size = tc.find("<hp:cellSz").unwrap();
+            let mut one = set(&tc[..size], "header", header);
+            for (name, v) in [
+                ("rowAddr", row),
+                ("colAddr", col),
+                ("rowSpan", rs),
+                ("colSpan", cs),
+            ] {
+                one = set(&one, name, v);
+            }
+            let sz = set(&set(&tc[size..], "width", cs * 1000), "height", h);
+            body.push_str(&one);
+            body.push_str(&sz);
+        }
+        body.push_str("</hp:tr>");
+    }
+    let table = xml.find("<hp:tbl ").unwrap();
+    let head = set(&xml[table..first], "rowCnt", rows);
+    let head = set(&head, "colCnt", cols);
+    let sz = head.find("<hp:sz ").unwrap();
+    let head = format!("{}{}", &head[..sz], set(&head[sz..], "width", cols * 1000));
+    let xml = format!("{}{head}{body}{}", &xml[..table], &xml[last + 8..]);
+    repack(&c.export(), &xml)
+}
+/// One `rows` x `cols` merged cell with a border row below and a border column
+/// to the right, so that every width and height is known.
+fn one_big_cell(rows: usize, cols: usize) -> Vec<u8> {
+    let mut cells = vec![[0, 0, rows, cols, rows * 500, 0]];
+    cells.extend((0..rows).map(|r| [r, cols, 1, 1, 500, 0]));
+    cells.extend((0..=cols).map(|c| [rows, c, 1, 1, 500, 0]));
+    shaped(rows + 1, cols + 1, &cells)
+}
+
+#[test]
+fn split_makes_at_most_1024_cells() {
+    let bytes = one_big_cell(25, 41);
+    let mut c = Case::open(&bytes);
+    let t = c.table(0);
+    let cell = c.cells(&t)[0].clone();
+    assert_eq!(cell.split, json!({"available":true}));
+    let r = c.ok("cell.split", json!({"target":cell.id}));
+    let created = r["cellSpans"][0]["created"].as_array().unwrap().len();
+    assert_eq!(created, 2 * 1024);
+    c.undo_all(1, &bytes);
+
+    let bytes = one_big_cell(27, 38);
+    let mut c = Case::open(&bytes);
+    let t = c.table(0);
+    let cell = c.cells(&t)[0].clone();
+    let want = json!({"available":false,"reason":"split_too_many_cells"});
+    assert_eq!(cell.split, want);
+    let r = c.refuses(
+        "cell.split",
+        json!({"target":cell.id}),
+        "split_too_many_cells",
+    );
+    let detail = r.diagnostics[0].detail.as_ref().unwrap();
+    assert_eq!(detail["newCells"], 1025);
+    assert_eq!(detail["limit"], 1024);
+    // The verifier has the limit too, whatever the candidate holds.
+    let doc = Document::open(bytes, &Limits::default()).unwrap();
+    let node = doc.node(&c.cells(&t)[0].id).cloned();
+    let node = node.unwrap_or_else(|| {
+        let mut all = doc.nodes.iter();
+        all.find(|n| n.kind == Kind::Cell).unwrap().clone()
+    });
+    let op = json!({"op":"cell.split","entry":SECTION,"path":doc.doc_of(&node).path(node.el)});
+    let ops = [serde_json::from_value(op).unwrap()];
+    let e = verify_archive(&doc.original, &c.export(), &ops, &Limits::default()).unwrap_err();
+    assert!(e.to_string().contains("1024"), "{e}");
+}
+
+#[test]
+fn a_merge_never_loses_the_height_of_a_row() {
+    // Row 1 has one single-row cell; the merged cell beside it disagrees.
+    let cells = |h: usize| {
+        [
+            [0, 0, 1, 1, 1000, 0],
+            [0, 1, 1, 1, 1000, 0],
+            [1, 0, 1, 1, 1000, 0],
+            [1, 1, 2, 1, h, 0],
+            [2, 0, 1, 1, 1000, 0],
+        ]
+    };
+    let bytes = shaped(3, 2, &cells(700));
+    let mut c = Case::open(&bytes);
+    let t = c.table(0);
+    let r = c.refuses(
+        "cell.merge",
+        area(&t, [0, 0, 2, 1]),
+        "merge_loses_row_height",
+    );
+    assert_eq!(r.diagnostics[0].detail.as_ref().unwrap()["row"], 1);
+    // Merging within a row loses nothing.
+    c.ok("cell.merge", area(&t, [0, 0, 1, 2]));
+    c.undo_all(1, &bytes);
+    // The verifier refuses the same request with its own rule.
+    let doc = Document::open(bytes, &Limits::default()).unwrap();
+    let node = doc.nodes.iter().find(|n| n.kind == Kind::Table).unwrap();
+    let op = json!({"op":"cell.merge","entry":SECTION,"path":doc.doc_of(node).path(node.el),
+        "row":0,"col":0,"rowSpan":2,"colSpan":1,"content":"refuse"});
+    let ops = [serde_json::from_value(op).unwrap()];
+    let e = verify_archive(&doc.original, &c.export(), &ops, &Limits::default()).unwrap_err();
+    assert!(e.to_string().contains("row height"), "{e}");
+
+    // With heights that agree the difference still gives row 1.
+    let bytes = shaped(3, 2, &cells(2000));
+    let mut c = Case::open(&bytes);
+    let t = c.table(0);
+    let before = grid(&c.doc(), 0);
+    c.ok("cell.merge", area(&t, [0, 0, 2, 1]));
+    let keep = c.at(&t, 0, 0);
+    c.ok("cell.split", json!({"target":keep}));
+    assert_eq!(grid(&c.doc(), 0), before);
+    c.undo_all(2, &bytes);
+}
+
+#[test]
+fn a_table_without_any_legal_area_is_not_offered_for_merging() {
+    let bytes = shaped(
+        3,
+        3,
+        &[
+            [0, 0, 2, 1, 1000, 0],
+            [0, 1, 1, 1, 1000, 1],
+            [0, 2, 1, 1, 900, 0],
+            [1, 1, 2, 1, 999, 0],
+            [1, 2, 2, 1, 999, 0],
+            [2, 0, 1, 1, 1000, 0],
+        ],
+    );
+    let mut c = Case::open(&bytes);
+    let t = c.table(0);
+    let offer = c.tables()[0]["edits"]["cell.merge"].clone();
+    assert_eq!(try_every_area(&mut c, &t, 3, 3), None);
+    let want = json!({"available":false,"reason":"no_mergeable_area"});
+    assert_eq!(offer, want);
+}
+
+/// Small tables of every kind of disagreement: what the query offers is what
+/// works, and whatever was merged can be split again.
+#[test]
+fn offered_merges_and_splits_agree_with_the_commands_on_irregular_tables() {
+    let mut seed = 0x2545_f491u32;
+    let mut next = |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        seed as usize % n
+    };
+    let (mut offered, mut refused) = (0, 0);
+    for _ in 0..60 {
+        let mut free = [[true; 3]; 3];
+        let mut cells: Vec<Shape> = Vec::new();
+        for row in 0..3 {
+            for col in 0..3 {
+                if !free[row][col] {
+                    continue;
+                }
+                let (mut rs, mut cs) = (1 + next(3 - row), 1 + next(3 - col));
+                if (row..row + rs).any(|r| (col..col + cs).any(|c| !free[r][c])) {
+                    (rs, cs) = (1, 1);
+                }
+                for line in &mut free[row..row + rs] {
+                    line[col..col + cs].fill(false);
+                }
+                let height = rs * 1000 + [0, 0, 0, 50][next(4)];
+                cells.push([row, col, rs, cs, height, usize::from(next(8) == 0)]);
+            }
+        }
+        // Rows and columns in which no cell starts are another refusal.
+        if (0..3).any(|i| cells.iter().all(|c| c[0] != i) || cells.iter().all(|c| c[1] != i)) {
+            continue;
+        }
+        let bytes = shaped(3, 3, &cells);
+        let mut c = Case::open(&bytes);
+        let t = c.table(0);
+        let offer = c.tables()[0]["edits"]["cell.merge"]["available"] == true;
+        if c.tables()[0]["edits"]["cell.merge"]["reason"] == "table_geometry_unsupported" {
+            continue;
+        }
+        let found = try_every_area(&mut c, &t, 3, 3);
+        assert_eq!(found.is_some(), offer, "{cells:?}");
+        let Some(a) = found else {
+            refused += 1;
+            continue;
+        };
+        offered += 1;
+        c.ok("cell.merge", area(&t, a));
+        let keep = c.at(&t, a[0], a[1]);
+        c.ok("cell.split", json!({"target":keep}));
+        c.undo_all(2, &bytes);
+    }
+    assert!(offered > 5 && refused > 5, "{offered} {refused}");
+}
+
 /// Every rectangle of a small table, tried with `content`; what is advertised
 /// for the table must agree with whether any of them works.
 fn try_every_area(c: &mut Case, t: &str, rows: usize, cols: usize) -> Option<[usize; 4]> {
@@ -1109,6 +1323,44 @@ macro_rules! real_form {
         }
     };
 }
+/// Table facts are computed once per query and descendants are read as one
+/// stretch of the node list; neither may change an answer.
+#[test]
+fn a_query_answers_like_a_look_at_each_node() {
+    for bytes in [
+        STRUCTURE,
+        include_bytes!("../../../tests/fixtures/corpus/gyehoek-reference.hwpx"),
+        include_bytes!("../../../tests/fixtures/corpus/research-school-plan-reference.hwpx"),
+    ] {
+        let doc = Document::open(bytes.to_vec(), &Limits::default()).unwrap();
+        for kind in [Kind::Table, Kind::Cell] {
+            let q = hae_model::query::Query {
+                kind: Some(kind),
+                ..Default::default()
+            };
+            let all = doc.query(&q).unwrap().matches;
+            let nodes: Vec<_> = doc.nodes.iter().filter(|n| n.kind == kind).collect();
+            assert_eq!(all.len(), nodes.len());
+            for (one, n) in all.iter().zip(nodes) {
+                assert_eq!(json!(one), json!(doc.outline(n)));
+                let name = if kind == Kind::Cell {
+                    "cell.split"
+                } else {
+                    "cell.merge"
+                };
+                let direct = match kind {
+                    Kind::Cell => doc.cell_split_block_reason(n),
+                    _ => doc.cell_merge_block_reason(n),
+                };
+                assert_eq!(one.edits[name].reason, direct);
+                let below: Vec<_> = doc.descendants(&n.id).map(|m| &m.id).collect();
+                let walked = doc.nodes.iter().filter(|m| doc.is_descendant(m, &n.id));
+                assert_eq!(below, walked.map(|m| &m.id).collect::<Vec<_>>());
+            }
+        }
+    }
+}
+
 // Areas are tried one by one in tables of at most $limit slots.
 // 47 merged cells in all; two sit in a table that holds another table.
 real_form!(

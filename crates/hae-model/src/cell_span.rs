@@ -42,6 +42,9 @@ struct Slot {
     height: usize,
     header: bool,
 }
+/// Cells one `cell.split` may add; the same limit as `table.insert`.
+pub const MAX_SPLIT_CELLS: u64 = 1024;
+
 /// A grid that passed the geometry predicate.
 struct Grid {
     rows: usize,
@@ -49,6 +52,19 @@ struct Grid {
     cells: Vec<Slot>,
     /// Cell index covering each slot, row-major.
     owner: Vec<usize>,
+    /// Single-row cells of each row; the tallest one is the row's height.
+    singles: Vec<usize>,
+    /// Whether all heights form one system, which gives the other rows theirs.
+    heights_agree: bool,
+}
+
+/// What discovery needs to know about one table, computed once and used for
+/// the table and all of its cells.
+pub(crate) struct TableFacts {
+    /// Why no `cell.merge` or `cell.split` works anywhere in the table.
+    reason: Option<String>,
+    /// Absent when `reason` is set.
+    grid: Option<Grid>,
 }
 
 impl Grid {
@@ -93,11 +109,20 @@ impl Grid {
                 });
             }
         }
-        (!owner.contains(&usize::MAX)).then_some(Self {
+        if owner.contains(&usize::MAX) {
+            return None;
+        }
+        let mut singles = vec![0; rows];
+        for c in cells.iter().filter(|c| c.area.rows == 1) {
+            singles[c.area.row] += 1;
+        }
+        Some(Self {
+            heights_agree: heights_agree(rows, &cells),
             rows,
             cols,
             cells,
             owner,
+            singles,
         })
     }
 
@@ -129,11 +154,13 @@ impl Grid {
         }
     }
 
-    /// Whether every row and column still starts a cell when `area` becomes one
-    /// cell, and the area does not mix title and ordinary cells.
+    /// Whether every row and column still starts a cell and every row still has
+    /// a height when `area` becomes one cell, and the area does not mix title
+    /// and ordinary cells.
     fn may_merge(&self, area: Area, row_starts: &[usize], col_starts: &[usize]) -> bool {
         let mut rows = vec![0usize; area.rows];
         let mut cols = vec![0usize; area.cols];
+        let mut singles = vec![0usize; area.rows];
         let first = self.cells[self.owner[area.row * self.cols + area.col]].header;
         for r in 0..area.rows {
             for c in 0..area.cols {
@@ -144,15 +171,21 @@ impl Grid {
                 if (cell.area.row, cell.area.col) == (area.row + r, area.col + c) {
                     rows[r] += 1;
                     cols[c] += 1;
+                    singles[r] += usize::from(cell.area.rows == 1);
                 }
             }
         }
         (1..area.rows).all(|r| row_starts[area.row + r] > rows[r])
             && (1..area.cols).all(|c| col_starts[area.col + c] > cols[c])
+            // A merge within one row leaves a single-row cell there itself.
+            && (area.rows == 1
+                || self.heights_agree
+                || (0..area.rows).all(|r| self.singles[area.row + r] > singles[r]))
     }
 
     /// Any legal merge contains a cell and its right or lower neighbour, and
-    /// the smallest whole area around that pair is then legal too.
+    /// the smallest whole area around that pair is then legal too: it takes no
+    /// cell away that the larger one leaves.
     fn mergeable(&self) -> bool {
         let mut row_starts = vec![0usize; self.rows];
         let mut col_starts = vec![0usize; self.cols];
@@ -180,40 +213,36 @@ impl Grid {
     /// Whether each covered row has a height: from its own single-row cells,
     /// or, for a row without one, from a table whose heights all agree.
     fn heights_known(&self, rows: std::ops::Range<usize>) -> bool {
-        let mut own = vec![false; self.rows];
-        for c in self.cells.iter().filter(|c| c.area.rows == 1) {
-            own[c.area.row] = true;
-        }
-        own[rows].iter().all(|&k| k) || self.heights_agree()
+        self.heights_agree || self.singles[rows].iter().all(|&n| n > 0)
     }
+}
 
-    fn heights_agree(&self) -> bool {
-        let mut edge: Vec<Option<i64>> = vec![None; self.rows + 1];
-        edge[0] = Some(0);
-        loop {
-            let mut progress = false;
-            for c in &self.cells {
-                let (a, b, h) = (c.area.row, c.area.row + c.area.rows, c.height as i64);
-                match (edge[a], edge[b]) {
-                    (Some(x), Some(y)) if y - x != h => return false,
-                    (Some(x), None) => {
-                        edge[b] = Some(x + h);
-                        progress = true;
-                    }
-                    (None, Some(y)) => {
-                        edge[a] = Some(y - h);
-                        progress = true;
-                    }
-                    _ => {}
+fn heights_agree(rows: usize, cells: &[Slot]) -> bool {
+    let mut edge: Vec<Option<i64>> = vec![None; rows + 1];
+    edge[0] = Some(0);
+    loop {
+        let mut progress = false;
+        for c in cells {
+            let (a, b, h) = (c.area.row, c.area.row + c.area.rows, c.height as i64);
+            match (edge[a], edge[b]) {
+                (Some(x), Some(y)) if y - x != h => return false,
+                (Some(x), None) => {
+                    edge[b] = Some(x + h);
+                    progress = true;
                 }
-            }
-            if !progress {
-                break;
+                (None, Some(y)) => {
+                    edge[a] = Some(y - h);
+                    progress = true;
+                }
+                _ => {}
             }
         }
-        edge.windows(2)
-            .all(|e| matches!((e[0], e[1]), (Some(a), Some(b)) if b > a))
+        if !progress {
+            break;
+        }
     }
+    edge.windows(2)
+        .all(|e| matches!((e[0], e[1]), (Some(a), Some(b)) if b > a))
 }
 
 /// Children of `hp:tc` that a new cell copies or a merge replaces.
@@ -261,50 +290,85 @@ impl Document {
             })
     }
 
+    /// [`TableFacts`] of a table node.
+    pub(crate) fn table_facts(&self, table: &Node) -> TableFacts {
+        let reason = self
+            .check_editable(table)
+            .err()
+            .map(|e| e.reason().unwrap_or("not_editable").to_string())
+            .or_else(|| self.cell_span_table_reason(table));
+        let grid = match reason {
+            None => Grid::read(self.doc_of(table), table.el),
+            Some(_) => None,
+        };
+        let unread = || grid.is_none().then(|| "table_geometry_unsupported".into());
+        TableFacts {
+            reason: reason.or_else(unread),
+            grid,
+        }
+    }
+
+    /// The table a cell belongs to.
+    pub(crate) fn cell_table<'a>(&'a self, cell: &Node) -> Option<&'a Node> {
+        let d = self.doc_of(cell);
+        let table = d.ancestors(cell.el).find(|&i| hp(d, i, "tbl"))?;
+        let mut parent = cell.parent.as_deref().and_then(|id| self.node(id));
+        while let Some(n) = parent.filter(|n| n.el != table) {
+            parent = n.parent.as_deref().and_then(|id| self.node(id));
+        }
+        parent
+    }
+
     /// Why no request of `cell.merge` can succeed on this table. The area,
     /// title cells inside it and the content rule are checked per request.
     pub fn cell_merge_block_reason(&self, table: &Node) -> Option<String> {
-        self.cell_span_table_reason(table).or_else(|| {
-            match Grid::read(self.doc_of(table), table.el) {
-                None => Some("table_geometry_unsupported".into()),
-                Some(g) => (!g.mergeable()).then(|| "no_mergeable_area".into()),
-            }
-        })
+        self.table_facts(table).merge_block_reason()
     }
 
     /// Why `cell.split` refuses this cell; `None` means it succeeds.
     pub fn cell_split_block_reason(&self, cell: &Node) -> Option<String> {
+        self.cell_split_reason_with(cell, |table| {
+            self.table_facts(table).split_reason(self, cell)
+        })
+    }
+
+    /// `facts` is asked only for merged cells, with the table of the cell.
+    pub(crate) fn cell_split_reason_with<'a>(
+        &'a self,
+        cell: &Node,
+        facts: impl FnOnce(&'a Node) -> Option<String>,
+    ) -> Option<String> {
+        let unsupported = || Some("table_geometry_unsupported".into());
         let Some(addr) = self.cell_addr(cell) else {
-            return Some("table_geometry_unsupported".into());
+            return unsupported();
         };
         // Cheap and by far the most common answer.
         if (addr.row_span, addr.col_span) == (1, 1) {
             return Some("cell_not_merged".into());
         }
-        let d = self.doc_of(cell);
-        let table = d
-            .ancestors(cell.el)
-            .find(|&i| hp(d, i, "tbl"))
-            .and_then(|i| {
-                self.nodes
-                    .iter()
-                    .find(|n| n.entry == cell.entry && n.el == i)
-            });
-        let Some(table) = table else {
-            return Some("table_geometry_unsupported".into());
-        };
-        if let Some(r) = self
-            .check_editable(table)
-            .err()
-            .map(|e| e.reason().unwrap_or("not_editable").to_string())
-            .or_else(|| self.cell_span_table_reason(table))
-        {
-            return Some(r);
+        self.cell_table(cell).map_or_else(unsupported, facts)
+    }
+}
+
+impl TableFacts {
+    fn merge_block_reason(&self) -> Option<String> {
+        let none = |g: &Grid| (!g.mergeable()).then(|| "no_mergeable_area".into());
+        let reason = self.reason.clone();
+        reason.or_else(|| self.grid.as_ref().and_then(none))
+    }
+
+    /// `cell` is a merged cell of this table.
+    pub(crate) fn split_reason(&self, doc: &Document, cell: &Node) -> Option<String> {
+        if self.reason.is_some() {
+            return self.reason.clone();
         }
-        let Some(g) = Grid::read(d, table.el) else {
+        let (Some(g), Some(addr)) = (&self.grid, doc.cell_addr(cell)) else {
             return Some("table_geometry_unsupported".into());
         };
-        if !clonable(d, cell.el) {
+        if u64::from(addr.row_span) * u64::from(addr.col_span) > MAX_SPLIT_CELLS + 1 {
+            return Some("split_too_many_cells".into());
+        }
+        if !clonable(doc.doc_of(cell), cell.el) {
             return Some("cell_template_unsupported".into());
         }
         let top = addr.row as usize;

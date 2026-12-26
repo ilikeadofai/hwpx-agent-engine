@@ -3907,13 +3907,14 @@ impl SessionExecutor {
 
         let mut changed_nodes = Vec::new();
         let mut created_nodes = Vec::new();
+        let (base_outlines, target_outlines) = (base_doc.outlines(), target_doc.outlines());
         for b in &target_doc.nodes {
             let Some(a) = base_doc.node(&b.id) else {
                 created_nodes.push(json!({"nodeId": b.id, "kind": b.kind}));
                 continue;
             };
-            let oa = base_doc.outline(a);
-            let ob = target_doc.outline(b);
+            let oa = base_outlines.outline(a);
+            let ob = target_outlines.outline(b);
             let ta = base_doc.node_text(a);
             let tb = target_doc.node_text(b);
             if ta != tb || oa.media != ob.media {

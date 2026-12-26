@@ -858,10 +858,24 @@ impl Document {
 
     /// Children nodes of `id` in document order.
     pub fn children(&self, id: &str) -> impl Iterator<Item = &Node> {
-        let id = id.to_string();
-        self.nodes
-            .iter()
-            .filter(move |n| n.parent.as_deref() == Some(id.as_str()))
+        let own = id.to_string();
+        self.descendants(id)
+            .filter(move |n| n.parent.as_deref() == Some(own.as_str()))
+    }
+
+    /// Every node below `id`, in document order. Nodes are kept in document
+    /// order, so these follow their ancestor directly.
+    pub fn descendants(&self, id: &str) -> impl Iterator<Item = &Node> {
+        let at = self.by_id.get(id).copied();
+        let below = at.map_or(&[][..], |i| &self.nodes[i + 1..]);
+        let end = at.map_or(0, |i| {
+            let n = &self.nodes[i];
+            self.doc_of(n).el(n.el).outer().end
+        });
+        let entry = at.map(|i| self.nodes[i].entry.as_str());
+        below.iter().take_while(move |n| {
+            Some(n.entry.as_str()) == entry && self.doc_of(n).el(n.el).outer().start < end
+        })
     }
 
     /// Edit permission checks for one node (spec §4).

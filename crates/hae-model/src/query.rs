@@ -1,5 +1,6 @@
 //! document.inspect / element.query / element.get views (spec §7).
 
+use crate::cell_span::TableFacts;
 use crate::para::{extends_previous_grapheme, text_element_supported, TextSpan, TextSpans};
 use crate::{is_hp, Document, Kind, Node, PieceKind};
 use hae_diag::{Code, EngineError, Result, Stage};
@@ -7,7 +8,9 @@ use hae_package::{NS_HC, NS_HH};
 use hae_xml::Item;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
+use std::rc::Rc;
 use unicode_segmentation::UnicodeSegmentation;
 
 pub const PREVIEW_GRAPHEMES: usize = 60;
@@ -587,7 +590,63 @@ fn resize_paragraph_violation(
     None
 }
 
+/// Outlines of many nodes of one document. What holds for a whole table is
+/// computed once instead of once per cell.
+pub struct Outlines<'a> {
+    doc: &'a Document,
+    /// Per table nodeId: why `cell.setSize` cannot use the table's geometry.
+    sizes: RefCell<HashMap<&'a str, Option<String>>>,
+    spans: RefCell<HashMap<&'a str, Rc<TableFacts>>>,
+}
+
+impl<'a> Outlines<'a> {
+    pub fn outline(&self, n: &Node) -> Outline {
+        self.doc.outline_with(n, self)
+    }
+
+    fn set_size_geometry(&self, table: &'a Node) -> Option<String> {
+        let mut known = self.sizes.borrow_mut();
+        let compute = || self.doc.table_geometry_block_reason(table, None, true);
+        known.entry(&table.id).or_insert_with(compute).clone()
+    }
+
+    fn table_facts(&self, table: &'a Node) -> Rc<TableFacts> {
+        let mut known = self.spans.borrow_mut();
+        let compute = || Rc::new(self.doc.table_facts(table));
+        known.entry(&table.id).or_insert_with(compute).clone()
+    }
+
+    fn cell_set_size_reason(&self, cell: &Node) -> Option<String> {
+        let table = self.doc.cell_table(cell);
+        table
+            .map_or(Some("table_geometry_unsupported".into()), |t| {
+                self.set_size_geometry(t)
+            })
+            .or_else(|| {
+                self.doc
+                    .cell_addr(cell)
+                    .is_some_and(|a| a.row_span != 1 || a.col_span != 1)
+                    .then(|| "merged_cell_size_unsupported".into())
+            })
+    }
+
+    fn cell_split_reason(&self, cell: &Node) -> Option<String> {
+        self.doc.cell_split_reason_with(cell, |table| {
+            self.table_facts(table).split_reason(self.doc, cell)
+        })
+    }
+}
+
 impl Document {
+    /// For outlining many nodes; see [`Outlines`].
+    pub fn outlines(&self) -> Outlines<'_> {
+        Outlines {
+            doc: self,
+            sizes: RefCell::default(),
+            spans: RefCell::default(),
+        }
+    }
+
     /// Deterministic failures for material edits. No-op requests may bypass the
     /// save gate; those do not constitute an editing capability.
     fn verification_block_reason(&self, n: &Node) -> Option<String> {
@@ -611,11 +670,7 @@ impl Document {
         match n.kind {
             Kind::Paragraph => self.para_text(n).map(|p| p.text).unwrap_or_default(),
             Kind::Cell | Kind::Table | Kind::Section => {
-                let paras: Vec<&Node> = self
-                    .nodes
-                    .iter()
-                    .filter(|m| m.kind == Kind::Paragraph && self.is_descendant(m, &n.id))
-                    .collect();
+                let paras = self.children_deep(n, Kind::Paragraph);
                 paras
                     .iter()
                     .map(|p| self.node_text(p))
@@ -986,7 +1041,12 @@ impl Document {
         }
     }
 
-    fn edits(&self, n: &Node, spans: &TextSpans) -> BTreeMap<String, EditAvailability> {
+    fn edits(
+        &self,
+        n: &Node,
+        spans: &TextSpans,
+        tables: &Outlines,
+    ) -> BTreeMap<String, EditAvailability> {
         let global = self
             .check_editable(n)
             .err()
@@ -1071,11 +1131,8 @@ impl Document {
                     "cell.setFormat",
                     self.cell_command_block_reason("cell.setFormat", n),
                 );
-                add(
-                    "cell.setSize",
-                    self.cell_command_block_reason("cell.setSize", n),
-                );
-                add("cell.split", self.cell_split_block_reason(n));
+                add("cell.setSize", tables.cell_set_size_reason(n));
+                add("cell.split", tables.cell_split_reason(n));
                 add("cell.setText", self.cell_set_text_block_reason(n));
                 let e = edits.get_mut("cell.setText").unwrap();
                 if e.available
@@ -1122,7 +1179,7 @@ impl Document {
     /// Why no command is available; command-specific reasons are in edits.
     pub fn edit_block_reason(&self, n: &Node) -> Option<String> {
         let spans = self.paragraph_text_spans(n);
-        self.edits_block_reason(n, &self.edits(n, &spans))
+        self.edits_block_reason(n, &self.edits(n, &spans, &self.outlines()))
     }
 
     fn edits_block_reason(
@@ -1157,11 +1214,7 @@ impl Document {
         if direct.is_empty() {
             return Some("cell_paragraph_count".into());
         }
-        if self
-            .nodes
-            .iter()
-            .any(|m| m.kind == Kind::Table && self.is_descendant(m, &n.id))
-        {
+        if self.descendants(&n.id).any(|m| m.kind == Kind::Table) {
             return Some("nested_table".into());
         }
         None
@@ -1264,19 +1317,7 @@ impl Document {
             "cell.setFormat" => (child_attr(xml, n.el, "cellMargin", "left").is_none()
                 || xml.el(n.el).attr("borderFillIDRef").is_none())
             .then(|| "table_geometry_unsupported".into()),
-            "cell.setSize" => {
-                let owner = xml
-                    .ancestors(n.el)
-                    .find(|&i| is_hp(xml.el(i).ns.as_deref()) && xml.el(i).local == "tbl")
-                    .and_then(|i| self.nodes.iter().find(|m| m.entry == n.entry && m.el == i));
-                let geometry = owner.map_or(Some("table_geometry_unsupported".into()), |t| {
-                    self.table_geometry_block_reason(t, None, true)
-                });
-                let merged = self
-                    .cell_addr(n)
-                    .is_some_and(|a| a.row_span != 1 || a.col_span != 1);
-                geometry.or_else(|| merged.then(|| "merged_cell_size_unsupported".into()))
-            }
+            "cell.setSize" => self.outlines().cell_set_size_reason(n),
             _ => None,
         }
     }
@@ -1721,13 +1762,14 @@ impl Document {
 
     /// Every node of `kind` below `n`, in document order.
     pub fn children_deep(&self, n: &Node, kind: Kind) -> Vec<&Node> {
-        self.nodes
-            .iter()
-            .filter(|m| m.kind == kind && self.is_descendant(m, &n.id))
-            .collect()
+        self.descendants(&n.id).filter(|m| m.kind == kind).collect()
     }
 
     pub fn outline(&self, n: &Node) -> Outline {
+        self.outlines().outline(n)
+    }
+
+    fn outline_with(&self, n: &Node, tables: &Outlines) -> Outline {
         let doc = self.doc_of(n);
         let el = doc.el(n.el);
         let preview = match n.kind {
@@ -1781,7 +1823,7 @@ impl Document {
             None
         };
         let spans = self.paragraph_text_spans(n);
-        let edits = self.edits(n, &spans);
+        let edits = self.edits(n, &spans, tables);
         let block = self.edits_block_reason(n, &edits);
         Outline {
             node_id: n.id.clone(),
@@ -1831,8 +1873,9 @@ impl Document {
 
     pub fn query(&self, q: &Query) -> Result<QueryResult> {
         let (nodes, unaligned_matches) = self.query_nodes(q)?;
+        let outlines = self.outlines();
         Ok(QueryResult {
-            matches: nodes.into_iter().map(|n| self.outline(n)).collect(),
+            matches: nodes.into_iter().map(|n| outlines.outline(n)).collect(),
             unaligned_matches,
         })
     }
