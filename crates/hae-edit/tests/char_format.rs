@@ -29,7 +29,7 @@ fn format(
         d,
         &[EditOp::TextFormat {
             target,
-            range,
+            range: Some(range),
             props: serde_json::from_value::<CharProps>(props).unwrap(),
             preserve,
         }],

@@ -272,7 +272,8 @@ pub enum EditOp {
     },
     TextFormat {
         target: String,
-        range: Range<usize>,
+        /// `None` formats the whole paragraph as it stands at this step.
+        range: Option<Range<usize>>,
         props: CharProps,
         preserve: bool,
     },

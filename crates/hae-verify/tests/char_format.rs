@@ -22,7 +22,7 @@ fn op() -> VerifyOperation {
     VerifyOperation::TextFormat {
         entry: SECTION.into(),
         path: vec![0],
-        range: 1..4,
+        range: Some(1..4),
         props: CharProps {
             bold: Some(true),
             ..Default::default()
@@ -149,7 +149,7 @@ fn text_format_gate_accepts_new_shape_but_rejects_id_and_property_tampering() {
     let request = || VerifyOperation::TextFormat {
         entry: SECTION.into(),
         path: vec![0],
-        range: 1..4,
+        range: Some(1..4),
         props: CharProps {
             italic: Some(true),
             ..Default::default()

@@ -3081,11 +3081,12 @@ impl SessionExecutor {
                     .node(&p.target)
                     .map(|n| (n.entry.clone(), doc.doc_of(n).path(n.el)))
                     .unwrap_or_default();
+                let range = p.range.map(|r| r.start..r.end);
                 let props = serde_json::to_value(&p.props).unwrap();
                 Ok((
                     EditOp::TextFormat {
                         target: p.target,
-                        range: p.range.start..p.range.end,
+                        range: range.clone(),
                         props: serde_json::from_value(props.clone()).map_err(|e| {
                             wrap_err(EngineError::new(
                                 Code::InvalidRequest,
@@ -3098,7 +3099,7 @@ impl SessionExecutor {
                     VerifyOperation::TextFormat {
                         entry,
                         path,
-                        range: p.range.start..p.range.end,
+                        range,
                         props: serde_json::from_value(props).map_err(|e| {
                             wrap_err(EngineError::new(
                                 Code::InvalidRequest,

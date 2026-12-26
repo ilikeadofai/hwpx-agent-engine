@@ -423,7 +423,9 @@ pub struct CharPropsParam {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TextFormatParams {
     pub target: String,
-    pub range: TextRangeParam,
+    /// Half-open grapheme range; omit it to format the whole paragraph.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range: Option<TextRangeParam>,
     pub props: CharPropsParam,
     #[serde(default)]
     pub controls: Controls,
@@ -2206,7 +2208,7 @@ define_commands! {
     },
     TextFormat {
         name: "text.format", cli: "text-format", mcp: "text_format",
-        summary: "Format a non-empty grapheme range: bold/italic/underline/strikeout, heightHwpunit 100..100000, textColor #RRGGBB, font (a face already in the document), script superscript/subscript/normal; reuse or add at most one charPr; preserve skips controls and rejects field boundaries",
+        summary: "Format a non-empty grapheme range, or the whole paragraph when range is omitted: bold/italic/underline/strikeout, heightHwpunit 100..100000, textColor #RRGGBB, font (a face already in the document), script superscript/subscript/normal; reuse or add at most one charPr; preserve skips controls and rejects field boundaries",
         category: Mutation,
         mutates: true, doc: true, ver: true, seq: true, dry: true, hist: true,
         stage1: true, reason: None,

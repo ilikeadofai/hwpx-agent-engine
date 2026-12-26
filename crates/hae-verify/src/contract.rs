@@ -376,7 +376,9 @@ pub enum VerifyOperation {
     TextFormat {
         entry: String,
         path: Vec<usize>,
-        range: Range<usize>,
+        /// `None`: every grapheme of the paragraph, counted by the gate itself.
+        #[serde(default)]
+        range: Option<Range<usize>>,
         props: CharProps,
         #[serde(default)]
         preserve: bool,

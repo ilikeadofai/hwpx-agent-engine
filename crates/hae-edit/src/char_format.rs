@@ -431,13 +431,26 @@ fn run_bytes(
 pub(crate) fn text_format(
     d: &mut Draft,
     target: &str,
-    range: Range<usize>,
+    range: Option<Range<usize>>,
     props: &CharProps,
     preserve: bool,
 ) -> Result<()> {
     props.validate()?;
     let para = d.node(target, Some(Kind::Paragraph))?;
     let pt = d.doc.para_text(&para)?;
+    let range = match range {
+        Some(range) => range,
+        None if pt.grapheme_len() == 0 => {
+            return Err(EngineError::new(
+                Code::InvalidRange,
+                Stage::Validate,
+                "the paragraph has no text to format",
+            )
+            .with_reason("empty_paragraph")
+            .with_target(target));
+        }
+        None => 0..pt.grapheme_len(),
+    };
     if range.start >= range.end {
         return Err(EngineError::new(
             Code::InvalidRange,
