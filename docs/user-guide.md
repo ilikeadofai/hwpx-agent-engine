@@ -28,7 +28,7 @@
 - **되돌리기·다시 실행 및 미리보기**: 작업 전 가상 적용(`dryRun`), 변경 내역 비교(`document_diff`), 실행 취소(`history_undo`)·다시 실행(`history_redo`), 외부 렌더러 연동을 통한 PNG/SVG 미리보기(`document_preview`)를 지원합니다.
 
 ### 하지 않는 것 및 한계 (0.3 기준 제외 범위)
-- **전체 HWP/HWPX 기능 지원 아님**: 새 문서·문단과 새 직사각형 표·그림·네이티브 수식을 만들고 표 자체를 삭제할 수 있습니다. 새 객체 삽입은 구역 직속 문단 앞·뒤의 독립 문단으로 한정합니다. 문단 나누기·합치기·이동, 다른 문서에서 복사, 셀 병합·분할, 병합 셀을 가르는 행·열 구조 변경, 구역·도형·필드·스타일 정의 새 생성, 각주·미주·글상자 안 문단의 추가·삭제는 지원하지 않습니다. 구형 `.hwp`(HWP5 바이너리)는 `hwp5.inspect` 읽기 전용 조회만 제공합니다.
+- **전체 HWP/HWPX 기능 지원 아님**: 새 문서·문단과 새 직사각형 표·그림·네이티브 수식을 만들고 표 자체를 삭제할 수 있습니다. 새 표는 구역 직속 문단 앞·뒤에만 넣습니다. 새 그림·수식은 표 셀 안 문단의 앞·뒤나 빈 셀 안에도 넣을 수 있습니다. 문단 나누기·합치기·이동, 다른 문서에서 복사, 셀 병합·분할, 병합 셀을 가르는 행·열 구조 변경, 구역·도형·필드·스타일 정의 새 생성, 각주·미주·글상자 안 문단의 추가·삭제는 지원하지 않습니다. 구형 `.hwp`(HWP5 바이너리)는 `hwp5.inspect` 읽기 전용 조회만 제공합니다.
 - **읽기 전용 문서**: 암호화된 문서는 열지 않으며, 전자서명이나 변경 추적(Track Changes)이 들어 있는 문서는 열어서 내용을 조회하거나 무편집 상태로 내보내는 것만 허용하고 편집은 거절합니다. 변경 추적 표시와 작성자는 `trackchange_list`로 확인합니다.
 - **외부 렌더러 별도 준비 필요**: 이 엔진에는 미리보기 렌더러가 내장되어 있지 않습니다. `document_preview`는 별도의 `rhwp` 실행 파일과 `bubblewrap`(`bwrap`) 샌드박스 도구, 읽을 수 있는 글꼴 폴더가 필요합니다. 환경 변수(`HAE_RHWP`, `HAE_BWRAP`, `HAE_FONT_DIR`, `HAE_RASTER`)를 지정하면 **항상 그 값을 쓰고**, 지정하지 않으면 실행 파일 옆·`../bin`·저장소의 개발 트리·`PATH` 순서로 스스로 찾습니다. 찾지 못하면 실행하지 않고 `RENDERER_UNAVAILABLE`로 거절하며 해결 방법을 함께 알려 줍니다(WSL이 아닌 Windows는 기본적으로 거절입니다: [플랫폼별 격리 보장](decisions/renderer-isolation-platforms.md)).
 - **엔진 구현 완료 범위와 Windows 한컴오피스 실기 호환성(단계 4 예정)의 구분**: 현재 엔진의 파일 편집·보존 검증·격리 미리보기 기능은 구현되어 있으나, 수정된 문서를 실제 Windows 한컴오피스(한글)에서 열었을 때의 실기 호환성 및 조판 대조 검증(단계 4)은 별도 확인 대상입니다. `document_preview`가 만드는 SVG/PNG 이미지와 쪽 번호는 외부 렌더러(`rhwp`)가 어림잡아 계산한 **추정치**이므로 실제 Windows 한컴오피스의 줄바꿈·쪽 나눔·표현 범위와 100% 일치한다고 보장하지 않습니다.
@@ -784,7 +784,7 @@ AI 에이전트에게 *"보고서 제목을 바꾸고 가운데 정렬한 다음
 | `FORMAT_COLLAPSED` *(경고)* | **글자 모양 통합 경고**: 서로 다른 글자 모양(글꼴·크기·색상 등)이 적용된 여러 구간을 한 번에 교체하여, 새 글자가 첫 글자의 모양으로 통일되었음을 알려주는 경고입니다. |
 | `FONT_ALREADY_SET` *(안내)* | **이미 그 글꼴임**: `text.format`에 `font`를 줬지만 범위가 이미 요청한 모양이라 바꾼 것이 없습니다. 오류가 아닙니다. `detail.fontLanguages`는 그 글꼴이 있는 언어, `fontLanguagesUnchanged`는 없어서 다른 글꼴로 남은 언어입니다. |
 | `EQUATION_FONT_PREFIX_AMBIGUOUS` *(경고)* | **수식 글꼴 명령 접두 경고**: 수식 스크립트에서 대소문자가 정확히 `rm`/`RM`/`it`/`IT`/`bold`/`BOLD`인 토큰이 ASCII 영문자·숫자에 바로 붙어 있어, rhwp 0.8.7의 HWP 수식 렉서가 그 부분을 글꼴 명령으로 소비합니다. 예: `RMS`는 `RM`+`S`로 읽힙니다. 스크립트를 자동 수정하거나 거절하지 않으며, `detail`의 `offset`(코드포인트)과 `utf8Offset`(바이트), `occurrences`(최대 8개)로 위치를 알려 줍니다. 식별자라면 `{R}{M}{S}`처럼 글자를 각각 묶고, 글꼴 명령이 의도라면 `rm {S}`처럼 띄우거나 묶으세요. |
-| `OBJECT_WIDER_THAN_CELL` *(경고)* | **개체가 셀보다 넓음**: 셀에 넣은 그림·수식이 셀 안쪽 너비보다 넓습니다. 요청한 크기 그대로 들어갔습니다. `detail.availableWidth` 이하의 `width`로 다시 넣거나 열을 넓히세요. |
+| `OBJECT_WIDER_THAN_CELL` *(경고)* | **개체가 셀보다 넓음**: 셀에 넣은 그림·수식이 셀 안쪽 너비보다 넓습니다. 요청한 크기 그대로 들어갔습니다. 줄이려면 먼저 `history.undo`로 되돌린 뒤 `detail.availableWidth` 이하의 `width`로 다시 넣으세요. 되돌리지 않고 다시 넣으면 `into`는 셀이 비어 있지 않아 거절되고, `before`·`after`는 개체가 하나 더 생깁니다. `dryRun`으로 먼저 실행하면 문서를 바꾸지 않고 같은 경고를 볼 수 있습니다. |
 | `RENDERER_UNAVAILABLE` | **미리보기 렌더러 사용 불가**: `document_preview`를 호출했으나 외부 렌더러를 찾지 못했거나(`renderer_not_configured`, 메시지에 살펴본 경로와 `HAE_RHWP` 안내 포함), 지정·탐색한 실행 파일이 없거나(`renderer_missing`), `bubblewrap`(`HAE_BWRAP`) 격리 자가 점검에 실패했거나(`sandbox_unverified`, Windows에서 opt-in이 꺼져 있을 때 포함), PNG 작업 파일이 없거나(`raster_worker_missing`·`raster_worker_not_configured`), 렌더링 제한 시간(60초)을 넘겼을 때(`timeout`) 발생합니다. 미리보기만 실패할 뿐 문서 내용은 전혀 바뀌지 않습니다. |
 | `PREVIEW_PAGE_LIMIT` *(경고)* | **미리보기 100쪽 제한 경고**: 문서 전체가 100쪽을 넘어 앞의 100쪽까지만 렌더링했습니다(결과 `status`는 `"partial"`이 됩니다). |
 | `INVALID_REQUEST` / `UNKNOWN_COMMAND` | **잘못된 요청 형식 / 알 수 없는 명령**: 명령 이름이 틀렸거나, 필수 인자가 빠졌거나, 줄간격 백분율(`1`~`1000`)·미리보기 쪽 번호(`1`~`100`개, 1 이상) 범위를 벗어났거나, 새 텍스트에 줄바꿈·탭 문자를 넣었을 때 발생합니다. |
@@ -1276,10 +1276,10 @@ external은 null로 남기되 ZIP payload가 있으면 해시는 제공합니다
 ```
 
 - **가능한지 확인**: `element.query`로 셀이나 문단을 조회해 `edits["image.insert"]`, `edits["equation.insert"]`를 봅니다. 셀에는 `requires: {"position":"into"}`가 함께 나옵니다.
-- **크기**: 요청한 `width`·`height`를 그대로 씁니다. 셀 안쪽 너비(셀 너비에서 좌우 여백을 뺀 값)보다 넓으면 넣기는 하되 `OBJECT_WIDER_THAN_CELL` 경고로 들어갈 수 있는 너비(`detail.availableWidth`)를 알립니다. 문단 자체의 여백은 계산에 넣지 않습니다.
+- **크기**: 요청한 `width`·`height`를 그대로 씁니다. 셀 안쪽 너비(셀 너비에서 좌우 여백을 뺀 값)보다 넓으면 넣기는 하되 `OBJECT_WIDER_THAN_CELL` 경고로 들어갈 수 있는 너비(`detail.availableWidth`)를 알립니다. 문단 자체의 여백은 계산에 넣지 않습니다. `dryRun`으로 먼저 실행하면 문서를 바꾸지 않고 이 경고를 볼 수 있습니다. 이미 넣었다면 `history.undo`로 되돌린 뒤 작은 `width`로 다시 넣으세요.
 - **행 높이**: 셀에 기록된 높이는 바꾸지 않습니다. 다른 셀 편집과 같습니다. 한컴오피스가 화면에 배치할 때 행을 늘립니다. 줄 간격이 "고정 값"인 문단에서는 그림이 잘려 보일 수 있습니다.
 - **결과**: `into`는 `objects[].created`에 그림(수식)만 나오고, 담은 문단은 `objects[].carrier`에 나옵니다. 일괄 실행에서는 `$steps[N].cell[행][열]`(→ `into`)과 `$steps[N].cell[행][열].paragraph[0]`(→ `before`·`after`)을 대상으로 쓸 수 있습니다.
-- **거절**: 빈 문단 하나가 아닌 셀에 `into`를 쓰면 `cell_single_empty_paragraph_required`, 표 안의 표는 `nested_cell`, 안에 표가 든 셀은 `nested_table`입니다. 병합된 셀은 됩니다.
+- **거절**: 빈 문단 하나가 아닌 셀에 `into`를 쓰면 `cell_single_empty_paragraph_required`, 표 안의 표는 `nested_cell`, 안에 표가 든 셀은 `nested_table`입니다. 빈 문단의 줄 배치 캐시가 글자 자리보다 앞에 있으면 `cell_layout_cache_before_run`이며, 이때는 그 문단에 `before`·`after`를 씁니다. 첫 run에 `charPrIDRef`가 없는 문단의 앞·뒤는 `paragraph_template_unsupported`입니다. 셀 문단이 잠겨 있으면 `into`도 그 잠금 사유로 거절합니다. 병합된 셀은 됩니다.
 
 사진 칸 두 개를 채우는 표를 한 번에 만드는 예:
 
