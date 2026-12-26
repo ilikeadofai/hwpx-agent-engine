@@ -15,7 +15,7 @@
   칠한 뒤 표 아래에 문단을 붙이는 일이 배치 하나, Undo 한 번으로 끝난다. 선택자는 `paragraph[i]`,
   `table`, `cell[r][c]`, `cell[r][c].paragraph[i]`, `equation`, `picture`, `carrier`다. 검증기는 편집기가
   알려 준 위치를 받지 않고 요소의 위치를 스스로 계산한다. 응답에 `references`가 추가된다(참조를 쓴
-  배치에만).
+  배치에만). `hae script`에서도 스크립트 변수와 섞어 쓸 수 있다.
 
 ### 수정
 

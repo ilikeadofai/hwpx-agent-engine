@@ -75,7 +75,7 @@ document.inspect / element.query / element.get으로 구조와 현재 내용을 
   /absolute/path/to/steps.json
 ```
 
-`hae script`의 `$revision`은 현재 버전, `$lastMatchNodeId`는 직전 검색의 유일한 대상이다. 조회가 여러 요소를 반환하면 ID를 확정한 뒤 편집한다. 독립적인 `hae run` 호출 사이에는 열린 문서나 Undo 상태가 유지되지 않는다.
+`hae script`의 `$revision`은 현재 버전, `$lastMatchNodeId`는 직전 검색의 유일한 대상이다. `command.batch` 안의 `$steps[N].<선택자>`는 스크립트 변수가 아니라 같은 배치의 앞 단계가 만든 요소를 가리킨다. 조회가 여러 요소를 반환하면 ID를 확정한 뒤 편집한다. 독립적인 `hae run` 호출 사이에는 열린 문서나 Undo 상태가 유지되지 않는다.
 
 표 셀은 표 ID와 `row`·`col`로 찾고 반환된 `textPreview`를 대조한다. `textContains`로 셀을 검색하는 방식에 의존하지 않는다. 필요하면 셀의 자식 문단을 따로 조회한다.
 
