@@ -735,3 +735,56 @@ fn version_flag_reports_the_workspace_package_version() {
     );
     assert_eq!(env!("CARGO_PKG_VERSION"), "0.4.0");
 }
+
+/// `$steps[N]...` belongs to `command.batch`; the script resolver must hand it
+/// on while still filling in its own variables in the same batch.
+#[test]
+fn script_passes_batch_step_references_to_the_executor() {
+    let t = TempDir::new("batch-refs");
+    let run = |name: &str, tail: Value| {
+        let doc = t.path().join(format!("{name}.hwpx"));
+        let mut steps = vec![
+            json!({"command":"document.create","params":{"path":doc,"paragraphs":["owner","anchor"]}}),
+            json!({"command":"document.open","params":{"path":doc}}),
+            json!({"command":"element.query","params":{"kind":"paragraph","textContains":"anchor"},"saveAs":"steps"}),
+        ];
+        steps.extend(tail.as_array().unwrap().iter().cloned());
+        let script = t.path().join(format!("{name}.json"));
+        fs::write(&script, serde_json::to_vec(&steps).unwrap()).unwrap();
+        hae_mode("script", t.path()).arg(&script).output().unwrap()
+    };
+
+    let output = run(
+        "batch",
+        json!([
+            {"command":"command.batch","expectedVersion":"$revision","params":{"steps":[
+                {"command":"paragraph.insert","params":{"target":"$lastMatchNodeId","position":"after","text":"first","count":2}},
+                {"command":"paragraph.format","params":{"target":"$steps[0].paragraph[1]","alignment":"RIGHT"}},
+                // A saved value named `steps` keeps its own `$steps.field` form.
+                {"command":"paragraph.insert","params":{"target":"$steps.matches.0.nodeId","position":"before","text":"above"}}
+            ]}},
+            {"command":"element.query","params":{"kind":"paragraph"}}
+        ]),
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    let replies: Vec<Value> = serde_json::from_slice(&output.stdout).unwrap();
+    let references = &replies[3]["result"]["references"];
+    assert_eq!(references.as_array().unwrap().len(), 1, "{references}");
+    assert_eq!(references[0]["reference"], "$steps[0].paragraph[1]");
+    let paragraphs = replies[4]["result"]["matches"].as_array().unwrap();
+    let texts: Vec<_> = paragraphs.iter().map(|m| &m["textPreview"]).collect();
+    assert_eq!(texts, ["owner", "above", "anchor", "first", "first"]);
+    assert_eq!(paragraphs[4]["nodeId"], references[0]["nodeId"]);
+
+    // Outside a batch the executor, not the script resolver, refuses it.
+    let output = run(
+        "single",
+        json!([{"command":"paragraph.format","expectedVersion":0,
+            "params":{"target":"$steps[0].paragraph[0]","alignment":"RIGHT"}}]),
+    );
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let replies: Vec<Value> = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(replies[3]["ok"], false);
+    assert_eq!(replies[3]["diagnostics"][0]["code"], "TARGET_NOT_FOUND");
+}
