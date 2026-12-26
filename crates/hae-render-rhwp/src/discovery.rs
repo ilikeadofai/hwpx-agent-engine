@@ -1000,7 +1000,7 @@ mod tests {
         #[cfg(not(unix))]
         assert_eq!(
             out.searched.iter().map(|e| e.verdict).collect::<Vec<_>>(),
-            [Verdict::Missing, Verdict::Found, Verdict::Found]
+            [Verdict::Missing, Verdict::Found]
         );
         assert!(out.searched_str(8).contains("missing"));
     }
@@ -1193,7 +1193,11 @@ mod tests {
         );
         assert_eq!(
             got[1],
-            home.join(".local/share/fonts").display().to_string()
+            home.join(".local")
+                .join("share")
+                .join("fonts")
+                .display()
+                .to_string()
         );
         assert_eq!(got[2], home.join(".fonts").display().to_string());
         assert_eq!(
@@ -1201,8 +1205,11 @@ mod tests {
             ["appFontDir", "userFontDir", "userFontDir"]
         );
         // `/usr/share/fonts` keeps its place as the first system directory.
-        let first_system = got.iter().position(|p| p == "/usr/share/fonts").unwrap();
-        assert_eq!(first_system, 3);
+        // Windows takes its system directories from the environment instead.
+        #[cfg(unix)]
+        assert_eq!(got.iter().position(|p| p == "/usr/share/fonts").unwrap(), 3);
+        #[cfg(not(unix))]
+        assert_eq!(got.len(), 3);
     }
 
     /// A directory over the per-file font limit, cheaply (sparse file).
