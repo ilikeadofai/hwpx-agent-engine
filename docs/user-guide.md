@@ -576,7 +576,7 @@ AI 에이전트에게 *"보고서 제목을 바꾸고 가운데 정렬한 다음
   - `paragraph.insert` 단계: `paragraph[i]`(새 문단 중 i번째)
   - `table.insert` 단계: `table`, `cell[행][열]`, `cell[행][열].paragraph[i]`
   - `equation.insert`·`image.insert` 단계: 각각 `equation`, `picture`
-  - 표·수식·그림을 담은 새 문단: `carrier`
+  - 표·수식·그림을 담은 문단: `carrier`(셀에 `into`로 넣었으면 원래 있던 셀 문단)
   - 번호는 모두 0부터이고 **만들 때의 위치**입니다. 뒤에서 행을 끼워 넣어도 `cell[0][0]`은 처음 만든 그 칸입니다. `table.insertRow`로 늘린 칸이나 `cell.setText`로 늘린 문단은 가리킬 수 없습니다.
   - 응답의 `references`가 단계마다 쓴 표현과 실제 `nodeId`를 알려 줍니다. `dryRun`에서는 새 노드가 남지 않으므로 `null`입니다.
   - 잘못된 표현, 자기·뒤 단계, 종류가 다른 요소, 범위 밖 번호, 중간에 지운 요소는 `step_reference_*` 사유와 `detail.failedStep`으로 거절하고 문서를 바꾸지 않습니다. 단일 명령에서는 쓸 수 없습니다(`TARGET_NOT_FOUND`).
@@ -784,6 +784,7 @@ AI 에이전트에게 *"보고서 제목을 바꾸고 가운데 정렬한 다음
 | `FORMAT_COLLAPSED` *(경고)* | **글자 모양 통합 경고**: 서로 다른 글자 모양(글꼴·크기·색상 등)이 적용된 여러 구간을 한 번에 교체하여, 새 글자가 첫 글자의 모양으로 통일되었음을 알려주는 경고입니다. |
 | `FONT_ALREADY_SET` *(안내)* | **이미 그 글꼴임**: `text.format`에 `font`를 줬지만 범위가 이미 요청한 모양이라 바꾼 것이 없습니다. 오류가 아닙니다. `detail.fontLanguages`는 그 글꼴이 있는 언어, `fontLanguagesUnchanged`는 없어서 다른 글꼴로 남은 언어입니다. |
 | `EQUATION_FONT_PREFIX_AMBIGUOUS` *(경고)* | **수식 글꼴 명령 접두 경고**: 수식 스크립트에서 대소문자가 정확히 `rm`/`RM`/`it`/`IT`/`bold`/`BOLD`인 토큰이 ASCII 영문자·숫자에 바로 붙어 있어, rhwp 0.8.7의 HWP 수식 렉서가 그 부분을 글꼴 명령으로 소비합니다. 예: `RMS`는 `RM`+`S`로 읽힙니다. 스크립트를 자동 수정하거나 거절하지 않으며, `detail`의 `offset`(코드포인트)과 `utf8Offset`(바이트), `occurrences`(최대 8개)로 위치를 알려 줍니다. 식별자라면 `{R}{M}{S}`처럼 글자를 각각 묶고, 글꼴 명령이 의도라면 `rm {S}`처럼 띄우거나 묶으세요. |
+| `OBJECT_WIDER_THAN_CELL` *(경고)* | **개체가 셀보다 넓음**: 셀에 넣은 그림·수식이 셀 안쪽 너비보다 넓습니다. 요청한 크기 그대로 들어갔습니다. `detail.availableWidth` 이하의 `width`로 다시 넣거나 열을 넓히세요. |
 | `RENDERER_UNAVAILABLE` | **미리보기 렌더러 사용 불가**: `document_preview`를 호출했으나 외부 렌더러를 찾지 못했거나(`renderer_not_configured`, 메시지에 살펴본 경로와 `HAE_RHWP` 안내 포함), 지정·탐색한 실행 파일이 없거나(`renderer_missing`), `bubblewrap`(`HAE_BWRAP`) 격리 자가 점검에 실패했거나(`sandbox_unverified`, Windows에서 opt-in이 꺼져 있을 때 포함), PNG 작업 파일이 없거나(`raster_worker_missing`·`raster_worker_not_configured`), 렌더링 제한 시간(60초)을 넘겼을 때(`timeout`) 발생합니다. 미리보기만 실패할 뿐 문서 내용은 전혀 바뀌지 않습니다. |
 | `PREVIEW_PAGE_LIMIT` *(경고)* | **미리보기 100쪽 제한 경고**: 문서 전체가 100쪽을 넘어 앞의 100쪽까지만 렌더링했습니다(결과 `status`는 `"partial"`이 됩니다). |
 | `INVALID_REQUEST` / `UNKNOWN_COMMAND` | **잘못된 요청 형식 / 알 수 없는 명령**: 명령 이름이 틀렸거나, 필수 인자가 빠졌거나, 줄간격 백분율(`1`~`1000`)·미리보기 쪽 번호(`1`~`100`개, 1 이상) 범위를 벗어났거나, 새 텍스트에 줄바꿈·탭 문자를 넣었을 때 발생합니다. |
@@ -1222,7 +1223,7 @@ external은 null로 남기되 ZIP payload가 있으면 해시는 제공합니다
 
 ## 새 표·그림·수식과 표 삭제
 
-구역 직속 문단의 `nodeId`를 먼저 조회하고, 그 문단의 `before` 또는 `after` 위치에 독립 문단과 새 객체를 만듭니다. 원문에 같은 종류의 객체가 없어도 됩니다. 첫 문단이 구역 속성(`secPr`)을 소유하면 그 문단 앞에는 삽입할 수 없습니다. 표 셀·각주·글상자 안을 기준으로 한 새 객체 삽입은 지원하지 않습니다.
+구역 직속 문단의 `nodeId`를 먼저 조회하고, 그 문단의 `before` 또는 `after` 위치에 독립 문단과 새 객체를 만듭니다. 원문에 같은 종류의 객체가 없어도 됩니다. 첫 문단이 구역 속성(`secPr`)을 소유하면 그 문단 앞에는 삽입할 수 없습니다. 표는 구역 직속 문단 옆에만 만들 수 있고, 그림과 수식은 표 셀 안에도 넣을 수 있습니다(아래 "셀 안에 그림·수식 넣기"). 머리말·꼬리말·각주·글상자 안은 지원하지 않습니다.
 
 다음은 각 명령의 `params` 예시입니다. MCP 도구 이름은 각각 `table_insert`, `image_insert`, `equation_insert`, `equation_measure`, `table_delete`입니다. 삽입·삭제에는 `expectedVersion`을 현재 버전으로 지정합니다. 문서 없는 읽기 조회인 `equation_measure`에는 `expectedVersion`이 필요하지 않습니다. CLI·JSONL에서는 점이 들어간 명령 이름을 씁니다.
 
@@ -1258,11 +1259,48 @@ external은 null로 남기되 ZIP payload가 있으면 해시는 제공합니다
 
 `equation.insert`는 HWP 전용 스크립트를 가진 네이티브 수식 개체를 만듭니다. `a over b`, `sqrt {x}`, `sum _ {i=1} ^ {N} x _ i` 같은 HWP 문법을 사용합니다. 기존 편집 명령과 같은 제한에 따라 역슬래시·따옴표 escape, 마크업·제어 문자, 불균형 중괄호 표기는 거절합니다. LaTeX를 자동 번역하지 않습니다. **글꼴 명령 접두 주의**: `rm`·`RM`·`it`·`IT`·`bold`·`BOLD`가 ASCII 영문자·숫자에 공백/중괄호 없이 붙으면 rhwp 0.8.7의 HWP 수식 렉서가 이를 글꼴 명령으로 읽습니다. 예를 들어 함수 이름 `RMS(x)`는 `RM` 명령 + `S(x)`가 되어 미리보기에서 `S(x)`처럼 보일 수 있습니다. 이때 `equation.insert`·`equation.setScript`·`equation.measure`는 `EQUATION_FONT_PREFIX_AMBIGUOUS` 경고와 코드포인트/UTF-8 위치를 돌려주지만 **스크립트를 고치거나 요청을 거절하지 않습니다**. 숫자 토큰 뒤에 붙은 `1RMS`·`2.5RMS`·`x_1RMS`도 같은 경고 대상이지만, `x1RMS`·`1e3RMS`처럼 숫자가 명령 실행 안에 있으면 경고하지 않습니다. 식별자라면 `{R}{M}{S}(x)`, 글꼴 명령이 의도라면 `rm {S}`처럼 명시하세요. 대소문자가 다른 `RmS`나 따옴표 안 문자열은 이 규칙에 걸리지 않습니다. 상자 크기는 명시한 요청값이며 실제 글리프 측정이나 한컴 조판 보장값이 아닙니다. 짧은 분수에 지나치게 넓은 상자를 주면 rhwp 프리뷰에서 가로로 늘어나는 현상을 확인했으므로 수식에 맞는 치수를 지정하고 실제 문서 프로그램에서 확인합니다. 새 수식의 속성을 바꾸려면 생성된 수식 ID를 조회한 다음 `equation.setProperties`를 호출합니다.
 
+### 셀 안에 그림·수식 넣기
+
+`image.insert`와 `equation.insert`는 두 방법으로 표 셀 안에 넣습니다.
+
+빈 사진 칸처럼 **셀에 빈 문단 하나만 있으면** 셀의 `nodeId`와 `"into"`를 씁니다. 원래 있던 문단 안에 들어가므로 빈 줄이 남지 않고, 문단의 `nodeId`도 그대로입니다.
+
+```json
+{"target":"셀 nodeId","position":"into","path":"/허용된/입력폴더/photo.png","width":12000,"height":9000}
+```
+
+**셀에 이미 글이 있으면** 셀 안 문단의 `nodeId`와 `"before"` 또는 `"after"`를 씁니다. 그 셀에 새 문단이 생깁니다.
+
+```json
+{"target":"셀 안 문단 nodeId","position":"after","script":"a over b","width":4000,"height":2400}
+```
+
+- **가능한지 확인**: `element.query`로 셀이나 문단을 조회해 `edits["image.insert"]`, `edits["equation.insert"]`를 봅니다. 셀에는 `requires: {"position":"into"}`가 함께 나옵니다.
+- **크기**: 요청한 `width`·`height`를 그대로 씁니다. 셀 안쪽 너비(셀 너비에서 좌우 여백을 뺀 값)보다 넓으면 넣기는 하되 `OBJECT_WIDER_THAN_CELL` 경고로 들어갈 수 있는 너비(`detail.availableWidth`)를 알립니다. 문단 자체의 여백은 계산에 넣지 않습니다.
+- **행 높이**: 셀에 기록된 높이는 바꾸지 않습니다. 다른 셀 편집과 같습니다. 한컴오피스가 화면에 배치할 때 행을 늘립니다. 줄 간격이 "고정 값"인 문단에서는 그림이 잘려 보일 수 있습니다.
+- **결과**: `into`는 `objects[].created`에 그림(수식)만 나오고, 담은 문단은 `objects[].carrier`에 나옵니다. 일괄 실행에서는 `$steps[N].cell[행][열]`(→ `into`)과 `$steps[N].cell[행][열].paragraph[0]`(→ `before`·`after`)을 대상으로 쓸 수 있습니다.
+- **거절**: 빈 문단 하나가 아닌 셀에 `into`를 쓰면 `cell_single_empty_paragraph_required`, 표 안의 표는 `nested_cell`, 안에 표가 든 셀은 `nested_table`입니다. 병합된 셀은 됩니다.
+
+사진 칸 두 개를 채우는 표를 한 번에 만드는 예:
+
+```json
+{"documentId":"doc-1","expectedVersion":3,"steps":[
+  {"command":"table.insert","params":{"target":"n-기준문단","position":"after","rows":1,"columns":2,"width":28000,"rowHeight":9000}},
+  {"command":"image.insert","params":{"target":"$steps[0].cell[0][0]","position":"into","path":"/허용된/입력폴더/a.png","width":12000,"height":9000}},
+  {"command":"image.insert","params":{"target":"$steps[0].cell[0][1]","position":"into","path":"/허용된/입력폴더/b.png","width":12000,"height":9000}},
+  {"command":"paragraph.insert","params":{"target":"$steps[1].carrier","position":"after","text":"실험 전"}}
+]}
+```
+
+### 수식 상자 크기 재기
+
 ```json
 {"script":"a over b","baseUnit":1000}
 ```
 
 `equation.measure`는 `equation.insert`에 넘길 상자 크기를 설정된 격리 rhwp 렌더러로 미리 재어 봅니다. `script`는 `equation.insert`와 똑같은 HWP 문법 제한을 통과해야 하고, `baseUnit`은 기본 `1000`이며 `1..=1_000_000`입니다. 기본 `baseUnit=1000`으로 측정한 응답의 `width`·`height`(HWPUNIT)를 그대로 `equation.insert`에 넣을 수 있습니다. 현재 `equation.insert`는 `baseUnit=1000`으로 생성하므로, 다른 단위로 측정한 값만 넘겨도 그 단위가 삽입 속성에 자동 반영되지는 않습니다. 이 값은 rhwp 0.8.7 기준의 렌더러 일치 제안이며 한컴오피스 조판과 같다는 보증이 아니고(`nativeComparison: "not_checked"`), 추정값으로 대체하지도 않습니다. 문서를 열 필요가 없고 문서 바이트·revision·이력·스냅샷을 바꾸지 않습니다. 렌더러가 설정되지 않았으면 `RENDERER_UNAVAILABLE`(`renderer_not_configured`)로 실패합니다. `RMS`처럼 글꼴 명령 접두가 의심되는 스크립트는 `equation.insert`와 동일한 `EQUATION_FONT_PREFIX_AMBIGUOUS` 경고를 `diagnostics`에 담아 돌려주며, 측정값 자체는 바꾸지 않습니다.
+
+### 치수, 표 삭제와 공통 규칙
 
 치수 단위는 모두 HWPUNIT(1/7200인치)입니다. 그림·수식의 `width`와 `height`, 표의 `width`와 `rowHeight`는 각각 `1..=1_000_000`이며 각 열 너비도 양수여야 합니다. 긴 셀 내용의 실제 높이와 페이지 나눔은 문서 프로그램이 재계산합니다.
 

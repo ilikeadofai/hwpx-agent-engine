@@ -31,13 +31,13 @@ AI 에이전트와 사람이 같은 명령으로 기존 `.hwpx` 문서를 안전
 - **표 (12개)**:
   `table.get`(격자·병합·셀 조회), `table.insert`(새 직사각형 표·선택적 머리행 굵게/음영·공통 글자 높이·열 정렬·테두리), `table.delete`(표 부분 트리 삭제), `cell.setText`(단일·다문단 `paragraphs`·병합 기준 셀·`allowParagraphCountChange`로 문단 수 변경), `cell.setFormat`(기존 `borderFill`·배경색·여백, 명시적 `createResources`로 검증된 복제 허용), `cell.setSize`(비병합 셀 열·행 크기), `table.setColumnWidths`, `table.setRowHeights`, `table.insertRow`, `table.deleteRow`, `table.insertColumn`, `table.deleteColumn`
 - **수식 (6개)**:
-  `equation.list`, `equation.get`, `equation.insert`(새 네이티브 HWP 수식), `equation.measure`(설정된 rhwp 렌더러로 수식 스크립트의 HWPUNIT 상자 크기 측정 — 문서 불필요·읽기 전용), `equation.setScript`(일반 텍스트 수식 스크립트 교체), `equation.setProperties`(`baseLine`·`textColor`·`font`·`baseUnit`·`lineMode`·`version`)
+  `equation.list`, `equation.get`, `equation.insert`(새 네이티브 HWP 수식, 표 셀 안에도 삽입), `equation.measure`(설정된 rhwp 렌더러로 수식 스크립트의 HWPUNIT 상자 크기 측정 — 문서 불필요·읽기 전용), `equation.setScript`(일반 텍스트 수식 스크립트 교체), `equation.setProperties`(`baseLine`·`textColor`·`font`·`baseUnit`·`lineMode`·`version`)
 - **필드·양식 (3개)**:
   `field.list`, `field.setText`(`CLICK_HERE`·`HYPERLINK` 표시 텍스트 채우기), `form.fill`(라벨 셀 오른쪽·아래 빈 셀 일괄 채우기)
 - **쪽 설정·머리말 (5개)**:
   `section.getPage`, `section.setPage`(기존 용지 방향·크기·여백), `section.setPageNumbering`(쪽 시작 방식·번호), `section.setVisibility`(첫 쪽 머리말·꼬리말·쪽번호·테두리·채우기 표시), `header.setText`(기존 머리말·꼬리말 직접 문단 텍스트 교체)
 - **그림 (4개)**:
-  `picture.list`, `image.insert`(새 정적 PNG/JPEG와 미디어 등록), `image.replace`(기존 프레임 유지 정적 PNG/JPEG 교체), `image.fit`(`contain`·`cover`·`stretch` 비율·자르기 맞춤)
+  `picture.list`, `image.insert`(새 정적 PNG/JPEG와 미디어 등록, 표 셀 안에도 삽입), `image.replace`(기존 프레임 유지 정적 PNG/JPEG 교체), `image.fit`(`contain`·`cover`·`stretch` 비율·자르기 맞춤)
 - **생성 (3개)**:
   `document.create`(최소 HWPX를 처음부터 만들기), `paragraph.insert`(기준 문단 앞·뒤에 문단 추가 — 문단 모양·글자 모양 복제 또는 `formatFrom` 문단에서 가져오기, 새 nodeId), `paragraph.delete`(표·개체·필드가 든 문단과 구역 속성 문단은 거절)
 - **내보내기·저장 (3개)**:

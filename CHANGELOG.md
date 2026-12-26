@@ -9,6 +9,17 @@
 
 ## [Unreleased]
 
+### 추가
+
+- `image.insert`·`equation.insert`를 표 셀 안에서 쓸 수 있다. 셀 문단을 대상으로 `before`·`after`를 주면
+  그 셀에 새 문단을 만들고, 셀을 대상으로 `position:"into"`를 주면 셀의 빈 문단 안에 넣는다. `into`는
+  문단을 늘리지 않고 원래 `nodeId`를 유지하며, 담은 문단을 `objects[].carrier`로 알린다. 병합된 셀도 된다.
+  셀에 빈 문단 하나만 있지 않으면 `cell_single_empty_paragraph_required`로 거절한다. `table.insert`는
+  전처럼 구역 문단 옆에만 넣는다.
+- 진단 `OBJECT_WIDER_THAN_CELL`(경고): 셀에 넣은 개체가 셀 안쪽 너비보다 넓을 때 들어갈 수 있는 너비를
+  알린다. 크기는 바꾸지 않는다.
+- `element.query`의 `edits`: 셀에도 `image.insert`·`equation.insert`가 나온다.
+
 ## [0.5.0] - 2026-12-26
 
 명령 67개. 한컴오피스에서 열어 보는 확인은 1.0 전으로 미뤘다.
