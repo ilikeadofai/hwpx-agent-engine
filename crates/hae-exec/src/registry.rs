@@ -1173,7 +1173,8 @@ pub struct ObjectStructureResultShape {
     pub after_version: u64,
     pub changed_ids: Vec<String>,
     pub history_evicted: bool,
-    /// Per step: `command`, `entry`, `position` (inserts only), `created`
+    /// Per step: `command`, `entry`, `position` (inserts only), `carrier`
+    /// (`into` only: nodeId of the reused cell paragraph), `created`
     /// [{nodeId, kind, row, col}] and `removed` [nodeId].
     pub objects: Vec<Value>,
 }
@@ -1689,6 +1690,18 @@ fn schema_json<T: JsonSchema>() -> Value {
         }
         schema["properties"]["position"] =
             serde_json::json!({"type":"string","enum":["before","after"]});
+    }
+    if matches!(
+        schema["title"].as_str(),
+        Some("EquationInsertParams" | "ImageInsertParams")
+    ) {
+        schema["properties"]["target"]["description"] = serde_json::json!(
+            "nodeId of a section or table-cell paragraph (position before/after), or of a cell whose only paragraph is empty (position into)."
+        );
+        schema["properties"]["position"] = serde_json::json!({
+            "type":"string","enum":["before","after","into"],
+            "description":"before/after: new paragraph next to the target paragraph. into: inside the empty paragraph of the target cell; no paragraph is added."
+        });
     }
     if schema["title"] == "TableInsertParams" {
         schema["properties"]["rows"] =
@@ -2264,7 +2277,7 @@ define_commands! {
     },
     EquationInsert {
         name: "equation.insert", cli: "equation-insert", mcp: "equation_insert",
-        summary: "Insert one native HWP equation on a new carrier paragraph before/after a top-level `target`; explicit script (bounded HWP notation, never Unicode/LaTeX substitution) and positive HWPUNIT width/height (<=1000000); no existing equation is required; creates a new carrier-paragraph node and equation node with new nodeIds; refuses nested anchors", category: Mutation,
+        summary: "Insert one native HWP equation on a new carrier paragraph before/after a section or table-cell paragraph `target`, or `into` an empty cell; explicit script (bounded HWP notation, never Unicode/LaTeX substitution) and positive HWPUNIT width/height (<=1000000); no existing equation is required; creates a new equation node (and carrier-paragraph node unless `into`) with new nodeIds; warns when wider than the cell; refuses nested-table, header/footer, note and text-box anchors", category: Mutation,
         mutates: true, doc: true, ver: true, seq: true, dry: true, hist: true,
         stage1: true, reason: None, params: EquationInsertParams, output: ObjectStructureResultShape,
     },
@@ -2276,7 +2289,7 @@ define_commands! {
     },
     ImageInsert {
         name: "image.insert", cli: "image-insert", mcp: "image_insert",
-        summary: "Insert one picture on a new carrier paragraph before/after a top-level `target`; reads `path` once under the input root and freezes the validated PNG/JPEG bytes; positive HWPUNIT width/height (<=1000000); appends one media entry and manifest item without modifying existing media; no existing picture is required; creates a new carrier-paragraph node and picture node with new nodeIds; refuses nested anchors", category: Mutation,
+        summary: "Insert one picture on a new carrier paragraph before/after a section or table-cell paragraph `target`, or `into` an empty cell; reads `path` once under the input root and freezes the validated PNG/JPEG bytes; positive HWPUNIT width/height (<=1000000); appends one media entry and manifest item without modifying existing media; no existing picture is required; creates a new picture node (and carrier-paragraph node unless `into`) with new nodeIds; warns when wider than the cell; refuses nested-table, header/footer, note and text-box anchors", category: Mutation,
         mutates: true, doc: true, ver: true, seq: true, dry: true, hist: true,
         stage1: true, reason: None, params: ImageInsertParams, output: ObjectStructureResultShape,
     },

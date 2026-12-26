@@ -766,8 +766,12 @@ pub struct ParagraphReport {
 pub struct ObjectReport {
     pub command: String,
     pub entry: String,
-    /// `before` | `after` for inserts, `None` for `table.delete`.
+    /// `before` | `after` | `into` for inserts, `None` for `table.delete`.
     pub position: Option<&'static str>,
+    /// `into` only: the existing cell paragraph that now holds the object. A
+    /// new carrier paragraph is the first of `created` instead.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub carrier: Option<String>,
     pub created: Vec<CreatedNode>,
     pub removed: Vec<String>,
 }
