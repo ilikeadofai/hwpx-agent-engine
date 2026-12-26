@@ -9,6 +9,33 @@
 
 ## [Unreleased]
 
+### 추가
+
+- [호환 약속](docs/compatibility.md): 1.0부터 유지할 이름과 값, 바꾸는 규칙, 없애는 절차.
+- 계약 시험: 명령, 입력·결과 스키마, 진단 코드와 사유를 `crates/hae-exec/tests/contract/v1.json`에 고정했다.
+  늘어난 것과 깨진 것을 구분해 알린다. 0.3.0이 저장한 `.hwpwork`가 열리는지도 확인한다.
+- `PATH_NOT_ALLOWED`의 `detail.inputRoot`·`detail.outputRoot`와 메시지가 설정된 두 폴더를 알려 준다.
+- MCP `instructions`에 허용된 입력·출력 폴더가 들어간다. 그래서 `server/discover`의 `cacheScope`는
+  `private`이다. `tools/list`는 전과 같이 `public`이다.
+
+### 변경
+
+- 모든 명령의 `outputSchema`가 실제 결과를 적는다. 전에는 열기, 저장, 내보내기, 비교, 미리보기 등이
+  `revision`만 적었고, 편집 결과의 `resourceChanges`, `intents`, `stale`, `dryRun` 등이 빠져 있었다.
+  결과 자체는 그대로다.
+- 입력 스키마에 받는 값과 범위를 적었다: `element.query`와 `document.layoutMap`의 종류,
+  `paragraph.format`의 `alignment`·`lineSpacing`, `cell.setFormat`의 `background`, 여러 `limit`과 `pages`.
+
+### 수정
+
+- `paragraph.format`이 설명에 적힌 `distributeSpace`를 거절하던 것을 고쳤다.
+- 보고가 너무 커서 생략된 편집 응답(`reportOmitted`)이 자기 `outputSchema`와 맞지 않던 것을 고쳤다.
+- `note.list`가 모르는 `kind`에 빈 목록을 돌려주던 것을 `INVALID_REQUEST`로 고쳤다.
+- `section.list`와 `note.list`에 `limit: 0`을 주면 같은 `nextCursor`가 되풀이되던 것을 고쳤다. 1로 맞춘다.
+- `command.batch`의 단계가 하나일 때도 `detail.failedStep`을 준다. 여러 단계일 때 원래 `detail`을 지우지 않는다.
+- `text.replace`의 `range`·`insertAt`, `document.create`의 `title`·`paragraphs`는 `null`을 받지만 스키마가
+  막고 있었다.
+
 ## [0.7.0] - 2026-12-26
 
 

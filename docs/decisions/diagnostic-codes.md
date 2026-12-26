@@ -39,7 +39,7 @@
 | PREVIEW_PAGE_LIMIT | §10 | 3 | (경고) 100쪽 초과로 partial |
 | INVALID_REQUEST | 추가 | 1 | 요청 형식 오류·정의되지 않은 속성 |
 | UNKNOWN_COMMAND | 추가 | 1 | 레지스트리에 없는 명령 |
-| PATH_NOT_ALLOWED | 추가 | 1 | 입출력 루트 밖, 링크, 원본·이미지 덮어쓰기 시도 |
+| PATH_NOT_ALLOWED | 추가 | 1 | 입출력 루트 밖, 링크, 원본·이미지 덮어쓰기 시도. detail.inputRoot·detail.outputRoot에 설정된 두 폴더 |
 | TARGET_EXISTS | 추가 | 1 | 내보내기·첫 저장 대상이 이미 있음 |
 | VERIFY_FAILED | 추가 | 1 | 저장 관문(hae-verify) 불통과. 파일을 공개하지 않음 |
 | IO_ERROR | 추가 | 1 | 그 밖의 파일 입출력 실패 |

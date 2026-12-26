@@ -295,6 +295,8 @@ npx -y @modelcontextprotocol/inspector --cli /home/user/hae/hae-mcp \
 
 모든 도구는 outputSchema·4종 annotations를 제공하며, structuredContent는 content[0].text의 JSON 봉투와 같습니다. 잘못된 JSON·메서드·tools/call 외형은 JSON-RPC error, 알려진 도구의 입력 값·업무 오류는 isError:true와 diagnostics로 반환합니다. 상세 리비전 근거와 시간 상한 판단은 [M1·M2 기록](decisions/mcp-m1-m2-2026-10-18.md)을 참고하세요.
 
+서버는 연결할 때 `instructions`로 작업 순서와 허용된 입력·출력 폴더를 알려 줍니다. 버전이 올라가도 유지되는 이름과 바뀔 수 있는 것은 [호환 약속](compatibility.md)에 있습니다.
+
 요청은 순차 처리하며 실행 도중 선점 취소와 전체 요청의 강제 시간 상한은 없습니다. 렌더러 한도는 기본 60초입니다. 클라이언트 대기 시간이 지난 경우 결과가 불명확할 수 있으므로, 프로세스 재시작 후 저장본을 열어 확인합니다. 내부 panic은 -32603을 반환하고 다음 편집은 차단하므로 서버를 재시작해야 합니다.
 
 ### CLI(`hae`) 및 JSON-lines(`hae-jsonl`) 실행 예시
@@ -412,7 +414,7 @@ AI 에이전트에게 *"보고서 제목을 바꾸고 가운데 정렬한 다음
 ```
 - **응답**: `revision`, `total`, `nextCursor`, 그리고 각주·미주 항목 배열 `notes`가 반환됩니다. 각 항목은 `kind`(`"footnote"` 또는 `"endnote"`), `number`(정수 번호 또는 `null`), `rawNumber`(XML 원문 표기), `paragraphNodeId`(주석 내부 본문 문단의 nodeId), `text`(주석 본문 텍스트), `referenceParagraphNodeId`(해당 주석이 참조된 본문 문단의 nodeId)를 담습니다.
 - **추측 금지**: XML 속성에 번호가 없으면 임의의 번호를 생성하지 않고 `number: null`로 둡니다.
-- **필터 및 페이징**: `kind`에 `"footnote"` 또는 `"endnote"`를 지정해 원하는 주석만 걸러낼 수 있으며, `limit`와 `cursor`로 페이징을 지원합니다.
+- **필터 및 페이징**: `kind`에 `"footnote"` 또는 `"endnote"`를 지정해 원하는 주석만 걸러낼 수 있으며, 다른 값은 `INVALID_REQUEST`로 거절합니다. `limit`(기본 100, 최대 1000)와 `cursor`로 페이징을 지원합니다.
 
 ### ③ 텍스트 교체 (`text_replace`)
 문단의 `edits["text.replace"].available`이 true이고 `[0,5)`가 한 `textSpans` 구간에 포함되는지 확인합니다. 찾아낸 문단(`node-p1`)에서 앞의 5글자(`"탐구 보고서"`, 범위 `[0, 5)`)를 `"최종 연구 보고서"`로 바꿉니다. 편집 명령에는 항상 현재 버전 번호를 `expectedVersion`으로 함께 보냅니다.
@@ -850,7 +852,7 @@ AI 에이전트에게 *"보고서 제목을 바꾸고 가운데 정렬한 다음
 | `RENDERER_UNAVAILABLE` | **미리보기 렌더러 사용 불가**: `document_preview`를 호출했으나 외부 렌더러를 찾지 못했거나(`renderer_not_configured`, 메시지에 살펴본 경로와 `HAE_RHWP` 안내 포함), 지정·탐색한 실행 파일이 없거나(`renderer_missing`), `bubblewrap`(`HAE_BWRAP`) 격리 자가 점검에 실패했거나(`sandbox_unverified`, Windows에서 opt-in이 꺼져 있을 때 포함), PNG 작업 파일이 없거나(`raster_worker_missing`·`raster_worker_not_configured`), 렌더링 제한 시간(60초)을 넘겼을 때(`timeout`) 발생합니다. 미리보기만 실패할 뿐 문서 내용은 전혀 바뀌지 않습니다. |
 | `PREVIEW_PAGE_LIMIT` *(경고)* | **미리보기 100쪽 제한 경고**: 문서 전체가 100쪽을 넘어 앞의 100쪽까지만 렌더링했습니다(결과 `status`는 `"partial"`이 됩니다). |
 | `INVALID_REQUEST` / `UNKNOWN_COMMAND` | **잘못된 요청 형식 / 알 수 없는 명령**: 명령 이름이 틀렸거나, 필수 인자가 빠졌거나, 줄간격 백분율(`1`~`1000`)·미리보기 쪽 번호(`1`~`100`개, 1 이상) 범위를 벗어났거나, 새 텍스트에 줄바꿈·탭 문자를 넣었을 때 발생합니다. |
-| `PATH_NOT_ALLOWED` | **허용되지 않은 파일 경로**: `--input-root` 또는 `--output-root` 바깥의 경로에 접근하려 했거나, 심볼릭 링크를 거치거나, 원본 파일 덮어쓰기를 시도했을 때 거부합니다. |
+| `PATH_NOT_ALLOWED` | **허용되지 않은 파일 경로**: `--input-root` 또는 `--output-root` 바깥의 경로에 접근하려 했거나, 심볼릭 링크를 거치거나, 원본 파일 덮어쓰기를 시도했을 때 거부합니다. `detail.inputRoot`와 `detail.outputRoot`가 허용된 폴더를 알려 줍니다. 그 안의 절대 경로로 다시 요청하세요. |
 | `TARGET_EXISTS` | **파일이 이미 존재함**: `document_export`·`document_create`나 첫 `project_save`를 할 때 지정한 경로에 이미 파일이 있으면 기존 파일을 보호하기 위해 저장을 거절합니다. 새 파일 이름을 지정하세요. |
 | `VERIFY_FAILED` | **저장 전 보존 검증 실패**: 파일을 디스크에 최종 기록하기 전에 엔진이 다시 읽어 검사하는 과정에서 지정하지 않은 변경이나 구조 이상이 감지되어 파일 생성을 중단했습니다. |
 | `IO_ERROR` | **파일 입출력 오류**: 파일이 없거나 디스크 권한·용량 문제로 읽기/쓰기에 실패했습니다. |
