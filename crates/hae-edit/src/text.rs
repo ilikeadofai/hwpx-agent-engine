@@ -1922,9 +1922,13 @@ pub(crate) fn cell_set_text(
         let para = d.doc.node(id).expect("listed above");
         d.doc.para_text(para).is_ok_and(|t| t.text == *value)
     });
-    if let Some(reason) = d
-        .doc
-        .verification_block_reason(&cell)
+    let xml = d.doc.doc_of(&cell);
+    let nested = xml
+        .ancestors(cell.el)
+        .any(|a| hae_model::is_hp(xml.el(a).ns.as_deref()) && xml.el(a).local == "tc");
+    if let Some(reason) = nested
+        .then(|| "nested_cell".to_string())
+        .or_else(|| d.doc.verification_block_reason(&cell))
         .filter(|_| !unchanged)
     {
         return Err(EngineError::new(

@@ -244,7 +244,7 @@ fn edges(d: &XmlDoc, e: usize) -> Result<[u32; 4]> {
     ])
 }
 fn cell_minimum(d: &XmlDoc, s: &Source, r: &Region, w: Option<u32>, h: Option<u32>) -> Result<()> {
-    let m = match attr(d, r.element, "hasMargin")?.value.as_str() {
+    let m = match d.el(r.element).attr_value("hasMargin").unwrap_or("0") {
         "0" => one(d, s.table, "inMargin")?,
         "1" => one(d, r.element, "cellMargin")?,
         _ => return Err(fail("invalid cell margin flag")),

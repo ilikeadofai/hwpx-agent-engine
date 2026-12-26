@@ -18,6 +18,37 @@ fn only(d: &XmlDoc, i: usize, name: &str) -> Option<usize> {
 fn number(d: &XmlDoc, i: usize, name: &str) -> Option<usize> {
     d.el(i).attr_value(name)?.parse().ok()
 }
+/// Checks that the cells of a table cover each slot once. Cells come in row
+/// order, so one row number per column is enough: a cell costs its width, not
+/// its area, and a small file cannot claim a million slots of work.
+pub struct GridCover {
+    rows: usize,
+    /// For each column, the first row not covered yet.
+    free_from: Vec<usize>,
+    area: usize,
+}
+impl GridCover {
+    pub fn new(rows: usize, cols: usize) -> Self {
+        Self {
+            rows,
+            free_from: vec![0; cols],
+            area: 0,
+        }
+    }
+    /// Add a cell that lies inside the grid; false when it overlaps another.
+    pub fn take(&mut self, row: usize, col: usize, rows: usize, cols: usize) -> bool {
+        self.area += rows * cols;
+        self.free_from[col..col + cols].iter_mut().all(|free| {
+            let clear = *free <= row;
+            *free = row + rows;
+            clear
+        })
+    }
+    pub fn complete(&self) -> bool {
+        self.area == self.rows * self.free_from.len()
+    }
+}
+
 /// Whether the element declares a namespace of its own.
 pub fn declares_namespace(d: &XmlDoc, i: usize) -> bool {
     d.el(i)
