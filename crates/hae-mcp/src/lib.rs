@@ -502,7 +502,30 @@ impl McpServer {
             dry_run,
             params: Value::Object(args),
         };
-        self.executor.execute(request)
+        let mut response = self.executor.execute(request);
+        self.address_continuations(&mut response);
+        response
+    }
+
+    /// `textContinuation` names a registry command and leaves the document to
+    /// the envelope. Turn it into the tool call an agent can send unchanged.
+    fn address_continuations(&self, response: &mut ResponseEnvelope) {
+        let Some(result) = &mut response.result else {
+            return;
+        };
+        let document_id = result["documentId"].clone();
+        let Some(matches) = result.get_mut("matches").and_then(Value::as_array_mut) else {
+            return;
+        };
+        for next in matches
+            .iter_mut()
+            .filter_map(|m| m.get_mut("textContinuation"))
+        {
+            if let Some(d) = self.commands.iter().find(|d| next["command"] == d.name) {
+                next["command"] = json!(d.mcp_tool_name);
+                next["params"]["documentId"] = document_id.clone();
+            }
+        }
     }
 }
 

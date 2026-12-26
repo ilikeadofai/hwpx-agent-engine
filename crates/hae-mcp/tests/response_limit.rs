@@ -91,7 +91,46 @@ fn element_query_text_of_an_oversized_paragraph_is_read_in_parts() {
         if m["textTruncated"] == false {
             break;
         }
-        assert_eq!(m["textContinuation"]["command"], "element.query");
+        assert_eq!(m["textContinuation"]["command"], "element_query");
+        args = m["textContinuation"]["params"].clone();
+    }
+    assert!(read >= 1_100_000 && parts > 1, "{read} in {parts}");
+    assert_eq!(c.finish().0, 0);
+}
+
+#[test]
+fn text_continuation_works_as_sent_in_the_stateless_protocol() {
+    let temp = TempDir::new("wire-continue");
+    let path = quotes_file(&temp, 1_100_000);
+    let mut c = McpClient::start(temp.path());
+    let mut call = |name: &Value, args: &Value| {
+        let reply = c.rpc(
+            "tools/call",
+            json!({"name":name,"arguments":args,"_meta":{
+                "io.modelcontextprotocol/protocolVersion":"2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities":{}}}),
+        );
+        assert!(serde_json::to_vec(&reply).unwrap().len() <= MAX_RESPONSE_BYTES);
+        let r = reply["result"]["structuredContent"].clone();
+        assert_eq!(r["ok"], true, "{reply}");
+        r["result"].clone()
+    };
+    let open = call(&json!("document_open"), &json!({"path":path}));
+    let mut name = json!("element_query");
+    let mut args = json!({"documentId":open["documentId"],"kind":"paragraph",
+        "textContains":"\"","includeText":true});
+    let mut read = 0;
+    let mut parts = 0;
+    loop {
+        let result = call(&name, &args);
+        let m = &result["matches"][0];
+        read += m["text"].as_str().unwrap().matches('"').count();
+        parts += 1;
+        if m["textTruncated"] == false {
+            break;
+        }
+        // Exactly as returned: a tool name and its complete arguments.
+        name = m["textContinuation"]["command"].clone();
         args = m["textContinuation"]["params"].clone();
     }
     assert!(read >= 1_100_000 && parts > 1, "{read} in {parts}");
