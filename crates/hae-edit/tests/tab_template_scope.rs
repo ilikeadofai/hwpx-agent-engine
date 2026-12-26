@@ -15,7 +15,9 @@ const SECTION: &str = "Contents/section0.xml";
 const BASE: &[u8] = include_bytes!("../../../tests/fixtures/control-editing/tab-controls.hwpx");
 
 fn paragraph(inner: &str, para_pr: &str) -> String {
-    format!(r#"<hp:p paraPrIDRef="{para_pr}"><hp:run charPrIDRef="0">{inner}</hp:run></hp:p>"#)
+    format!(
+        r#"<hp:p paraPrIDRef="{para_pr}"><hp:run charPrIDRef="0"><hp:t>{inner}</hp:t></hp:run></hp:p>"#
+    )
 }
 
 fn extract<'a>(s: &'a str, start: &str, end: &str) -> &'a str {
@@ -175,7 +177,8 @@ fn same_paragraph_donor_is_used_and_two_tabs_share_the_selection() {
         3,
         "{x}"
     );
-    assert!(!x.contains(r#"<hp:tab width="8607""#), "{x}");
+    // Only the untouched LEFT paragraph has the other shape.
+    assert_eq!(x.matches(r#"<hp:tab width="8607""#).count(), 1, "{x}");
     // Same-paragraph selection is not the cross-paragraph warning.
     assert!(
         !a.diagnostics

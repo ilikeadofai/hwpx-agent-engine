@@ -357,6 +357,10 @@ pub fn preflight_edit_budget_plan(doc: &Document, ops: &[EditOp]) -> Result<Edit
                 // all operations in the batch share it, so the sentinel is a
                 // sound canonical base for batch deduplication.
                 let base = String::from("@header");
+                // Without `createResources` a missing definition is refused, so
+                // the keys below only validate the request.
+                let unplanned =
+                    (!style.create_resources).then(|| (keys.clone(), reused_definitions));
                 if height.is_some() {
                     plan_key(
                         &mut keys,
@@ -400,6 +404,10 @@ pub fn preflight_edit_budget_plan(doc: &Document, ops: &[EditOp]) -> Result<Edit
                             },
                         );
                     }
+                }
+                if let Some((planned, reused)) = unplanned {
+                    keys = planned;
+                    reused_definitions = reused;
                 }
                 // Styled tables always clone+parse the header for the
                 // allocator and parse it again for `refs`, then scan every XML

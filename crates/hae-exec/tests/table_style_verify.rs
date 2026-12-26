@@ -60,7 +60,7 @@ fn fixture_from(bytes: &[u8]) -> Fixture {
     let para = doc
         .nodes
         .iter()
-        .find(|n| n.kind == Kind::Paragraph && n.parent.is_none())
+        .find(|n| n.kind == Kind::Paragraph)
         .expect("top-level paragraph");
     let entry = doc.info.sections[0].clone();
     let path = doc.doc_of(para).path(para.el);

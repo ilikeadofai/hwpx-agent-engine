@@ -575,8 +575,12 @@ fn new_content_does_not_inherit_the_anchor_shape_page_break() {
     assert_eq!(starts, [(true, "table-anchor".to_string())]);
     // The shape without the break already exists, so nothing is added.
     assert_eq!(shapes(&doc), base);
-    for _ in edits..c.version {
-        assert!(c.exec.call("history.undo", json!({}), None, false).ok);
+    for _ in 0..c.version - edits {
+        let r = c
+            .exec
+            .call("history.undo", json!({}), Some(c.version), false);
+        assert!(r.ok, "{:?}", r.diagnostics);
+        c.version += 1;
     }
     assert_eq!(c.export(), before);
 }

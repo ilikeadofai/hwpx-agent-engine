@@ -80,7 +80,9 @@ fn replace(path: usize, range: Option<std::ops::Range<usize>>, text: &str) -> Ve
 }
 
 fn paragraph(inner: &str, para_pr: &str) -> String {
-    format!(r#"<hp:p paraPrIDRef="{para_pr}"><hp:run charPrIDRef="0">{inner}</hp:run></hp:p>"#)
+    format!(
+        r#"<hp:p paraPrIDRef="{para_pr}"><hp:run charPrIDRef="0"><hp:t>{inner}</hp:t></hp:run></hp:p>"#
+    )
 }
 
 fn extract<'a>(s: &'a str, start: &str, end: &str) -> &'a str {
@@ -258,23 +260,6 @@ fn verifier_refuses_insert_at_before_a_leading_ctrl() {
     );
 }
 
-#[test]
-fn verifier_accepts_encoded_tab_removal_in_a_non_preserve_range() {
-    let old = state_of(BASE);
-    let src = section(&old);
-    assert!(src.contains("<hp:t>A&#9;B</hp:t>"));
-    let op = replace(4, Some(1..2), "X");
-    let next = src.replacen("<hp:t>A&#9;B</hp:t>", "<hp:t>AXB</hp:t>", 1);
-    assert_ne!(next, src);
-    assert!(result(&old, &candidate(&old, next), op.clone()).is_ok());
-    // Keeping the encoded tab while inserting X is a different byte result.
-    let wrong = src.replacen("<hp:t>A&#9;B</hp:t>", "<hp:t>A&#9;XB</hp:t>", 1);
-    assert_eq!(
-        reason(&old, &candidate(&old, wrong), op).as_deref(),
-        Some("candidate_bytes_mismatch")
-    );
-}
-
 fn insert_at(path: usize, control: usize, placement: TextPlacement, text: &str) -> VerifyOperation {
     VerifyOperation::TextReplace {
         entry: SECTION.into(),
@@ -288,7 +273,7 @@ fn insert_at(path: usize, control: usize, placement: TextPlacement, text: &str) 
 }
 
 #[test]
-fn verifier_refuses_a_forged_insert_before_a_control_only_leading_ctrl() {
+fn verifier_binds_control_only_and_leading_tab_insertion_sites() {
     let old = state_of(BASE);
     let src = section(&old);
     let control_only = r#"<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:ctrl><hp:colPr/></hp:ctrl></hp:run></hp:p>"#;
@@ -299,8 +284,21 @@ fn verifier_refuses_a_forged_insert_before_a_control_only_leading_ctrl() {
     );
     let next = src.replacen(control_only, &forged, 1);
     assert_ne!(next, src);
+    // Position 0 is the advertised insertion point of a control-only paragraph;
+    // the same bytes are refused for the explicit `before` side.
+    assert!(result(
+        &old,
+        &candidate(&old, next.clone()),
+        replace(20, Some(0..0), "X")
+    )
+    .is_ok());
     assert_eq!(
-        reason(&old, &candidate(&old, next), replace(20, Some(0..0), "X")).as_deref(),
+        reason(
+            &old,
+            &candidate(&old, next),
+            insert_at(20, 0, TextPlacement::Before, "X")
+        )
+        .as_deref(),
         Some("leading_ctrl_edge")
     );
 
@@ -353,118 +351,38 @@ fn verifier_refuses_nested_ctrl_before_or_inside_hp_t() {
 }
 
 #[test]
-fn verifier_accepts_a_cdata_span_proof_and_rejects_a_wrong_candidate() {
+fn verifier_refuses_literal_tab_and_cdata_ranges() {
+    // Neither range is advertised, so even a byte-exact candidate is refused.
     let old = state_of(BASE);
     let src = section(&old);
-    assert!(src.contains("<![CDATA[CD]]>"));
-    let op = replace(8, Some(0..2), "XY");
-    let correct = src.replacen("<![CDATA[CD]]>", "XY", 1);
-    assert_ne!(correct, src);
-    assert!(result(&old, &candidate(&old, correct), op.clone()).is_ok());
-
-    let wrong = src.replacen("<![CDATA[CD]]>", "<![CDATA[XY]]>", 1);
-    assert_eq!(
-        reason(&old, &candidate(&old, wrong), op).as_deref(),
-        Some("candidate_bytes_mismatch")
-    );
-
-    // A prefix/suffix split keeps the untouched CDATA text as CDATA and the
-    // replacement as escaped character data, so `]]>` cannot close the section.
-    let split = src.replacen("<![CDATA[CD]]>", "]]&gt; &amp;<![CDATA[D]]>", 1);
-    assert!(result(
-        &old,
-        &candidate(&old, split),
-        replace(8, Some(0..1), "]]> &")
-    )
-    .is_ok());
-}
-
-#[test]
-fn verifier_accepts_a_literal_tab_text_span_and_rejects_wrong_bytes() {
-    let old = state_of(BASE);
-    let src = section(&old);
-    assert!(src.contains("<hp:t>RAW\tTAB</hp:t>"));
-    let op = replace(22, Some(3..4), "X");
-    let correct = src.replacen("RAW\tTAB", "RAWXTAB", 1);
-    assert!(result(&old, &candidate(&old, correct), op.clone()).is_ok());
-    let wrong = src.replacen("RAW\tTAB", "RAWYZTAB", 1);
-    assert_eq!(
-        reason(&old, &candidate(&old, wrong), op).as_deref(),
-        Some("candidate_bytes_mismatch")
-    );
-}
-
-#[test]
-fn verifier_preserves_mixed_refs_cdata_and_native_tabs_outside_the_range() {
-    let old = state_of(BASE);
-    let src = section(&old);
-    let para = r#"<hp:t>&#xAC00;&amp;&lt;<![CDATA[ <raw> & ]]>&#9;<hp:tab width="17283" leader="3" type="2"/>T</hp:t>"#;
-    assert!(src.contains(para));
-
-    // Encoded tab removal must not touch CDATA, other refs or the native tab.
-    let encoded = src.replacen("]]>&#9;", "]]>X", 1);
-    assert!(result(
-        &old,
-        &candidate(&old, encoded),
-        replace(23, Some(12..13), "X")
-    )
-    .is_ok());
-
-    // Partial CDATA replacement keeps the prefix/suffix in CDATA and all
-    // surrounding refs/native tab bytes untouched.
-    let cdata = src.replacen(
-        "<![CDATA[ <raw> & ]]>",
-        "<![CDATA[ <]]>Y<![CDATA[> & ]]>",
-        1,
-    );
-    let verified = result(
-        &old,
-        &candidate(&old, cdata.clone()),
-        replace(23, Some(5..8), "Y"),
-    );
-    assert!(verified.is_ok(), "{verified:?}");
-    assert!(cdata.contains("&#xAC00;&amp;&lt;"));
-    assert!(cdata.contains("&#9;<hp:tab width=\"17283\" leader=\"3\" type=\"2\"/>T"));
+    for (path, range, text, from, to) in [
+        (4, 1..2, "X", "<hp:t>A&#9;B</hp:t>", "<hp:t>AXB</hp:t>"),
+        (8, 0..2, "XY", "<![CDATA[CD]]>", "XY"),
+        (22, 3..4, "X", "RAW\tTAB", "RAWXTAB"),
+        (23, 12..13, "X", "]]>&#9;", "]]>X"),
+        (
+            23,
+            5..8,
+            "Y",
+            "<![CDATA[ <raw> & ]]>",
+            "<![CDATA[ <]]>Y<![CDATA[> & ]]>",
+        ),
+    ] {
+        assert!(src.contains(from), "{from}");
+        let next = src.replacen(from, to, 1);
+        assert!(result(
+            &old,
+            &candidate(&old, next),
+            replace(path, Some(range), text)
+        )
+        .is_err());
+    }
 }
 
 #[test]
 fn verifier_reports_the_scope_reason_before_a_tab_template_lookup() {
     let old = state_of(BASE);
     let src = section(&old);
-
-    // Leading control-only ctrl + a tab-bearing replacement: the anchored
-    // control reason must win over no_native_tab_template.
-    let control_only = r#"<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:ctrl><hp:colPr/></hp:ctrl></hp:run></hp:p>"#;
-    let forged = control_only.replace(
-        "<hp:ctrl><hp:colPr/></hp:ctrl>",
-        "<hp:t>X<hp:tab width=\"17283\" leader=\"3\" type=\"2\"/>Y</hp:t><hp:ctrl><hp:colPr/></hp:ctrl>",
-    );
-    let next = src.replacen(control_only, &forged, 1);
-    assert_eq!(
-        reason(
-            &old,
-            &candidate(&old, next),
-            replace(20, Some(0..0), "X\tY")
-        )
-        .as_deref(),
-        Some("leading_ctrl_edge")
-    );
-
-    // A tab-bearing CDATA range reports tab_in_cdata, not a missing donor.
-    let cdata = src.replacen(
-        "<hp:t><![CDATA[CD]]>",
-        "<hp:t>A<hp:tab width=\"17283\" leader=\"3\" type=\"2\"/>B<![CDATA[CD]]>",
-        1,
-    );
-    assert_eq!(
-        reason(
-            &old,
-            &candidate(&old, cdata),
-            replace(8, Some(0..2), "A\tB")
-        )
-        .as_deref(),
-        Some("tab_in_cdata")
-    );
 
     // A range crossing a native control reports the control reason.
     let crossing = src.replacen(

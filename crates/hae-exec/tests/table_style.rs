@@ -1,6 +1,4 @@
-//! Authored, not executed by this sub-agent: end-to-end tests for optional
-//! table styling and opt-in header resource creation. The Cargo owner must run
-//! these in the compile/render slot.
+//! End-to-end tests for optional table styling and opt-in header resources.
 mod common;
 
 use hae_diag::{Code, Limits};
@@ -109,7 +107,12 @@ impl Case {
         let hits: Vec<Value> = self
             .matches("paragraph")
             .into_iter()
-            .filter(|m| m["textPreview"] == text)
+            // The first paragraph's preview also holds section-control placeholders.
+            .filter(|m| {
+                m["textPreview"]
+                    .as_str()
+                    .is_some_and(|p| p.trim_start_matches('\u{fffc}') == text)
+            })
             .collect();
         assert_eq!(hits.len(), 1, "paragraph {text:?}: {hits:?}");
         hits[0]["nodeId"].as_str().unwrap().to_string()
@@ -499,6 +502,7 @@ fn all_donor_borders_and_diagonal_survive_the_clone() {
     let after = c.header();
     let new_id = after
         .split("<hh:borderFill id=\"")
+        .skip(1)
         .filter_map(|s| s.split('"').next())
         .map(str::to_string)
         .find(|id| !before.contains(&format!("<hh:borderFill id=\"{id}\"")))
@@ -536,13 +540,13 @@ fn shared_resources_and_existing_users_are_not_modified() {
     let mut c = Case::dimensions();
     let cells = c.matches("cell");
     let target = cells[0]["nodeId"].as_str().unwrap().to_string();
-    let other = cells[1]["nodeId"].as_str().unwrap().to_string();
     let doc = c.doc();
     let xml = &doc.xml[&doc.info.sections[0]];
     let other_ref = doc
         .nodes
         .iter()
-        .find(|n| n.id == other)
+        .filter(|n| n.kind == Kind::Cell)
+        .nth(1)
         .map(|n| {
             xml.el(n.el)
                 .attr_value("borderFillIDRef")
@@ -567,7 +571,12 @@ fn shared_resources_and_existing_users_are_not_modified() {
     }
     let doc2 = c.doc();
     let xml2 = &doc2.xml[&doc2.info.sections[0]];
-    let other2 = doc2.nodes.iter().find(|n| n.id == other).unwrap();
+    let other2 = doc2
+        .nodes
+        .iter()
+        .filter(|n| n.kind == Kind::Cell)
+        .nth(1)
+        .unwrap();
     assert_eq!(
         xml2.el(other2.el).attr_value("borderFillIDRef"),
         Some(other_ref.as_str())
@@ -1067,7 +1076,7 @@ fn preflight_budget_rejects_optin_creation_before_apply_and_ignores_legacy() {
     let para = doc
         .nodes
         .iter()
-        .find(|n| n.kind == Kind::Paragraph && n.parent.is_none())
+        .find(|n| n.kind == Kind::Paragraph)
         .unwrap();
     let style = EditStyle {
         header_rows: Some(1),
@@ -1202,7 +1211,7 @@ fn preflight_charges_styled_noncreating_and_style_only_paths() {
     let para = doc
         .nodes
         .iter()
-        .find(|n| n.kind == Kind::Paragraph && n.parent.is_none())
+        .find(|n| n.kind == Kind::Paragraph)
         .unwrap();
     let cell = doc.nodes.iter().find(|n| n.kind == Kind::Cell).unwrap();
 
@@ -1294,7 +1303,7 @@ fn preflight_deduplicates_identical_batch_shapes_by_canonical_input() {
     let para = doc
         .nodes
         .iter()
-        .find(|n| n.kind == Kind::Paragraph && n.parent.is_none())
+        .find(|n| n.kind == Kind::Paragraph)
         .unwrap();
     let cell = doc.nodes.iter().find(|n| n.kind == Kind::Cell).unwrap();
 
@@ -1374,7 +1383,7 @@ fn preflight_keeps_invalid_argument_precedence_over_resource_limit() {
     let para = doc
         .nodes
         .iter()
-        .find(|n| n.kind == Kind::Paragraph && n.parent.is_none())
+        .find(|n| n.kind == Kind::Paragraph)
         .unwrap();
     let cell = doc.nodes.iter().find(|n| n.kind == Kind::Cell).unwrap();
     let base = EditStyle {
@@ -1453,7 +1462,7 @@ fn preflight_peak_reserves_the_candidate_export_and_verifier_phases() {
     let para = doc
         .nodes
         .iter()
-        .find(|n| n.kind == Kind::Paragraph && n.parent.is_none())
+        .find(|n| n.kind == Kind::Paragraph)
         .unwrap();
     let op = EditOp::TableInsert {
         target: para.id.clone(),
@@ -1499,12 +1508,14 @@ fn cell_setformat_none_is_normalized_identically_for_both_create_flags() {
             "cell.setFormat",
             json!({"target":cell,"borderFillId":"3","background":color}),
         );
-        assert_eq!(r["outcome"], "applied");
+        // The cell already uses fill-less border 3, so nothing changes.
+        assert_eq!(r["outcome"], "noop");
         let r = c.ok(
             "cell.setFormat",
             json!({"target":cell,"borderFillId":"3","background":color,"createResources":true}),
         );
-        assert_eq!(r["outcome"], "applied");
+        // The cell already uses fill-less border 3, so nothing changes.
+        assert_eq!(r["outcome"], "noop");
     }
     assert_eq!(
         before,
@@ -1551,7 +1562,7 @@ fn noncreating_cell_fill_rejects_opaque_win_and_fill_brush_content() {
             "cell.setFormat",
             json!({"target":cell,"borderFillId":"3","background":"none"}),
         );
-        assert_eq!(ok["outcome"], "applied");
+        assert_eq!(ok["outcome"], "noop");
     }
 }
 

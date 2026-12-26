@@ -1839,7 +1839,10 @@ impl Document {
         if let (Some(needle), Some(Kind::Cell)) = (&q.text_contains, q.kind) {
             for p in self.nodes.iter().filter(|p| p.kind == Kind::Paragraph) {
                 let xml = self.doc_of(p);
-                let Some(cell) = xml.ancestors(p.el).find(|&i| xml.el(i).is(NS_HP, "tc")) else {
+                let Some(cell) = xml.ancestors(p.el).find(|&i| {
+                    let e = xml.el(i);
+                    is_hp(e.ns.as_deref()) && e.local == "tc"
+                }) else {
                     continue;
                 };
                 let (found, un) = self.para_text(p)?.find_all(needle);

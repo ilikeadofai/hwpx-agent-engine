@@ -212,6 +212,17 @@ fn text_query_matches_cells_by_their_paragraph_text() {
     assert_eq!(e.code(), Code::InvalidRequest);
 }
 
+fn section_document(body: &str) -> Document {
+    let base = open("bodojaryo-reference.hwpx");
+    let entry = base.info.sections[0].clone();
+    let mut state = base.state.clone();
+    let xml = format!("<hs:sec xmlns:hs=\"http://www.hancom.co.kr/hwpml/2011/section\" xmlns:hp=\"http://www.hancom.co.kr/hwpml/2011/paragraph\">{body}</hs:sec>");
+    assert!(state.set(&entry, std::sync::Arc::from(xml.into_bytes())));
+    let plan = hae_package::zip_plan(&base.original, &state).unwrap();
+    let bytes = hae_zip::write(&base.original, &plan).unwrap();
+    Document::open(bytes, &Limits::default()).unwrap()
+}
+
 #[test]
 fn text_query_returns_the_innermost_cell_only() {
     let cell = |row: u32, body: &str| {

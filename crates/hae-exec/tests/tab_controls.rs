@@ -439,7 +439,7 @@ fn discovery_advertises_control_anchors_without_mistaking_text_placeholders() {
 
     // N2: a leading hp:ctrl wrapper refuses `before` in discovery, while
     // `after` remains available and a leading native tab stays allowed.
-    let leading = c.outline("L");
+    let leading = c.outline("\u{fffc}L");
     let anchors = leading["edits"]["text.replace"]["controlAnchors"]
         .as_array()
         .unwrap();

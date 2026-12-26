@@ -116,6 +116,12 @@ fn start_tag_without_native_id(d: &XmlDoc, el: usize) -> Vec<u8> {
     raw
 }
 
+/// A start tag without its `>` or `/>` terminator.
+fn open_tag_attributes(tag: &[u8]) -> &[u8] {
+    let tag = tag.strip_suffix(b">").unwrap_or(tag);
+    tag.strip_suffix(b"/").unwrap_or(tag).trim_ascii_end()
+}
+
 /// Validate the owned structure of one paragraph. Element grammar is
 /// positional, not a flat allowlist: direct `hp:t`, nested `hp:p`, a second
 /// `hp:t` in one run and inline spacing elements are all refused because the
@@ -519,7 +525,11 @@ fn assert_result_cell(
         if d.el(run).qname != p.run_qname {
             return Err(fail("result run qname changed"));
         }
-        if start_tag_without_native_id(d, run) != p.run_open {
+        // An empty source run may be self-closing; it is opened when it
+        // receives text, so only the attributes have to match.
+        if open_tag_attributes(&start_tag_without_native_id(d, run))
+            != open_tag_attributes(&p.run_open)
+        {
             return Err(fail("result run start tag differs from donor"));
         }
         if check_content {

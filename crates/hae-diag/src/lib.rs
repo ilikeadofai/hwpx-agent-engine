@@ -366,7 +366,7 @@ mod tests {
         let got: BTreeSet<&str> = Code::ALL.iter().map(|c| c.as_str()).collect();
         let want: BTreeSet<&str> = DOC_CODES.into_iter().collect();
         assert_eq!(got, want);
-        assert_eq!(got.len(), 36);
+        assert_eq!(got.len(), Code::ALL.len());
         for c in Code::ALL {
             let j = serde_json::to_string(&c).unwrap();
             assert_eq!(j, format!("\"{}\"", c.as_str()));

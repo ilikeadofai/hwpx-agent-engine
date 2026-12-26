@@ -855,7 +855,7 @@ mod tests {
 
     fn paragraph(doc: &XmlDoc) -> usize {
         doc.iter()
-            .find(|(_, e)| e.is(NS_HP, "p"))
+            .find(|(_, e)| e.is(NS_HP, "p") || e.is(NS_HP10, "p"))
             .map(|(i, _)| i)
             .unwrap()
     }

@@ -531,15 +531,16 @@ pub(crate) fn cell_format(d: &mut Draft, target: &str, format: &CellFormat) -> R
             "cell.setFormat requires borderFillId, background or nonempty cellMargin",
         ));
     }
-    if let Some(c) = &format.background {
-        if c != "none"
-            && (c.len() != 7
-                || !c.starts_with('#')
-                || !c.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit))
-        {
-            return Err(bad("background must be #RRGGBB or none"));
-        }
-    }
+    // `none` and hex digits are case-insensitive on both resource paths.
+    let normalized = CellFormat {
+        background: format
+            .background
+            .as_deref()
+            .map(normalized_background)
+            .transpose()?,
+        ..format.clone()
+    };
+    let format = &normalized;
     if let Some(id) = &format.border_fill_id {
         if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) || id.parse::<u32>().is_err() {
             return Err(bad("borderFillId must be a numeric header resource id"));

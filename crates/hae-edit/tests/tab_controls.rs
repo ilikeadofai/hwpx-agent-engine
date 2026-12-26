@@ -1003,32 +1003,33 @@ fn control_only_leading_ctrl_refuses_before_but_allows_after() {
     assert_eq!(text(&d, &only.id), "\u{fffc}");
     let original = d.to_hwpx().unwrap();
 
-    for op in [
-        replace(
-            &only.id,
-            Some(0..0),
-            "X",
-            false,
-            None,
-            ControlsPlacement::AfterText,
-        ),
-        replace(
-            &only.id,
-            None,
-            "X",
-            false,
-            Some(TextInsertAt {
-                control: 0,
-                placement: TextPlacement::Before,
-            }),
-            ControlsPlacement::AfterText,
-        ),
-    ] {
-        let err = apply(&d, &[op]).unwrap_err();
-        assert_eq!(err.code(), Code::Unsupported);
-        assert_eq!(err.reason(), Some("leading_ctrl_edge"));
-    }
+    let op = replace(
+        &only.id,
+        None,
+        "X",
+        false,
+        Some(TextInsertAt {
+            control: 0,
+            placement: TextPlacement::Before,
+        }),
+        ControlsPlacement::AfterText,
+    );
+    let err = apply(&d, &[op]).unwrap_err();
+    assert_eq!(err.code(), Code::Unsupported);
+    assert_eq!(err.reason(), Some("leading_ctrl_edge"));
     assert_eq!(d.to_hwpx().unwrap(), original);
+
+    // Position 0 is the paragraph's one advertised plain insertion point.
+    let plain = replace(
+        &only.id,
+        Some(0..0),
+        "X",
+        false,
+        None,
+        ControlsPlacement::AfterText,
+    );
+    let plain = apply(&d, &[plain]).unwrap();
+    assert_eq!(text(&plain.doc, &only.id), "X\u{fffc}");
 
     let after = apply(
         &d,
@@ -1180,7 +1181,7 @@ fn mixed_refs_cdata_and_native_tab_preserve_neighbour_bytes() {
 #[test]
 fn tab_bearing_invalid_requests_report_the_scope_reason_not_a_missing_donor() {
     let d = fixture();
-    let only = top_paragraph(&d, 20);
+    let only = top_paragraph(&d, 16);
     let err = apply(
         &d,
         &[replace(

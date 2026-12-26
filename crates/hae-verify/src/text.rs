@@ -8,21 +8,12 @@ use hae_xml::{escape_text, is_xml_char, Item, XmlDoc};
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
-struct CDataSpan {
-    raw: Range<usize>,
-    text: String,
-}
-
 struct Scalar {
     raw: Option<Range<usize>>,
     t: Option<usize>,
     character: char,
     barrier: bool,
     control: bool,
-    /// Index into `View::cdata` for a character inside one CDATA section.
-    cdata: Option<usize>,
-    /// Character offset inside that CDATA section.
-    cdata_offset: usize,
     position: usize,
     element: Option<usize>,
 }
@@ -31,10 +22,6 @@ struct View {
     text: String,
     scalars: Vec<Scalar>,
     barriers: Vec<usize>,
-    /// Boundaries that may not receive a zero-length insertion (CDATA edges)
-    /// but do not block a range that ends exactly on them.
-    insert_barriers: Vec<usize>,
-    cdata: Vec<CDataSpan>,
 }
 
 /// One replacement request. Grouping the fields keeps the independent gate's
@@ -496,8 +483,6 @@ fn view(doc: &XmlDoc, p: usize) -> View {
         text: String::new(),
         scalars: Vec::new(),
         barriers: Vec::new(),
-        insert_barriers: Vec::new(),
-        cdata: Vec::new(),
     };
     for &run in &doc.el(p).children {
         if !hp(doc.el(run), "run") {
@@ -529,8 +514,6 @@ fn view(doc: &XmlDoc, p: usize) -> View {
                                     character: ch,
                                     barrier: false,
                                     control: false,
-                                    cdata: None,
-                                    cdata_offset: 0,
                                     position: 0,
                                     element: None,
                                 });
@@ -545,53 +528,26 @@ fn view(doc: &XmlDoc, p: usize) -> View {
                                     character: ch,
                                     barrier: false,
                                     control: false,
-                                    cdata: None,
-                                    cdata_offset: 0,
                                     position: 0,
                                     element: None,
                                 });
                             }
                         }
-                        Item::CData { raw, text } => {
-                            // The raw range must be exactly one canonical CDATA
-                            // section; otherwise keep the old fail-closed view.
-                            let canonical = raw.end >= raw.start + 12
-                                && doc.raw(raw.clone()).starts_with(b"<![CDATA[")
-                                && doc.raw(raw.clone()).ends_with(b"]]>")
-                                && std::str::from_utf8(
-                                    &doc.raw(raw.clone())[9..(raw.end - raw.start) - 3],
-                                )
-                                .is_ok_and(|s| s == text.as_str());
-                            let id = if canonical {
-                                out.cdata.push(CDataSpan {
-                                    raw: raw.clone(),
-                                    text: text.clone(),
-                                });
-                                Some(out.cdata.len() - 1)
-                            } else {
-                                None
-                            };
-                            for (offset, ch) in text.chars().enumerate() {
+                        Item::CData { text, .. } => {
+                            for ch in text.chars() {
                                 out.text.push(ch);
                                 out.scalars.push(Scalar {
-                                    raw: id.map(|_| raw.clone()),
+                                    raw: None,
                                     t: Some(c),
                                     character: ch,
-                                    barrier: id.is_none(),
+                                    barrier: true,
                                     control: false,
-                                    cdata: id,
-                                    cdata_offset: offset,
                                     position: 0,
                                     element: None,
                                 });
                             }
-                            // A CDATA edge is not a safe zero-length insertion
-                            // side, but a range may end exactly there.
-                            if id.is_some() {
-                                out.insert_barriers.push(out.scalars.len());
-                            } else {
-                                out.barriers.push(out.scalars.len());
-                            }
+                            // CDATA (also when empty) is an unsupported boundary.
+                            out.barriers.push(out.scalars.len());
                         }
                         Item::Element(e) => {
                             let ch = placeholder(doc, *e);
@@ -602,8 +558,6 @@ fn view(doc: &XmlDoc, p: usize) -> View {
                                 character: ch,
                                 barrier: true,
                                 control: hp(doc.el(*e), "tab") || hp(doc.el(*e), "lineBreak"),
-                                cdata: None,
-                                cdata_offset: 0,
                                 position: doc.el(*e).start.start,
                                 element: Some(*e),
                             });
@@ -619,8 +573,6 @@ fn view(doc: &XmlDoc, p: usize) -> View {
                     character: '\u{fffc}',
                     barrier: true,
                     control: true,
-                    cdata: None,
-                    cdata_offset: 0,
                     position: doc.el(c).start.start,
                     element: Some(c),
                 });
@@ -747,7 +699,9 @@ pub(crate) fn replace(
         );
     }
     let v = view(doc, p);
-    if contains_foreign_markup(doc, p) {
+    // A range edit leaves foreign markup outside the range untouched and is
+    // checked byte for byte; insertAt derives its site from the controls.
+    if insert_at.is_some() && contains_foreign_markup(doc, p) {
         return Err(
             unsupported("paragraph contains opaque/foreign markup").with_reason("contains_opaque")
         );
@@ -849,7 +803,7 @@ fn insert_at_control(
     }
     let before = at.placement == TextPlacement::Before;
     let at_char = position + usize::from(!before);
-    if v.barriers.contains(&at_char) || v.insert_barriers.contains(&at_char) {
+    if v.barriers.contains(&at_char) {
         return Err(
             unsupported("insertAt boundary is adjacent to opaque markup")
                 .with_reason("barrier_at_boundary"),
@@ -925,12 +879,6 @@ fn replace_scalars(
         return Err(unsupported("range crosses comments/PI/opaque boundaries")
             .with_reason("barrier_in_range"));
     }
-    if preserve && covered.iter().any(|s| s.cdata.is_some()) {
-        return Err(unsupported(
-            "preserve range covers CDATA; only a non-preserve range has an exact CDATA span proof",
-        )
-        .with_reason("cdata_preserve_unsupported"));
-    }
     if preserve
         && covered.iter().filter_map(|s| s.element).any(|e| {
             std::iter::once(e)
@@ -963,15 +911,6 @@ fn replace_scalars(
     } else {
         non_controls.first().copied()
     };
-    // A native tab cannot be spliced into a CDATA section. Refuse before the
-    // template lookup so the reason is the actual scope conflict, not a
-    // missing donor.
-    if !preserve && replacement.contains('\t') && covered.iter().any(|s| s.cdata.is_some()) {
-        return Err(
-            unsupported("a tab cannot be inserted into a CDATA text fragment")
-                .with_reason("tab_in_cdata"),
-        );
-    }
     let anchor_cp =
         anchor.unwrap_or_else(|| controls.last().map(|&i| i + 1).unwrap_or(range.start));
     // Scope preflight before the tab-template lookup: a control/CDATA/field/
@@ -999,13 +938,14 @@ fn replace_scalars(
             return Err(unsupported("range covers a literal line break in text")
                 .with_reason("line_break_in_text_range"));
         }
-        if s.character == '\t' && preserve {
-            return Err(unsupported("preserved range covers a literal tab in text"));
+        if s.character == '\t' {
+            return Err(
+                unsupported("range covers a literal tab in text").with_reason("tab_in_text_range")
+            );
         }
     }
     let plan = tab_plan_at(doc, header, v.para, anchor_cp, replacement)?;
     let mut cuts: Vec<Splice> = Vec::new();
-    let mut seen_cdata: std::collections::BTreeSet<usize> = std::collections::BTreeSet::new();
     for i in range.clone() {
         let s = &v.scalars[i];
         if s.control && preserve {
@@ -1028,53 +968,9 @@ fn replace_scalars(
         if s.barrier {
             return Err(unsupported("range covers opaque content"));
         }
-        if let Some(id) = s.cdata {
-            let t = s.t.ok_or_else(|| unsupported("CDATA outside hp:t"))?;
-            plain_attrs(doc, t)?;
-            if !seen_cdata.insert(id) {
-                continue;
-            }
-            let span = &v.cdata[id];
-            let mut cs = usize::MAX;
-            let mut ce = 0usize;
-            for j in range.clone() {
-                let x = &v.scalars[j];
-                if x.cdata == Some(id) {
-                    cs = cs.min(x.cdata_offset);
-                    ce = ce.max(x.cdata_offset + 1);
-                }
-            }
-            if cs == usize::MAX || ce == 0 {
-                return Err(unsupported("CDATA span has no covered characters"));
-            }
-            let before: String = span.text.chars().take(cs).collect();
-            let after: String = span.text.chars().skip(ce).collect();
-            let mut bytes = Vec::new();
-            if !before.is_empty() {
-                bytes.extend_from_slice(format!("<![CDATA[{before}]]>").as_bytes());
-            }
-            if Some(i) == anchor {
-                bytes.extend_from_slice(
-                    content_xml(replacement, doc.el(t).qname.as_str(), plan.as_ref())?.as_bytes(),
-                );
-            }
-            if !after.is_empty() {
-                bytes.extend_from_slice(format!("<![CDATA[{after}]]>").as_bytes());
-            }
-            cuts.push((span.raw.clone(), bytes));
-            continue;
-        }
-        // A literal tab in text is a text scalar, not a native control, and an
-        // encoded tab is a `Item::Ref`. Both have an exact raw byte span in a
-        // non-preserve range. Literal CR/LF stay refused; the advertised
-        // contract is tab-only and native lineBreak stays a control.
-        if ['\n', '\r'].contains(&s.character) {
-            return Err(unsupported("range covers a literal line break in text")
-                .with_reason("line_break_in_text_range"));
-        }
-        if s.character == '\t' && (s.control || preserve) {
+        if ['\t', '\n', '\r'].contains(&s.character) {
             return Err(unsupported(
-                "range covers a native or preserved tab control",
+                "range covers a literal tab or line break in text",
             ));
         }
         plain_attrs(doc, s.t.ok_or_else(|| unsupported("text outside hp:t"))?)?;
@@ -1232,10 +1128,12 @@ fn insert(
         text,
         header,
     } = req;
-    // Typed source eligibility: a leading run-level hp:ctrl (and a nested
-    // hp:ctrl inside hp:t) is refused before every fast path, shape lookup and
-    // range/insertAt branch. This is the same semantic the editor planner uses.
-    if cp == 0 {
+    // A leading run-level hp:ctrl (and an hp:ctrl nested inside hp:t) is
+    // refused before shape lookup, like in the editor planner. A paragraph of
+    // controls only is the exception: position 0 is its one advertised
+    // insertion point, and the exact site is derived below.
+    let controls_only = v.scalars.iter().all(|s| s.control && s.t.is_none());
+    if cp == 0 && !controls_only {
         if let Some(s) = v.scalars.first() {
             if let Some(e) = s.element {
                 if hp(doc.el(e), "ctrl") {
@@ -1252,11 +1150,6 @@ fn insert(
                 }
             }
         }
-    }
-    if v.insert_barriers.contains(&cp) {
-        return Err(
-            unsupported("insertion boundary is a CDATA edge").with_reason("barrier_at_boundary")
-        );
     }
     if !v.scalars.is_empty() && v.barriers.is_empty() && v.scalars.iter().all(|s| s.control) {
         let choose = |index: usize, before: bool| -> Option<(usize, usize)> {
@@ -1309,10 +1202,7 @@ fn insert(
     }
     if !v.scalars.is_empty() {
         let valid = |s: &Scalar| {
-            !s.barrier
-                && s.cdata.is_none()
-                && !['\t', '\n', '\r'].contains(&s.character)
-                && s.raw.is_some()
+            !s.barrier && !['\t', '\n', '\r'].contains(&s.character) && s.raw.is_some()
         };
         let offsets: Vec<usize> = std::iter::once(0)
             .chain(v.text.graphemes(true).scan(0, |n, g| {
@@ -1325,7 +1215,6 @@ fn insert(
             .map_err(|_| fail("not a grapheme boundary"))?;
         let supported = |a: usize, b: usize| {
             !v.barriers.iter().any(|&i| a < i && i < b)
-                && !v.insert_barriers.iter().any(|&i| a < i && i < b)
                 && v.scalars[a..b]
                     .iter()
                     .all(|s| valid(s) && s.t.is_some_and(|t| plain_attrs(doc, t).is_ok()))
@@ -1353,7 +1242,7 @@ fn insert(
                 )
             }
             None if cp == 0 || cp == v.text.chars().count() => {
-                if v.barriers.contains(&cp) || v.insert_barriers.contains(&cp) {
+                if v.barriers.contains(&cp) {
                     return Err(unsupported("paragraph edge has opaque markup")
                         .with_reason("barrier_at_boundary"));
                 }
@@ -1420,7 +1309,7 @@ fn insert(
         .copied()
         .find(|&i| hp(doc.el(i), "run"))
         .ok_or_else(|| unsupported("empty cell lacks first run"))?;
-    if !v.barriers.is_empty() || !v.insert_barriers.is_empty() {
+    if !v.barriers.is_empty() {
         return Err(unsupported("empty cell has opaque content"));
     }
     let plan = tab_plan_at(doc, header, p, 0, text)?;
@@ -1793,7 +1682,6 @@ pub(crate) fn replace_all(
                 && covered.iter().all(|x| {
                     x.raw.is_some()
                         && !x.barrier
-                        && x.cdata.is_none()
                         && !['\t', '\n', '\r'].contains(&x.character)
                         && x.t.is_some_and(|t| plain_attrs(doc, t).is_ok())
                 });
@@ -1879,7 +1767,7 @@ pub(crate) fn format_spans(
             }
             continue;
         }
-        if s.barrier || s.cdata.is_some() || ['\t', '\n', '\r'].contains(&s.character) {
+        if s.barrier || ['\t', '\n', '\r'].contains(&s.character) {
             return Err(unsupported("format touches unsupported markup"));
         }
         let t =
