@@ -943,3 +943,39 @@ fn a_forged_candidate_is_refused() {
         assert_eq!(e.reason(), Some("candidate_bytes_mismatch"));
     }
 }
+
+#[test]
+fn the_format_source_of_a_new_paragraph_accepts_a_reference() {
+    let mut c = Case::new();
+    let anchor = c.para("anchor");
+    let result = c.round_trip(&[
+        paragraphs(&anchor, 1),
+        step(
+            "paragraph.format",
+            json!({"target":"$steps[0].paragraph[0]","alignment":"RIGHT","indent":-2000}),
+        ),
+        // The source is a reference, the target is not: both keep their place.
+        step(
+            "paragraph.insert",
+            json!({"target":anchor,"position":"before","text":"copied",
+            "formatFrom":"$steps[0].paragraph[0]"}),
+        ),
+        step(
+            "text.format",
+            json!({"target":"$steps[2].paragraph[0]","props":{"bold":true}}),
+        ),
+    ]);
+    assert_eq!(result["references"].as_array().unwrap().len(), 3);
+    let doc = c.doc();
+    let shape = |text: &str| {
+        let n = doc
+            .nodes
+            .iter()
+            .find(|n| n.kind == Kind::Paragraph && doc.para_text(n).unwrap().text == text)
+            .unwrap();
+        doc.doc_of(n).el(n.el).attr_value("paraPrIDRef").unwrap()
+    };
+    let source = result["paragraph"][0]["created"][0]["nodeId"].as_str();
+    assert!(source.is_some());
+    assert_ne!(shape("copied"), shape("anchor"));
+}

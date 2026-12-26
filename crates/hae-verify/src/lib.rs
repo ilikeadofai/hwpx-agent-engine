@@ -525,11 +525,14 @@ fn verify_inner(
                         format_from: Some(s),
                         ..
                     } => {
-                        if !info.sections.contains(&s.entry) {
+                        let from = requests.entry(op_index, 1, &s.entry);
+                        if !info.sections.iter().any(|e| e == from) {
                             return Err(fail("format source not in a section"));
                         }
-                        let source = parse(&expected, &s.entry, limits)?;
-                        let p = resolve(&xml, &remaps, &s.entry, &source, &s.path)?;
+                        let source = parse(&expected, from, limits)?;
+                        let path =
+                            current_path(&requests, op_index, 1, &xml, &remaps, from, &s.path)?;
+                        let p = stable_at(&source, &path)?;
                         Some((source, p))
                     }
                     _ => None,

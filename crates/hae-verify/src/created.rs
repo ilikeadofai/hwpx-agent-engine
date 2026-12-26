@@ -170,12 +170,14 @@ impl<'a> Requests<'a> {
                 VerifyOperation::ParagraphInsert { entry, .. }
                 | VerifyOperation::TableInsert { entry, .. }
                 | VerifyOperation::EquationInsert { entry, .. }
-                | VerifyOperation::ImageInsert { entry, .. } => Some(match created.first() {
-                    Some(t) => {
-                        this.homes[t.step].ok_or_else(|| fail("creating step is unknown"))?
-                    }
-                    None => entry.as_str(),
-                }),
+                | VerifyOperation::ImageInsert { entry, .. } => {
+                    Some(match created.iter().find(|t| t.field == 0) {
+                        Some(t) => {
+                            this.homes[t.step].ok_or_else(|| fail("creating step is unknown"))?
+                        }
+                        None => entry.as_str(),
+                    })
+                }
                 _ => None,
             };
             this.ops.push((op, created));

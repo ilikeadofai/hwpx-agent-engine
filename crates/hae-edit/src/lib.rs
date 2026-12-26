@@ -431,6 +431,11 @@ impl EditOp {
     pub fn node_fields(&self) -> Vec<&String> {
         match self {
             EditOp::ParagraphSetStyle { targets, .. } => targets.iter().collect(),
+            EditOp::ParagraphInsert {
+                target,
+                format_from,
+                ..
+            } => std::iter::once(target).chain(format_from).collect(),
             EditOp::HeaderSetText { scope, .. }
             | EditOp::TextReplaceAll { scope, .. }
             | EditOp::FormFill { scope, .. } => scope.iter().collect(),
@@ -455,7 +460,6 @@ impl EditOp {
             | EditOp::CellSetText { target, .. }
             | EditOp::CellSetParagraphs { target, .. }
             | EditOp::ImageReplace { target, .. }
-            | EditOp::ParagraphInsert { target, .. }
             | EditOp::ParagraphDelete { target, .. }
             | EditOp::TableInsert { target, .. }
             | EditOp::TableDelete { target, .. }
@@ -467,6 +471,11 @@ impl EditOp {
     pub(crate) fn node_fields_mut(&mut self) -> Vec<&mut String> {
         match self {
             EditOp::ParagraphSetStyle { targets, .. } => targets.iter_mut().collect(),
+            EditOp::ParagraphInsert {
+                target,
+                format_from,
+                ..
+            } => std::iter::once(target).chain(format_from).collect(),
             EditOp::HeaderSetText { scope, .. }
             | EditOp::TextReplaceAll { scope, .. }
             | EditOp::FormFill { scope, .. } => scope.iter_mut().collect(),
@@ -491,7 +500,6 @@ impl EditOp {
             | EditOp::CellSetText { target, .. }
             | EditOp::CellSetParagraphs { target, .. }
             | EditOp::ImageReplace { target, .. }
-            | EditOp::ParagraphInsert { target, .. }
             | EditOp::ParagraphDelete { target, .. }
             | EditOp::TableInsert { target, .. }
             | EditOp::TableDelete { target, .. }

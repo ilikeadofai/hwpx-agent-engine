@@ -536,6 +536,10 @@ impl VerifyOperation {
                 .iter()
                 .map(|s| (s.entry.as_str(), s.path.as_slice()))
                 .collect(),
+            Self::ParagraphInsert {
+                format_from: Some(s),
+                ..
+            } => vec![self.target(), (s.entry.as_str(), s.path.as_slice())],
             _ => vec![self.target()],
         }
     }

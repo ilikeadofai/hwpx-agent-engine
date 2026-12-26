@@ -531,7 +531,7 @@ AI 에이전트에게 *"보고서 제목을 바꾸고 가운데 정렬한 다음
 - **새 문단의 모양**: 대상 문단의 시작 태그(문단 모양 `paraPrIDRef`·스타일 `styleIDRef`)를 복제하고, **문단 `id`는 뺍니다**. 쪽 나눔·단 나눔은 복제하지 않으며, 문단 모양에 `pageBreakBefore`가 있으면 그 설정만 끈 문단 모양을 쓰거나 하나 추가합니다(표·그림·수식 삽입도 같습니다). 첫 `hp:run`의 시작 태그도 그대로 복제해 글자 모양(`charPrIDRef`)을 물려받습니다.
   - `text`가 있으면 `<hp:t>` 하나에 넣고, 없거나 빈 문자열이면 **빈 문단**(글자 조각 없음)이 됩니다.
   - 새 문단에는 줄 배치 캐시(`linesegarray`)를 만들지 않습니다.
-- **서식 원본 (`formatFrom`)**: 대상 문단이 제목이거나 빈 글자 조각으로 시작해 모양을 물려받기 곤란하면, 모양을 가져올 문단의 `nodeId`를 `formatFrom`에 넣습니다. 위치는 `target`이, 문단 모양·스타일·글자 모양은 `formatFrom`이 정합니다.
+- **서식 원본 (`formatFrom`)**: 대상 문단이 제목이거나 빈 글자 조각으로 시작해 모양을 물려받기 곤란하면, 모양을 가져올 문단의 `nodeId`를 `formatFrom`에 넣습니다. 위치는 `target`이, 문단 모양·스타일·글자 모양은 `formatFrom`이 정합니다. 배치 안에서는 앞 단계가 만든 문단을 `$steps[N].paragraph[i]`로 적을 수 있습니다.
   ```json
   { "documentId": "doc-1", "expectedVersion": 4,
     "target": "node-heading", "position": "after", "text": "본문", "formatFrom": "node-body" }
@@ -824,7 +824,7 @@ PNG 변환에는 같은 빌드의 `hae-raster`가 필요합니다. 저장소 루
 
 ## 0.2 텍스트 삽입과 개체 보존
 
-엔진 버전은 0.4.0이고 command.list/describe의 레지스트리 schemaVersion은 0.3.0이다. 둘은 서로 독립된 값이다(0.2.0에서는 둘 다 0.2.0이었다). JSON-lines/MCP 요청 봉투와 .hwpwork 파일 형식의 정수 schemaVersion=1은 유지한다. 자세한 규칙은 docs/decisions/versioning.md를 본다.
+엔진 버전은 0.5.0이고 command.list/describe의 레지스트리 schemaVersion은 0.3.0이다. 둘은 서로 독립된 값이다(0.2.0에서는 둘 다 0.2.0이었다). JSON-lines/MCP 요청 봉투와 .hwpwork 파일 형식의 정수 schemaVersion=1은 유지한다. 자세한 규칙은 docs/decisions/versioning.md를 본다.
 
 text.replace는 [start,end) grapheme 범위를 받는다. start=end이면 비어 있지 않은 text를 삽입한다. 위치는 textSpans 내부·경계여야 하며, 빈 문단은 [{start:0,end:0}]과 modes:["insert"]를 제공한다. 일반 텍스트 문단은 modes:["replace","insert"]를 제공한다. 바로 뒤 글자의 run, 없으면 바로 앞 글자의 run을 쓴다. 빈 문단은 첫 run을 쓰고 필요한 hp:t 하나만 마지막 자식 뒤에 만든다. run이 없으면 UNSUPPORTED(reason:no_run)다. 빈 문자열 삽입은 INVALID_RANGE다.
 
