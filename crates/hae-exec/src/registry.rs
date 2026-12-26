@@ -179,6 +179,19 @@ pub struct ElementQueryParams {
     pub row: Option<u32>,
     #[serde(default)]
     pub col: Option<u32>,
+    /// Add the full text to paragraph matches and, as `paragraphs`, to cell
+    /// matches. The reply is paged; follow `nextCursor` until it is null.
+    #[serde(default)]
+    pub include_text: bool,
+    /// Page size (default 100). Giving it pages the reply even without
+    /// `includeText`; a page may hold fewer matches to stay in the size limit.
+    #[schemars(range(min = 1, max = 500))]
+    #[serde(default)]
+    pub limit: Option<usize>,
+    /// `revision:offset` cursor from the previous reply's `nextCursor` (or from a
+    /// `textContinuation`); repeat the other arguments unchanged.
+    #[serde(default)]
+    pub cursor: Option<String>,
 }
 
 /// Shared paging + subtree scope for read-only list views.
@@ -1167,8 +1180,60 @@ pub struct InspectResultShape {
 pub struct QueryResultShape {
     pub document_id: String,
     pub revision: u64,
-    pub matches: Vec<hae_model::query::Outline>,
+    pub matches: Vec<QueryMatchShape>,
+    /// Counted over every match of the query, not only this page.
     pub unaligned_matches: usize,
+    /// Paged replies only: number of matches of the whole query.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total: Option<usize>,
+    /// Paged replies only: cursor of the next page, null on the last one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
+}
+
+/// An outline plus, with `includeText`, the text of a paragraph or cell.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+// Clients already know the match definition by this name; it only gains fields.
+#[schemars(rename = "Outline")]
+pub struct QueryMatchShape {
+    #[serde(flatten)]
+    pub outline: hae_model::query::Outline,
+    /// Paragraph: its text exactly as element.get returns it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// Paragraph resumed from a `textContinuation`: the grapheme `text` starts at.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text_start: Option<usize>,
+    /// Paragraph: graphemes in the full text, even when `text` is cut.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grapheme_count: Option<usize>,
+    /// Cell: its paragraphs in document order, nested tables included. Joined
+    /// with line breaks they are the cell's element.get text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paragraphs: Option<Vec<QueryParagraphShape>>,
+    /// Paragraph or cell: true when the text did not fit in one response.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text_truncated: Option<bool>,
+    /// Only when `textTruncated` is true: the request that reads the rest.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text_continuation: Option<TextContinuationShape>,
+}
+
+/// One whole paragraph of a cell match.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct QueryParagraphShape {
+    pub node_id: String,
+    pub text: String,
+    pub grapheme_count: usize,
+}
+
+/// A read-only request to send as is.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct TextContinuationShape {
+    pub command: String,
+    pub params: Value,
 }
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]
@@ -2008,7 +2073,7 @@ define_commands! {
         name: "element.query",
         cli: "element-query",
         mcp: "element_query",
-        summary: "Query elements by kind, codepoint substring, ancestor, or table cell",
+        summary: "Query elements by kind, codepoint substring, ancestor, or table cell; includeText adds full paragraph/cell text, paged with limit and nextCursor",
         category: Query,
         mutates: false, doc: true, ver: false, seq: false, dry: false, hist: false,
         stage1: true, reason: None,

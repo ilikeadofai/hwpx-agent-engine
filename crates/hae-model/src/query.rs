@@ -1710,7 +1710,8 @@ impl Document {
             .count()
     }
 
-    fn children_deep(&self, n: &Node, kind: Kind) -> Vec<&Node> {
+    /// Every node of `kind` below `n`, in document order.
+    pub fn children_deep(&self, n: &Node, kind: Kind) -> Vec<&Node> {
         self.nodes
             .iter()
             .filter(|m| m.kind == kind && self.is_descendant(m, &n.id))
@@ -1820,6 +1821,16 @@ impl Document {
     }
 
     pub fn query(&self, q: &Query) -> Result<QueryResult> {
+        let (nodes, unaligned_matches) = self.query_nodes(q)?;
+        Ok(QueryResult {
+            matches: nodes.into_iter().map(|n| self.outline(n)).collect(),
+            unaligned_matches,
+        })
+    }
+
+    /// The nodes `query` matches, in document order, and the number of matches
+    /// dropped as unaligned. Outlines are left to the caller, who may page.
+    pub fn query_nodes(&self, q: &Query) -> Result<(Vec<&Node>, usize)> {
         if q.text_contains.is_some()
             && q.kind
                 .is_some_and(|k| !matches!(k, Kind::Paragraph | Kind::Cell))
@@ -1863,7 +1874,7 @@ impl Document {
                     ));
                 }
             };
-            let matches: Vec<Outline> = self
+            let matches = self
                 .nodes
                 .iter()
                 .filter(|m| m.kind == Kind::Cell && self.is_descendant(m, t))
@@ -1887,12 +1898,8 @@ impl Document {
                             && col < a.col + a.col_span
                     })
                 })
-                .map(|m| self.outline(m))
                 .collect();
-            return Ok(QueryResult {
-                matches,
-                unaligned_matches: 0,
-            });
+            return Ok((matches, 0));
         }
         let mut unaligned = 0;
         let mut matches = Vec::new();
@@ -1924,12 +1931,9 @@ impl Document {
                     continue;
                 }
             }
-            matches.push(self.outline(n));
+            matches.push(n);
         }
-        Ok(QueryResult {
-            matches,
-            unaligned_matches: unaligned,
-        })
+        Ok((matches, unaligned))
     }
 
     pub fn stats(&self, revision: u64, scope: Option<&str>) -> Result<DocumentStatsResult> {

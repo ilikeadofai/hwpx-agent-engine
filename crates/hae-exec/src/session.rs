@@ -1242,6 +1242,20 @@ impl SessionExecutor {
                     row: p.row,
                     col: p.col,
                 };
+                if p.include_text || p.limit.is_some() || p.cursor.is_some() {
+                    Self::check_query_version(s, req, "element.query")?;
+                    let (cursor, text_start) = crate::text_query::split_cursor(p.cursor)?;
+                    let page = crate::text_query::Page {
+                        revision: s.revision,
+                        offset: Self::query_cursor(&cursor, s.revision, "element.query")?,
+                        text_start,
+                        limit: p.limit,
+                        budget: Self::query_budget(&self.limits),
+                        include_text: p.include_text,
+                    };
+                    let result = crate::text_query::page(&s.current.doc, &q, &page)?;
+                    return Ok((result, Vec::new()));
+                }
                 let qr = s.current.doc.query(&q)?;
                 Ok((
                     json!({

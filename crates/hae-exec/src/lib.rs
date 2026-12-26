@@ -6,6 +6,7 @@ mod queries;
 pub mod registry;
 mod section;
 pub mod session;
+mod text_query;
 
 pub use layout_map::DocumentLayoutMapParams;
 pub use registry::{
