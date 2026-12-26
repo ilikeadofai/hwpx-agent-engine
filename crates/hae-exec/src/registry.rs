@@ -1229,7 +1229,7 @@ pub struct QueryParagraphShape {
     pub grapheme_count: usize,
 }
 
-/// A read-only request to send as is.
+/// A read-only request to send as is. MCP gives the tool name and adds documentId.
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct TextContinuationShape {
     pub command: String,
@@ -2273,7 +2273,7 @@ define_commands! {
     },
     TextFormat {
         name: "text.format", cli: "text-format", mcp: "text_format",
-        summary: "Format a non-empty grapheme range, or the whole paragraph when range is omitted: bold/italic/underline/strikeout, heightHwpunit 100..100000, textColor #RRGGBB, font (a face already in the document), script superscript/subscript/normal; reuse or add at most one charPr; preserve skips controls and rejects field boundaries",
+        summary: "Format a non-empty grapheme range, or the whole paragraph when range is omitted: bold/italic/underline/strikeout, heightHwpunit 100..100000, textColor #RRGGBB, font (a face already in the document), script superscript/subscript/normal; reuse or add one charPr (whole paragraph: one per distinct source shape); preserve skips controls and rejects field boundaries",
         category: Mutation,
         mutates: true, doc: true, ver: true, seq: true, dry: true, hist: true,
         stage1: true, reason: None,

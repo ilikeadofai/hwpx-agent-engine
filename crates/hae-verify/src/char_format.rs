@@ -365,12 +365,15 @@ pub(crate) fn check(
     entry: &str,
     section: &XmlDoc,
     p: usize,
-    range: Range<usize>,
+    range: Option<Range<usize>>,
     props: &CharProps,
     preserve: bool,
     limits: &Limits,
 ) -> Result<bool> {
     validate(props)?;
+    // Only a request for the whole paragraph may define several shapes.
+    let max_new = if range.is_some() { 1 } else { usize::MAX };
+    let range = range.unwrap_or_else(|| 0..crate::text::paragraph_len(section, p));
     let coverage = crate::text::format_spans(section, p, range, preserve)?;
     let mut by_run = BTreeMap::<usize, Vec<_>>::new();
     for (t, span) in coverage {
@@ -421,7 +424,9 @@ pub(crate) fn check(
         Some(face) => face_ids(&header, face)?,
         None => BTreeMap::new(),
     };
-    let mut created: Option<(String, Vec<u8>, Vec<u8>)> = None;
+    // New shape (without its id) -> id, and the definitions to append.
+    let mut created = BTreeMap::<Vec<u8>, String>::new();
+    let mut appended = vec![];
     let mut body = vec![];
     for (run, coverage) in by_run {
         let source = &attr(section, run, "charPrIDRef")?.value;
@@ -439,21 +444,18 @@ pub(crate) fn check(
         }
         let id = if let Some(id) = use_id {
             id
-        } else if let Some((id, prior, _)) = &created {
-            if prior != &want {
-                return Err(unsupported("multiple charPr required"));
-            }
+        } else if let Some(id) = created.get(&want) {
             id.clone()
         } else {
-            let id = max
+            if created.len() == max_new {
+                return Err(unsupported("multiple charPr required"));
+            }
+            max = max
                 .checked_add(1)
-                .ok_or_else(|| unsupported("charPr ID overflow"))?
-                .to_string();
-            created = Some((
-                id.clone(),
-                want,
-                requested_shape(&header, original, &id, props, &faces)?,
-            ));
+                .ok_or_else(|| unsupported("charPr ID overflow"))?;
+            let id = max.to_string();
+            appended.extend(requested_shape(&header, original, &id, props, &faces)?);
+            created.insert(want, id.clone());
             id
         };
         if id != *source {
@@ -466,7 +468,7 @@ pub(crate) fn check(
     if body.is_empty() {
         return Ok(false);
     }
-    if let Some((_, _, data)) = created {
+    if !created.is_empty() {
         let end = header
             .el(container)
             .end
@@ -479,9 +481,9 @@ pub(crate) fn check(
             vec![
                 (
                     count.value_span.clone(),
-                    (defs.len() + 1).to_string().into_bytes(),
+                    (defs.len() + created.len()).to_string().into_bytes(),
                 ),
-                (end.start..end.start, data),
+                (end.start..end.start, appended),
             ],
         )?;
     }

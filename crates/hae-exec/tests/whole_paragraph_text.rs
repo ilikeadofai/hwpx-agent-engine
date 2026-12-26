@@ -510,6 +510,224 @@ fn omitted_range_refuses_what_it_cannot_format() {
     assert_eq!(c.export(), c.source);
 }
 
+/// Paragraph 1 is "- 본문 끝": plain, red, italic, plain; paragraph 2 repeats it.
+fn mixed_shapes() -> Case {
+    let mut c = Case::plain(&["owner", "- 본문 끝", "- 본문 끝"]);
+    for i in [1, 2] {
+        let target = c.para(i);
+        for (a, b, props) in [
+            (1, 2, json!({"textColor":"#FF0000"})),
+            (2, 4, json!({"italic":true})),
+        ] {
+            c.ok(
+                "text.format",
+                json!({"target":target,"range":{"start":a,"end":b},"props":props}),
+            );
+        }
+    }
+    Case::open(&c.export(), Limits::default())
+}
+
+#[test]
+fn omitted_range_clones_each_distinct_source_shape_once() {
+    let mut c = mixed_shapes();
+    let (first, second) = (c.para(1), c.para(2));
+    let whole = |t: &str| json!({"target":t,"props":{"heightHwpunit":1230}});
+    let dry = c.send("text.format", whole(&first), true);
+    assert!(dry.ok, "{:?}", dry.diagnostics);
+    assert_eq!(c.export(), c.source);
+
+    let r = c.ok("text.format", whole(&first));
+    let actions = |r: &Value| -> Vec<(String, String)> {
+        r["resourceChanges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| {
+                (
+                    x["resourceId"].as_str().unwrap().into(),
+                    x["action"].as_str().unwrap().into(),
+                )
+            })
+            .collect()
+    };
+    let added = actions(&r);
+    // Four runs, three shapes: the plain one is cloned once.
+    assert_eq!(added.len(), 3);
+    assert!(added.iter().all(|(_, a)| a == "added"));
+    let result = c.export();
+    let r = c.ok("text.format", whole(&second));
+    let reused = actions(&r);
+    assert_eq!(reused.len(), 3);
+    assert!(reused
+        .iter()
+        .zip(&added)
+        .all(|(r, a)| r.0 == a.0 && r.1 == "reused"));
+    assert_eq!(c.ok("text.format", whole(&first))["outcome"], "noop");
+    c.undo();
+    assert_eq!(c.export(), result);
+    c.undo();
+    assert_eq!(c.export(), c.source);
+
+    // Exactly what formatting shape by shape gives.
+    let steps: Vec<_> = [(0, 1), (1, 2), (2, 4), (4, 6)]
+        .iter()
+        .map(|(a, b)| {
+            let mut p = whole(&first);
+            p["range"] = json!({"start":a,"end":b});
+            json!({"command":"text.format","params":p})
+        })
+        .collect();
+    c.ok("command.batch", json!({"steps":steps}));
+    assert_eq!(c.export(), result);
+    c.undo();
+    // In a batch it is one undo unit too, and the second step reuses.
+    let steps = json!({"steps":[
+        {"command":"text.format","params":whole(&first)},
+        {"command":"text.format","params":whole(&second)}]});
+    c.ok("command.batch", steps);
+    c.undo();
+    assert_eq!(c.export(), c.source);
+
+    // An explicit range still adds at most one definition.
+    let mut explicit = whole(&first);
+    explicit["range"] = json!({"start":0,"end":6});
+    c.refuses(
+        explicit,
+        Code::Unsupported,
+        Some("multiple_charPr_required"),
+    );
+}
+
+#[test]
+fn the_verifier_derives_the_same_set_of_new_shapes() {
+    let mut c = mixed_shapes();
+    let target = c.para(1);
+    let r = c.ok(
+        "text.format",
+        json!({"target":target,"props":{"heightHwpunit":1230}}),
+    );
+    let ids: Vec<String> = r["resourceChanges"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["resourceId"].as_str().unwrap().into())
+        .collect();
+    let bytes = c.export();
+    let original = open(&c.source);
+    let entry = original.info.sections[0].clone();
+    let check = |bytes: &[u8], range: Value| {
+        let op: VerifyOperation = serde_json::from_value(json!({"op":"text.format",
+            "entry":entry,"path":[1],"range":range,"props":{"heightHwpunit":1230},"preserve":false}))
+        .unwrap();
+        verify_archive(&original.original, bytes, &[op], &Limits::default()).map(|_| ())
+    };
+    check(&bytes, Value::Null).unwrap();
+    assert!(check(&bytes, json!({"start":0,"end":6})).is_err());
+
+    let doc = open(&bytes);
+    let header_name = doc.info.header.clone().unwrap();
+    let (section, header) = (part(&doc, &entry), part(&doc, &header_name));
+    let reference = |id: &str| format!("charPrIDRef=\"{id}\"");
+    let refused = |name: &str, from: &str, to: &str| {
+        let xml = if name == entry { &section } else { &header };
+        assert!(xml.contains(from), "{from}");
+        let forged = repack(&doc, name, xml.replacen(from, to, 1));
+        assert!(check(&forged, Value::Null).is_err(), "{from} -> {to}");
+    };
+    // The wrong one of the new shapes, a run left alone, an altered clone.
+    refused(&entry, &reference(&ids[1]), &reference(&ids[2]));
+    refused(&entry, &reference(&ids[0]), &reference("0"));
+    let clone = |id: &str| {
+        let at = header.find(&format!("<hh:charPr id=\"{id}\"")).unwrap();
+        let end = at + header[at..].find("</hh:charPr>").unwrap() + "</hh:charPr>".len();
+        &header[at..end]
+    };
+    let red = clone(&ids[1]);
+    assert!(red.contains("#FF0000"));
+    refused(&header_name, red, &red.replace("#FF0000", "#FF0001"));
+    refused(&header_name, red, "");
+    refused(&header_name, red, &format!("{red}{red}"));
+}
+
+#[test]
+fn whole_paragraphs_of_real_documents_are_formatted_and_undone() {
+    for name in ["bodojaryo-reference", "gyehoek-reference"] {
+        let path = format!(
+            "{}/../../tests/fixtures/corpus/{name}.hwpx",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let mut c = Case::open(&fs::read(path).unwrap(), Limits::default());
+        let untouched = c.export();
+        let v = c.query(json!({"kind":"paragraph","includeText":true,"limit":30}));
+        let mut several = Vec::new();
+        for m in v["matches"].as_array().unwrap() {
+            if m["graphemeCount"] == 0 {
+                continue;
+            }
+            let params =
+                json!({"target":m["nodeId"],"props":{"heightHwpunit":1230},"controls":"preserve"});
+            let r = c.send("text.format", params.clone(), true);
+            if !r.ok {
+                // Only content that no split could format may remain refused.
+                let d = &r.diagnostics[0];
+                assert_ne!(d.code, Code::VerifyFailed, "{d:?}");
+                assert_ne!(d.reason.as_deref(), Some("multiple_charPr_required"));
+                continue;
+            }
+            let changes = r.result.unwrap()["resourceChanges"].clone();
+            if changes.as_array().unwrap().len() > 1 {
+                several.push(json!({"command":"text.format","params":params}));
+            }
+        }
+        assert!(several.len() >= 3, "{name}: {}", several.len());
+        several.truncate(10);
+        c.ok("command.batch", json!({"steps":several}));
+        c.undo();
+        assert_eq!(c.export(), untouched);
+    }
+}
+
+#[test]
+fn raw_control_characters_are_refused_as_content_not_as_a_failed_verification() {
+    let mut c = Case::new(
+        &["owner", "본문", "날A탭B", "참A조B", "줄A끝B", "섞A임B"],
+        |s| {
+            s.replace("날A탭B", "날A\tB")
+                .replace("참A조B", "참A&#x9;B")
+                .replace("줄A끝B", "줄A\nB")
+                .replace("섞A임B", &format!("섞A{TAB}B\tC"))
+        },
+        Limits::default(),
+    );
+    for i in 2..6 {
+        let target = c.para(i);
+        for controls in ["reject", "preserve"] {
+            for range in [Value::Null, json!({"start":0,"end":4})] {
+                if i == 5 && !range.is_null() {
+                    continue;
+                }
+                let mut p = json!({"target":target,"props":{"bold":true},"controls":controls});
+                if !range.is_null() {
+                    p["range"] = range;
+                }
+                c.refuses(
+                    p,
+                    Code::UnsupportedContentInRange,
+                    Some("raw_control_character"),
+                );
+            }
+        }
+        // The text around the character is still formattable.
+        c.ok(
+            "text.format",
+            json!({"target":target,"range":{"start":0,"end":2},"props":{"bold":true}}),
+        );
+        c.undo();
+    }
+    assert_eq!(c.export(), c.source);
+}
+
 #[test]
 fn the_verifier_counts_the_whole_paragraph_itself() {
     let mut c = Case::plain(&["owner", "본문 e\u{301}👩‍👩‍👧", "다음"]);

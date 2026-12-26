@@ -665,16 +665,13 @@ fn verify_inner(
                 if !hp(doc.el(target), "p") {
                     return Err(fail("text.format target is not paragraph"));
                 }
-                let range = range
-                    .clone()
-                    .unwrap_or_else(|| 0..text::paragraph_len(&doc, target));
                 if char_format::check(
                     &mut expected,
                     &info,
                     entry,
                     &doc,
                     target,
-                    range,
+                    range.clone(),
                     props,
                     *preserve,
                     limits,

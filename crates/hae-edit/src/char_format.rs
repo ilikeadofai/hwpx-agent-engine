@@ -438,6 +438,9 @@ pub(crate) fn text_format(
     props.validate()?;
     let para = d.node(target, Some(Kind::Paragraph))?;
     let pt = d.doc.para_text(&para)?;
+    // The whole paragraph is one request even where its runs differ in shape;
+    // a caller who picked a range can pick one shape.
+    let one_new_shape = range.is_some();
     let range = match range {
         Some(range) => range,
         None if pt.grapheme_len() == 0 => {
@@ -480,6 +483,27 @@ pub(crate) fn text_format(
             Stage::Validate,
             "format range contains unsupported lexical markup",
         )
+        .with_target(target));
+    }
+    // A tab or line break written as plain text has no exact span in the gate,
+    // whatever `controls` says.
+    let mut chars = pt.text.chars().skip(cps.start);
+    if let Some((_, c)) = (cps.clone()).zip(&mut chars).find(|&(cp, c)| {
+        ['\t', '\n', '\r'].contains(&c)
+            && pt.pieces.iter().any(|p| {
+                (p.cp_start..p.cp_start + p.cp_len).contains(&cp)
+                    && matches!(p.kind, PieceKind::Text { .. } | PieceKind::Ref { .. })
+            })
+    }) {
+        return Err(EngineError::new(
+            Code::UnsupportedContentInRange,
+            Stage::Validate,
+            format!(
+                "format range contains U+{:04X} written as plain text; format the text around it",
+                c as u32
+            ),
+        )
+        .with_reason("raw_control_character")
         .with_target(target));
     }
     // Reuse the text.replace admission checks (but never its replacement plan).
@@ -582,7 +606,8 @@ pub(crate) fn text_format(
         .map(|(_, attr)| *attr)
         .filter(|attr| !fonts.is_empty() && !font_languages.contains(attr))
         .collect();
-    let mut added: Option<(String, Vec<u8>, Vec<u8>)> = None;
+    // (id, definition without id, definition), in id order.
+    let mut added: Vec<(String, Vec<u8>, Vec<u8>)> = Vec::new();
     let mut cuts = Vec::new();
     let mut resources = BTreeMap::new();
     for (run, spans) in runs {
@@ -601,19 +626,22 @@ pub(crate) fn text_format(
             .find(|&i| without_id(&header, i).ok().as_ref() == Some(&canonical));
         let (id, is_new) = if let Some(i) = reuse {
             (header.el(i).attr_value("id").unwrap().to_string(), false)
-        } else if let Some((id, canon, _)) = &added {
-            if canon != &canonical {
-                return Err(unsupported("request needs more than one new charPr")
-                    .with_reason("multiple_charPr_required"));
-            }
+        } else if let Some((id, ..)) = added.iter().find(|(_, canon, _)| *canon == canonical) {
             (id.clone(), true)
         } else {
+            if one_new_shape && !added.is_empty() {
+                return Err(unsupported(
+                    "the range needs more than one new charPr; omit range to format the whole paragraph, or format each differently shaped part separately",
+                )
+                .with_reason("multiple_charPr_required")
+                .with_target(target));
+            }
             let id = max
-                .checked_add(1)
+                .checked_add(added.len() as u64 + 1)
                 .ok_or_else(|| unsupported("charPr ID exhausted"))?
                 .to_string();
             let bytes = definition(&header, cp, &id, props, &fonts)?;
-            added = Some((id.clone(), canonical, bytes));
+            added.push((id.clone(), canonical, bytes));
             (id, true)
         };
         if id == old {
@@ -644,7 +672,7 @@ pub(crate) fn text_format(
         }
         return Ok(());
     }
-    if let Some((_, _, bytes)) = added {
+    if !added.is_empty() {
         let at = header
             .el(container)
             .end
@@ -656,9 +684,12 @@ pub(crate) fn text_format(
             vec![
                 (
                     count.value_span.clone(),
-                    (definitions.len() + 1).to_string().into_bytes(),
+                    (definitions.len() + added.len()).to_string().into_bytes(),
                 ),
-                (at..at, bytes),
+                (
+                    at..at,
+                    added.into_iter().flat_map(|(_, _, bytes)| bytes).collect(),
+                ),
             ],
         )?;
     }
