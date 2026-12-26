@@ -515,7 +515,7 @@ AI 에이전트에게 *"보고서 제목을 바꾸고 가운데 정렬한 다음
 - **nodeId**: 새 셀·문단은 **새 `nodeId`**를 받아 결과 `structure[].created`(`nodeId`·`kind`·`row`·`col`)에 나옵니다. 기존 셀은 `nodeId`를 유지하지만 **주소가 밀립니다**(`structure[].shifted`, `changedIds`). 행·열 번호로 대상을 찾았다면 변경 뒤 다시 조회하세요. 삭제된 노드는 `structure[].removed`에 나오며, 그 ID는 다른 요소에 다시 쓰이지 않습니다.
 - **병합 셀**: 삽입은 새 줄의 경계가 병합 셀을 가르면 `UNSUPPORTED`/`insert_inside_merged_cell`로, 복제할 단순한 이웃 줄이 없으면 `no_simple_template_line`으로 거절합니다. 삭제는 구간과 겹치는 셀이 **하나라도 병합(행·열 병합 수 ≠ 1)**이면 `merged_cell_blocks_delete`로 거절하고 `detail.cells`에 해당 셀 주소를 담습니다. 병합을 건드리지 않는 한 같은 표의 다른 행·열은 지울 수 있습니다.
 - **삭제 제한**: 글과 줄바꿈·탭 정도만 든 셀만 지웁니다. 그림·수식·필드·도형·각주가 든 셀은 `delete_content_unsupported`, 표의 모든 행(열)을 지우려 하면 `INVALID_ARGUMENT`/`would_empty_table`, 범위 밖이면 `index_out_of_range`, 열 삭제로 셀이 하나도 없는 행이 생기면 `row_would_become_empty`입니다. 지운 셀의 글자는 미리보기 텍스트(`PrvText`)에서 지우지 않고 `stale.prvText: true`로만 알립니다.
-- **되돌리기**: `history_undo`는 지워진 셀·문단을 **원래 `nodeId`로** 되살리고, 삽입으로 만든 노드는 사라지며 내보낸 파일은 **원본과 바이트가 같습니다**. `history_redo`는 처음 만들었던 **같은 새 `nodeId`**를 복원합니다. `dryRun`은 `structure`를 돌려주지만 후보가 버려지므로 새 노드의 `nodeId`는 `null`이고 `changedIds`에도 새 ID가 들어가지 않습니다(주소가 밀린 기존 셀은 `shifted`에 그대로 나옵니다). `command_batch`에서 앞 단계가 행·열을 바꿔도 뒷 단계의 기존 셀 대상은 따라갑니다. 단 같은 배치에서 앞 단계가 **만든** 노드나 **지운** 노드는 대상이 될 수 없습니다.
+- **되돌리기**: `history_undo`는 지워진 셀·문단을 **원래 `nodeId`로** 되살리고, 삽입으로 만든 노드는 사라지며 내보낸 파일은 **원본과 바이트가 같습니다**. `history_redo`는 처음 만들었던 **같은 새 `nodeId`**를 복원합니다. `dryRun`은 `structure`를 돌려주지만 후보가 버려지므로 새 노드의 `nodeId`는 `null`이고 `changedIds`에도 새 ID가 들어가지 않습니다(주소가 밀린 기존 셀은 `shifted`에 그대로 나옵니다). `command_batch`에서 앞 단계가 행·열을 바꿔도 뒷 단계의 기존 셀 대상은 따라갑니다. 단 같은 배치에서 `table.insertRow`·`table.insertColumn`으로 **늘린** 행·열의 칸이나 앞 단계가 **지운** 노드는 대상이 될 수 없습니다. (`table.insert`로 만든 표의 칸은 `$steps[N].cell[행][열]`로 가리킬 수 있습니다. ⑤-2의 "앞 단계가 만든 것 가리키기" 참고.)
 - **그 밖에**: 표와 그 뒤 모든 최상위 문단의 줄 배치 캐시를 지웁니다(한컴이 열 때 다시 계산). 중첩 표, 셀 구역(`cellzoneList`), `cellSpacing ≠ 0`, 상대 크기 표는 `UNSUPPORTED`입니다. `table.addRow` 같은 옛 이름은 계속 `structure_change_unsupported`이고 안내 문구가 새 명령을 가리킵니다.
 
 ### ④-5 문단 추가·삭제 (`paragraph_insert`, `paragraph_delete`)
@@ -544,7 +544,7 @@ AI 에이전트에게 *"보고서 제목을 바꾸고 가운데 정렬한 다음
 - **삭제 제한**: 글·탭·줄바꿈만 든 문단만 지웁니다. **표를 담은 문단**은 `paragraph_holds_table`, 그림·수식·필드·도형·각주·구역 속성이 있으면 `paragraph_content_unsupported`(`detail.element`)로 거절합니다. 컨테이너에 문단이 하나도 남지 않으면 `paragraph_would_empty_container`, 삭제 구간이 컨테이너를 넘으면 `paragraph_count_out_of_range`입니다.
 - **대상 범위**: 구역 본문 문단과 **표 셀 안 문단**만 대상입니다. 각주·미주·글상자 안 문단은 `paragraph_scope_unsupported`로 거절합니다. 표 셀 문단을 넣고 지우면 그 표의 배치가 바뀌므로 표와 그 뒤 문단의 줄 배치 캐시를 지웁니다(표 행·열 명령과 같은 규칙). 구역 본문 문단이면 그 문단부터 구역 끝까지의 캐시를 지웁니다.
 - **미리보기 텍스트**: 새 글은 `PrvText`에 줄을 끼워 넣지 않고, 지운 글도 빼지 않습니다. 대신 `stale.prvText: true`로 낡음을 알립니다.
-- **되돌리기**: `history_undo`는 지운 문단을 **원래 `nodeId`로** 되살리고 삽입한 문단을 없애며, 내보낸 파일은 **원본과 바이트가 같습니다**. `history_redo`는 처음 만든 **같은 새 `nodeId`**를 복원합니다. `command_batch`에서 앞 단계가 문단을 밀어도 뒷 단계의 기존 문단 대상은 따라갑니다(새로 만든 문단은 같은 배치의 대상이 될 수 없습니다).
+- **되돌리기**: `history_undo`는 지운 문단을 **원래 `nodeId`로** 되살리고 삽입한 문단을 없애며, 내보낸 파일은 **원본과 바이트가 같습니다**. `history_redo`는 처음 만든 **같은 새 `nodeId`**를 복원합니다. `command_batch`에서 앞 단계가 문단을 밀어도 뒷 단계의 기존 문단 대상은 따라갑니다. 새로 만든 문단은 뒤 단계에서 `$steps[N].paragraph[i]`로 가리킵니다(⑤-2의 "앞 단계가 만든 것 가리키기" 참고).
 
 ### ⑤ 실행 취소 (`history_undo`)와 다시 실행 (`history_redo`)
 방금 바꾼 문단 서식이 마음에 들지 않아 직전 상태로 되돌립니다. 되돌리기 역시 문서 상태를 바꾸는 작업이므로 현재 버전(`2`)을 `expectedVersion`으로 보냅니다.
@@ -563,6 +563,24 @@ AI 에이전트에게 *"보고서 제목을 바꾸고 가운데 정렬한 다음
 - **명령 목록 (`command.list` / `command_list`)**: 인자가 없습니다. 현재 등록된 명령 각각의 이름·MCP 도구 이름·분류·요약, `requiresDocument`·`requiresExpectedVersion`·`supportsDryRun`·`recordsHistory` 같은 정책, 입력·출력 JSON Schema, 설정상 사용 가능 여부(`available`)를 돌려줍니다. 각 항목의 `schemaVersion`은 레지스트리 계약 버전(`0.3.0`)이며 엔진 버전과 별개입니다. `available`은 렌더러 설정 같은 실행 환경에서의 가용성이고, 개별 문단·표에서 편집이 되는지는 `element_query`·`element_get`의 `edits[명령].available`이 알려 줍니다. CLI에서는 `hae run --command command.list --params '{}'`로 같은 목록을 얻습니다.
 - **명령 하나 설명 (`command.describe` / `command_describe`)**: `{"command":"text.replace"}`처럼 이름을 주면 그 명령의 입력·출력 Schema와 `dryRun`·이력 정책을 돌려줍니다. 인자를 만들기 전에 확인하는 용도입니다.
 - **일괄 실행 (`command.batch` / `command_batch`)**: `{"documentId":"doc-1","expectedVersion":3,"steps":[{"command":"text.replace","params":{...}},{"command":"paragraph.format","params":{...}}]}`처럼 편집 단계를 순서대로 줍니다. 전체가 한 번의 `revision`·되돌리기 단위이고, 한 단계라도 실패하면 앞 단계까지 포함해 아무것도 바뀌지 않으며 오류의 `detail.failedStep`이 실패한 단계를 가리킵니다. `dryRun: true`로 먼저 시험할 수 있습니다. 단계 안의 `params`에는 문서 ID나 `expectedVersion`을 넣지 않습니다.
+- **앞 단계가 만든 것 가리키기 (`$steps[N].…`)**: 일괄 실행 안에서는 `nodeId`를 넣는 자리(`target`, `targets`, `scope`)에 앞 단계가 새로 만든 요소를 적을 수 있습니다. `N`은 0부터 세는 단계 번호입니다. 표를 넣고, 머리 칸을 칠하고, 표 아래에 설명을 붙이는 예:
+  ```json
+  {"documentId":"doc-1","expectedVersion":3,"steps":[
+    {"command":"table.insert","params":{"target":"n-기준문단","position":"after","rows":2,"columns":2,
+      "width":28000,"rowHeight":2400,"cells":[["항목","값"],["",""]]}},
+    {"command":"cell.setFormat","params":{"target":"$steps[0].cell[0][0]","background":"#D9D9D9","createResources":true}},
+    {"command":"cell.setText","params":{"target":"$steps[0].cell[1][0]","text":"측정값"}},
+    {"command":"paragraph.insert","params":{"target":"$steps[0].carrier","position":"after","text":"표 1. 측정 결과"}}
+  ]}
+  ```
+  - `paragraph.insert` 단계: `paragraph[i]`(새 문단 중 i번째)
+  - `table.insert` 단계: `table`, `cell[행][열]`, `cell[행][열].paragraph[i]`
+  - `equation.insert`·`image.insert` 단계: 각각 `equation`, `picture`
+  - 표·수식·그림을 담은 새 문단: `carrier`
+  - 번호는 모두 0부터이고 **만들 때의 위치**입니다. 뒤에서 행을 끼워 넣어도 `cell[0][0]`은 처음 만든 그 칸입니다. `table.insertRow`로 늘린 칸이나 `cell.setText`로 늘린 문단은 가리킬 수 없습니다.
+  - 응답의 `references`가 단계마다 쓴 표현과 실제 `nodeId`를 알려 줍니다. `dryRun`에서는 새 노드가 남지 않으므로 `null`입니다.
+  - 잘못된 표현, 자기·뒤 단계, 종류가 다른 요소, 범위 밖 번호, 중간에 지운 요소는 `step_reference_*` 사유와 `detail.failedStep`으로 거절하고 문서를 바꾸지 않습니다. 단일 명령에서는 쓸 수 없습니다(`TARGET_NOT_FOUND`).
+  - `hae script`에서도 그대로 씁니다. `$lastMatchNodeId` 같은 스크립트 변수와 한 배치에 섞어도 됩니다.
 - **스냅샷 만들기 (`document.snapshot` / `document_snapshot`)**: `{"documentId":"doc-1","label":"교체 전"}`(`label`은 선택). 현재 상태를 세션 안에 보관하고 `snapshotId`와 `revision`을 돌려줍니다. 문서와 이력은 바뀌지 않으며, 세션 메모리 한도를 넘으면 `RESOURCE_LIMIT`로 거절합니다. 스냅샷은 세션이 끝나면 사라지고 `.hwpwork`에 저장되지 않습니다.
 - **스냅샷 해제 (`snapshot.release` / `snapshot_release`)**: `{"documentId":"doc-1","snapshotId":"snap-...","requestSequence":n}`. 메모리를 돌려주기 위해 지정한 스냅샷을 지웁니다. 이미 해제되었거나 없는 ID는 `SNAPSHOT_UNAVAILABLE`입니다. `expectedVersion`은 받지 않습니다.
 - **변경 비교 (`document.diff` / `document_diff`)**: `baseSnapshotId`와 `targetSnapshotId`는 모두 선택입니다. 기준을 생략하면 문서를 처음 열었을 때의 상태, 대상을 생략하면 현재 상태를 씁니다. 응답은 `identical`, 텍스트·미디어가 바뀐 `changedNodes`(`beforeText`·`afterText`), 새로 생긴 `createdNodes`, 사라진 `removedNodes`, 바뀐 패키지 항목 `changedEntries`, `mediaChanges`, 줄 배치가 낡은 구역 `staleLayoutSections`입니다. 문서는 바뀌지 않습니다.
@@ -1254,7 +1272,7 @@ external은 null로 남기되 ZIP payload가 있으면 해시는 제공합니다
 
 `table.delete`는 선택한 표의 부분 트리와 그 안의 셀·문단을 지웁니다. 표를 담은 바깥 문단과 구역 설정, 표 밖의 글·형제 객체는 유지합니다. 기존 미디어는 사용되지 않게 되어도 삭제하지 않습니다. 표를 담던 빈 문단과 안내 문구를 정리하려면 삭제 후 다시 조회해 `paragraph.delete` 또는 `text.replace`를 별도로 사용합니다. 구역 속성 소유 문단 자체는 삭제하지 않습니다.
 
-새 객체 작업도 `dryRun`, 버전 검사, 배치 실패 원자성, Undo/Redo, 독립 저장 검증을 따릅니다. 새 노드 ID는 적용 후 조회하며, 기존 문서 노드를 대상으로 한 배치의 뒤 단계는 앞 단계가 이동시킨 경로를 따라갑니다. 하나의 배치 안에서 앞 단계가 새로 만든 노드를 아직 없는 ID로 참조할 수는 없습니다. `.hwpwork` 저장·재열기는 새 ID도 유지합니다.
+새 객체 작업도 `dryRun`, 버전 검사, 배치 실패 원자성, Undo/Redo, 독립 저장 검증을 따릅니다. 단일 명령으로 만든 노드의 ID는 적용 후 조회하며, 기존 문서 노드를 대상으로 한 배치의 뒤 단계는 앞 단계가 이동시킨 경로를 따라갑니다. 같은 배치의 앞 단계가 새로 만든 표·칸·그림·수식·문단은 ID 대신 `$steps[N].<선택자>`로 가리킵니다(⑤-2의 "앞 단계가 만든 것 가리키기" 참고). `.hwpwork` 저장·재열기는 새 ID도 유지합니다.
 
 그림은 캡션 앞의 별도 문단에 들어갑니다. 그림과 캡션을 항상 같은 쪽에 유지하는 기능은 제공하지 않으므로 프리뷰와 문서 프로그램에서 페이지 나눔을 확인합니다. 객체 삽입마다 패키지 XML을 다시 분석하고 이미지 입력도 단계별로 검증합니다. 큰 문서에 많은 객체를 넣는 배치는 비용이 커질 수 있으므로 적당한 단위로 나누어 실행합니다.
 

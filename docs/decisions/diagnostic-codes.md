@@ -256,3 +256,18 @@ batch 롤백 뒤 현재 문서에서 재조회한다. 코드는 추가하지 않
 | `VERIFY_FAILED` | 검증 reason | 후보의 헤더/표가 독립 도출한 정의·ID·`itemCnt`·참조와 다르거나 요청 밖 자원/참조가 바뀜 |
 
 `headerRows`는 스타일 전용입니다. `repeatHeader`나 `hp:tc/@header`를 바꾸지 않으므로 페이지 반복 머리행 진단·기능과 혼동하지 않습니다.
+
+## `command.batch` 단계 참조(`$steps[N].<선택자>`)
+
+새 `Code` enum은 추가하지 않습니다. 모두 `stage=validate`이며 `detail.failedStep`은 참조를 쓴 단계,
+`detail.reference`와 `target`은 요청에 적힌 표현(최대 80자)입니다.
+
+| 코드 | reason | 조건 |
+|---|---|---|
+| `INVALID_ARGUMENT` | `step_reference_syntax` | 정해진 문법이 아님(공백, 앞자리 0, 모르는 선택자 포함) |
+| `INVALID_ARGUMENT` | `step_reference_order` | 자기 단계, 뒤 단계, 없는 단계를 가리킴 |
+| `INVALID_ARGUMENT` | `step_reference_kind` | 그 단계가 해당 종류의 요소를 만들지 않음. `header.setText`·`section.*`의 `scope`에 쓴 경우 포함 |
+| `INVALID_ARGUMENT` | `step_reference_out_of_range` | 문단·행·열 번호가 그 단계가 만든 범위 밖 |
+| `TARGET_NOT_FOUND` | `step_reference_deleted` | 가리킨 요소를 중간 단계가 지움 |
+
+참조는 맞지만 명령이 다른 종류를 요구하면 그 명령의 기존 사유(`wrong_kind`, `form_scope` 등)로 거절합니다.

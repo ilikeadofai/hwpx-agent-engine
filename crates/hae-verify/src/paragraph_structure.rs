@@ -57,6 +57,8 @@ impl Remap {
 
 pub(crate) struct Outcome {
     pub remap: Remap,
+    /// Stable path of the first new paragraph after an insertion.
+    pub first_new: Option<Vec<usize>>,
     /// Stable path of the enclosing `hp:tbl`, if the target is a cell paragraph.
     pub inside_table: Option<Vec<usize>>,
     /// Paragraph text appeared or vanished: `PrvText` is stale.
@@ -396,6 +398,7 @@ pub(crate) fn check(
     let mut cuts: Vec<Splice> = Vec::new();
     let mut text_changed = false;
     let children_map: Vec<Option<usize>>;
+    let mut first_new = None;
     match position {
         Some(position) => {
             if position != "before" && position != "after" {
@@ -429,6 +432,9 @@ pub(crate) fn check(
             };
             cuts.push((at..at, repeated));
             let first = place.index + usize::from(position == "after");
+            let mut path = place.scope.clone();
+            path.push(first);
+            first_new = Some(path);
             children_map = (0..place.siblings.len())
                 .map(|p| Some(if p >= first { p + count } else { p }))
                 .collect();
@@ -476,6 +482,7 @@ pub(crate) fn check(
             scope: place.scope,
             children: children_map,
         },
+        first_new,
         inside_table,
         text_changed,
     })

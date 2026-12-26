@@ -6,6 +6,7 @@ mod queries;
 pub mod registry;
 mod section;
 pub mod session;
+mod step_refs;
 mod text_query;
 
 pub use layout_map::DocumentLayoutMapParams;

@@ -619,6 +619,10 @@ fn add_op_bytes(seen: &mut HashSet<(usize, usize)>, total: &mut u64, op: &Verify
                 add_slice_bytes(seen, total, s.as_bytes());
             }
         }
+        VerifyOperation::OnCreated { targets, operation } => {
+            *total = total.saturating_add(std::mem::size_of_val(targets.as_slice()) as u64);
+            add_op_bytes(seen, total, operation);
+        }
         VerifyOperation::ImageFit { entry, .. }
         | VerifyOperation::ParagraphFormat { entry, .. } => {
             add_slice_bytes(seen, total, entry.as_bytes());
@@ -2373,6 +2377,7 @@ impl SessionExecutor {
         step_index: usize,
         total_steps: usize,
         step: &BatchStepParam,
+        in_batch: bool,
     ) -> Result<(EditOp, VerifyOperation)> {
         let wrap_err = |e: EngineError| {
             if total_steps > 1 {
@@ -2391,6 +2396,23 @@ impl SessionExecutor {
             )));
         }
         crate::registry::reject_structure_change(&step.command).map_err(&wrap_err)?;
+        if in_batch {
+            crate::step_refs::refuse_section_scope(
+                &step.command,
+                &step.params,
+                step_index,
+                total_steps,
+            )?;
+        }
+        // A step reference has no address yet: the editor checks its kind when
+        // the step runs, and the verifier derives the address itself.
+        let locate = |id: &str, kind: Kind| -> Result<(String, Vec<usize>)> {
+            if in_batch && hae_edit::is_step_reference(id) {
+                return Ok(Default::default());
+            }
+            let n = doc.require(id, Some(kind))?;
+            Ok((n.entry.clone(), doc.doc_of(n).path(n.el)))
+        };
         match step.command.as_str() {
             "table.setColumnWidths" => {
                 let p: TableSetColumnWidthsParams = serde_json::from_value(step.params.clone())
@@ -2823,17 +2845,15 @@ impl SessionExecutor {
                             e.to_string(),
                         ))
                     })?;
-                let n = doc
-                    .require(&p.target, Some(Kind::Equation))
-                    .map_err(&wrap_err)?;
+                let (entry, path) = locate(&p.target, Kind::Equation).map_err(&wrap_err)?;
                 Ok((
                     EditOp::EquationSetScript {
                         target: p.target,
                         script: p.script.clone(),
                     },
                     VerifyOperation::EquationSetScript {
-                        entry: n.entry.clone(),
-                        path: doc.doc_of(n).path(n.el),
+                        entry,
+                        path,
                         script: p.script,
                     },
                 ))
@@ -2847,9 +2867,7 @@ impl SessionExecutor {
                             e.to_string(),
                         ))
                     })?;
-                let n = doc
-                    .require(&p.target, Some(Kind::Equation))
-                    .map_err(&wrap_err)?;
+                let (entry, path) = locate(&p.target, Kind::Equation).map_err(&wrap_err)?;
                 let props = serde_json::to_value(p.props).unwrap();
                 Ok((
                     EditOp::EquationSetProperties {
@@ -2863,8 +2881,8 @@ impl SessionExecutor {
                         })?,
                     },
                     VerifyOperation::EquationSetProperties {
-                        entry: n.entry.clone(),
-                        path: doc.doc_of(n).path(n.el),
+                        entry,
+                        path,
                         props: serde_json::from_value(props).map_err(|e| {
                             wrap_err(EngineError::new(
                                 Code::InvalidRequest,
@@ -2898,11 +2916,8 @@ impl SessionExecutor {
                 let vtargets = targets
                     .iter()
                     .map(|t| {
-                        let n = doc.require(t, Some(Kind::Paragraph))?;
-                        Ok(VerifyScope {
-                            entry: n.entry.clone(),
-                            path: doc.doc_of(n).path(n.el),
-                        })
+                        let (entry, path) = locate(t, Kind::Paragraph)?;
+                        Ok(VerifyScope { entry, path })
                     })
                     .collect::<Result<Vec<_>>>()
                     .map_err(&wrap_err)?;
@@ -2926,9 +2941,7 @@ impl SessionExecutor {
                             e.to_string(),
                         ))
                     })?;
-                let n = doc
-                    .require(&p.target, Some(Kind::Picture))
-                    .map_err(&wrap_err)?;
+                let (entry, path) = locate(&p.target, Kind::Picture).map_err(&wrap_err)?;
                 let mode = serde_json::to_value(p.mode).unwrap();
                 Ok((
                     EditOp::ImageFit {
@@ -2936,8 +2949,8 @@ impl SessionExecutor {
                         mode: serde_json::from_value(mode.clone()).unwrap(),
                     },
                     VerifyOperation::ImageFit {
-                        entry: n.entry.clone(),
-                        path: doc.doc_of(n).path(n.el),
+                        entry,
+                        path,
                         mode: serde_json::from_value(mode).unwrap(),
                     },
                 ))
@@ -3412,6 +3425,10 @@ impl SessionExecutor {
                         ))
                     })?;
                 let scope = match &p.scope {
+                    Some(id) if in_batch && hae_edit::is_step_reference(id) => Some(VerifyScope {
+                        entry: String::new(),
+                        path: Vec::new(),
+                    }),
                     Some(id) => {
                         let n = doc.node(id).ok_or_else(|| {
                             wrap_err(
@@ -3508,20 +3525,36 @@ impl SessionExecutor {
         let s = Self::require_doc_mut(&mut self.open_doc, req.document_id.as_deref())?;
         let before_version = Self::check_version(s, req.expected_version)?;
 
+        // Only a batch has earlier steps to refer to; elsewhere `$...` is an
+        // unknown nodeId like any other.
+        let in_batch = req.command == "command.batch";
         let mut edit_ops = Vec::with_capacity(steps.len());
         let mut verify_ops = Vec::with_capacity(steps.len());
         for (i, step) in steps.iter().enumerate() {
             let (eop, vop) =
-                Self::build_step_ops(&self.roots, &s.current.doc, i, steps.len(), step)?;
+                Self::build_step_ops(&self.roots, &s.current.doc, i, steps.len(), step, in_batch)?;
             edit_ops.push(eop);
             verify_ops.push(vop);
         }
 
+        let references = if in_batch {
+            hae_edit::collect_step_references(&edit_ops)?
+        } else {
+            Vec::new()
+        };
+        crate::step_refs::address_created(&mut verify_ops, &references);
+
         // Two independent reservations: styled table/resource requests are charged
-        // by the preflight, paragraph-count resizes inside `apply_with_budget`.
+        // by the preflight, paragraph-count resizes inside the apply call.
         // Requests that use neither keep their earlier behavior.
-        hae_edit::preflight_edit_budget(&s.current.doc, &edit_ops, edit_budget.remaining_memory)?;
-        let applied: Applied = hae_edit::apply_with_budget(&s.current.doc, &edit_ops, edit_budget)?;
+        hae_edit::preflight_batch_budget(
+            &s.current.doc,
+            &edit_ops,
+            &references,
+            edit_budget.remaining_memory,
+        )?;
+        let applied: Applied =
+            hae_edit::apply_batch(&s.current.doc, edit_ops, &references, edit_budget)?;
 
         let is_noop =
             applied.doc.state.payload_set_sha256() == s.current.doc.state.payload_set_sha256();
@@ -3549,66 +3582,76 @@ impl SessionExecutor {
             ));
         }
 
-        let diags = applied.diagnostics.clone();
+        let mut diags = applied.diagnostics.clone();
         if req.dry_run {
             let outcome = if is_noop { "noop" } else { "applied" };
-            return Ok((
-                with_objects(
-                    with_paragraph(
-                        with_structure(
-                            with_form_fill(
-                                with_replace_all(
-                                    json!({
-                                            "outcome": outcome,
-                                            "dryRun": true,
-                                        "beforeVersion": before_version,
-                                        "afterVersion": before_version,
-                                        "predictedAfterVersion": if is_noop { before_version } else { before_version + 1 },
-                                        "changedIds": applied.changed_ids,
-                                        "resourceChanges": applied.resource_changes,
-                                        "intents": applied.intents,
-                                        "stale": applied.stale,
-                                        "cacheRemovals": applied.cache_removals,
-                                        "historyEvicted": false,
-                                    }),
-                                    &applied.replace_all,
-                                ),
-                                &applied.form_fill,
+            let mut result = with_objects(
+                with_paragraph(
+                    with_structure(
+                        with_form_fill(
+                            with_replace_all(
+                                json!({
+                                        "outcome": outcome,
+                                        "dryRun": true,
+                                    "beforeVersion": before_version,
+                                    "afterVersion": before_version,
+                                    "predictedAfterVersion": if is_noop { before_version } else { before_version + 1 },
+                                    "changedIds": applied.changed_ids,
+                                    "resourceChanges": applied.resource_changes,
+                                    "intents": applied.intents,
+                                    "stale": applied.stale,
+                                    "cacheRemovals": applied.cache_removals,
+                                    "historyEvicted": false,
+                                }),
+                                &applied.replace_all,
                             ),
-                            &applied.structure,
-                            true,
+                            &applied.form_fill,
                         ),
-                        &applied.paragraph,
+                        &applied.structure,
                         true,
                     ),
-                    &applied.objects,
+                    &applied.paragraph,
                     true,
                 ),
-                diags,
-            ));
+                &applied.objects,
+                true,
+            );
+            crate::step_refs::report(
+                &mut result,
+                &mut diags,
+                &applied.references,
+                &applied.created_ids,
+                true,
+            );
+            return Ok((result, diags));
         }
 
         if is_noop {
-            return Ok((
-                with_form_fill(
-                    with_replace_all(
-                        json!({
-                            "outcome": "noop",
-                            "beforeVersion": before_version,
-                            "afterVersion": before_version,
-                            "changedIds": Vec::<String>::new(),
-                            "resourceChanges": Vec::<hae_edit::ResourceChange>::new(),
-                            "intents": Vec::<hae_edit::Intent>::new(),
-                            "stale": applied.stale,
-                            "cacheRemovals": applied.cache_removals,
-                            "historyEvicted": false,
-                        }),
-                        &applied.replace_all,
-                    ),
-                    &applied.form_fill,
+            let mut result = with_form_fill(
+                with_replace_all(
+                    json!({
+                        "outcome": "noop",
+                        "beforeVersion": before_version,
+                        "afterVersion": before_version,
+                        "changedIds": Vec::<String>::new(),
+                        "resourceChanges": Vec::<hae_edit::ResourceChange>::new(),
+                        "intents": Vec::<hae_edit::Intent>::new(),
+                        "stale": applied.stale,
+                        "cacheRemovals": applied.cache_removals,
+                        "historyEvicted": false,
+                    }),
+                    &applied.replace_all,
                 ),
-                diags,
-            ));
+                &applied.form_fill,
+            );
+            crate::step_refs::report(
+                &mut result,
+                &mut diags,
+                &applied.references,
+                &applied.created_ids,
+                true,
+            );
+            return Ok((result, diags));
         }
 
         // Only the newest record is ever consumed: `verify_temporary_hwpx`
@@ -3641,38 +3684,43 @@ impl SessionExecutor {
         s.current = next_state;
         s.revision += 1;
 
-        Ok((
-            with_objects(
-                with_paragraph(
-                    with_structure(
-                        with_form_fill(
-                            with_replace_all(
-                                json!({
-                                    "outcome": "applied",
-                                    "beforeVersion": before_version,
-                                    "afterVersion": s.revision,
-                                    "changedIds": applied.changed_ids,
-                                    "resourceChanges": applied.resource_changes,
-                                    "intents": applied.intents,
-                                    "stale": applied.stale,
-                                    "cacheRemovals": applied.cache_removals,
-                                    "historyEvicted": history_evicted,
-                                }),
-                                &applied.replace_all,
-                            ),
-                            &applied.form_fill,
+        let mut result = with_objects(
+            with_paragraph(
+                with_structure(
+                    with_form_fill(
+                        with_replace_all(
+                            json!({
+                                "outcome": "applied",
+                                "beforeVersion": before_version,
+                                "afterVersion": s.revision,
+                                "changedIds": applied.changed_ids,
+                                "resourceChanges": applied.resource_changes,
+                                "intents": applied.intents,
+                                "stale": applied.stale,
+                                "cacheRemovals": applied.cache_removals,
+                                "historyEvicted": history_evicted,
+                            }),
+                            &applied.replace_all,
                         ),
-                        &applied.structure,
-                        false,
+                        &applied.form_fill,
                     ),
-                    &applied.paragraph,
+                    &applied.structure,
                     false,
                 ),
-                &applied.objects,
+                &applied.paragraph,
                 false,
             ),
-            diags,
-        ))
+            &applied.objects,
+            false,
+        );
+        crate::step_refs::report(
+            &mut result,
+            &mut diags,
+            &applied.references,
+            &applied.created_ids,
+            false,
+        );
+        Ok((result, diags))
     }
 
     fn handle_undo(&mut self, req: &RequestEnvelope) -> Result<(Value, Vec<Diagnostic>)> {

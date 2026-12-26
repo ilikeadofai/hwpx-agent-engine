@@ -492,6 +492,14 @@ pub enum VerifyOperation {
         path: Vec<usize>,
         bytes: Vec<u8>,
     },
+    /// `operation` with target fields that name elements an earlier operation
+    /// of the same list creates. Those fields keep an empty `entry` and
+    /// `path`; the gate derives the address itself.
+    #[serde(rename = "createdTarget")]
+    OnCreated {
+        targets: Vec<crate::CreatedTarget>,
+        operation: Box<VerifyOperation>,
+    },
 }
 fn one() -> usize {
     1
@@ -516,9 +524,25 @@ pub struct CreateSpec {
     pub paragraphs: Vec<String>,
 }
 impl VerifyOperation {
+    /// Every target field, in the order `CreatedTarget::field` counts them.
+    pub(crate) fn addresses(&self) -> Vec<(&str, &[usize])> {
+        match self {
+            Self::OnCreated { .. } => Vec::new(),
+            Self::ParagraphSetStyle { targets, .. } => targets
+                .iter()
+                .map(|t| (t.entry.as_str(), t.path.as_slice()))
+                .collect(),
+            Self::TextReplaceAll { scope, .. } | Self::FormFill { scope, .. } => scope
+                .iter()
+                .map(|s| (s.entry.as_str(), s.path.as_slice()))
+                .collect(),
+            _ => vec![self.target()],
+        }
+    }
     pub(crate) fn target(&self) -> (&str, &[usize]) {
         match self {
             Self::ParagraphSetStyle { .. } => ("", &[]),
+            Self::OnCreated { operation, .. } => operation.target(),
             Self::HeaderSetText { entry, path, .. } | Self::ImageFit { entry, path, .. } => {
                 (entry, path)
             }

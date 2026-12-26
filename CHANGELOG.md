@@ -34,11 +34,17 @@
 - `paragraph.insert`의 `formatFrom`: 새 문단의 문단 모양·스타일·글자 모양을 기준 문단 대신 지정한
   문단에서 가져온다. 생략하면 결과 바이트가 이전과 같다. 원본 모양의 `pageBreakBefore`를 끌 수 없는
   문서에서는 쪽 나눔을 들여오는 대신 `UNSUPPORTED`(`format_source_unsupported`)로 거절한다.
+- `command.batch`에서 앞 단계가 만든 요소를 `$steps[N].<선택자>`로 가리킨다. 표를 넣고 그 셀을 채우고
+  칠한 뒤 표 아래에 문단을 붙이는 일이 배치 하나, Undo 한 번으로 끝난다. 선택자는 `paragraph[i]`,
+  `table`, `cell[r][c]`, `cell[r][c].paragraph[i]`, `equation`, `picture`, `carrier`다. 검증기는 편집기가
+  알려 준 위치를 받지 않고 요소의 위치를 스스로 계산한다. 응답에 `references`가 추가된다(참조를 쓴
+  배치에만). `hae script`에서도 스크립트 변수와 섞어 쓸 수 있다.
 
 ### 수정
 
 - `text.format`: 글자로 저장된 탭·줄바꿈이 범위에 있으면 저장 단계의 `VERIFY_FAILED` 대신
   `UNSUPPORTED_CONTENT_IN_RANGE`(`raw_control_character`)로 미리 거절한다.
+- 같은 배치에서 그림을 교체한 뒤 그 위에 문단이나 개체를 넣으면 검증기가 맞는 편집을 거절하던 문제.
 
 ## [0.4.0] - 2026-12-26
 

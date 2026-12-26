@@ -36,12 +36,12 @@
 //! `docs/decisions/table-style-resources-2026-11-08.md`: the numbers are
 //! conservative factors, not a verification of actual allocator accounting.
 
-use crate::{CellFormat, EditOp, TableStyle};
+use crate::{CellFormat, EditOp, StepReference, StepSelector, TableStyle};
 use hae_diag::{Code, EngineError, Result, Stage};
 use hae_model::Document;
 use hae_package::NS_HH;
 use hae_xml::XmlDoc;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Per-operation caps repeated from `style_resources`; the preflight uses the
 /// same constants so it cannot accept work the allocator would reject later.
@@ -243,6 +243,68 @@ fn cell_base(doc: &Document, target: &str, format: &CellFormat, index: usize) ->
         .unwrap_or_else(|| format!("@cell{index}"))
 }
 
+/// Planned `borderFill` of cells that only exist once the batch runs. A cell
+/// starts from its table's fill (the requested `borderFillId`, else the default
+/// every new table of this document picks, `@table`), shaded in a header row,
+/// and moves on with every format the batch gives it. Equal requests on equal
+/// cells therefore share one planned definition, also across tables.
+#[derive(Default)]
+struct CreatedCells {
+    current: BTreeMap<(usize, usize, usize), String>,
+    derived: BTreeMap<(String, String), String>,
+}
+
+impl CreatedCells {
+    /// Base of a format on the referenced cell, recording what follows it.
+    /// `None` when the reference does not name a cell: the edit refuses it.
+    fn plan(
+        &mut self,
+        ops: &[EditOp],
+        reference: &StepReference,
+        format: &CellFormat,
+    ) -> Result<Option<String>> {
+        let StepSelector::Cell { row, column } = reference.selector else {
+            return Ok(None);
+        };
+        let cell = (reference.step, row, column);
+        let base = match (&format.border_fill_id, self.current.get(&cell)) {
+            (Some(id), _) => id.clone(),
+            (None, Some(now)) => now.clone(),
+            (None, None) => match ops.get(reference.step) {
+                Some(EditOp::TableInsert { style, .. }) => {
+                    let table = style
+                        .border_fill_id
+                        .clone()
+                        .unwrap_or_else(|| String::from("@table"));
+                    match &style.header_background {
+                        Some(color) if (row as u64) < u64::from(style.header_rows.unwrap_or(0)) => {
+                            self.shaded(&table, color)?
+                        }
+                        _ => table,
+                    }
+                }
+                _ => format!("@step{}", reference.step),
+            },
+        };
+        let next = match &format.background {
+            None => base.clone(),
+            Some(color) => self.shaded(&base, color)?,
+        };
+        self.current.insert(cell, next);
+        Ok(Some(base))
+    }
+
+    /// The one planned fill that `color` on `base` leads to.
+    fn shaded(&mut self, base: &str, color: &str) -> Result<String> {
+        let n = self.derived.len();
+        Ok(self
+            .derived
+            .entry((base.to_string(), normalized_color(color)?))
+            .or_insert_with(|| format!("@derived{n}"))
+            .clone())
+    }
+}
+
 /// Insert a canonical transform key and count a request that reuses a
 /// definition already planned earlier in the batch.
 fn plan_key(keys: &mut BTreeSet<ResourceKey>, reused: &mut usize, key: ResourceKey) {
@@ -255,6 +317,10 @@ fn plan_key(keys: &mut BTreeSet<ResourceKey>, reused: &mut usize, key: ResourceK
 /// runs first, so an invalid shape/range/schema request keeps
 /// `INVALID_ARGUMENT` precedence over a resource verdict.
 pub fn preflight_edit_budget_plan(doc: &Document, ops: &[EditOp]) -> Result<EditBudgetPlan> {
+    plan(doc, ops, &[])
+}
+
+fn plan(doc: &Document, ops: &[EditOp], references: &[StepReference]) -> Result<EditBudgetPlan> {
     let mut charged = 0usize;
     for op in ops {
         match op {
@@ -338,7 +404,15 @@ pub fn preflight_edit_budget_plan(doc: &Document, ops: &[EditOp]) -> Result<Edit
     let mut scanned_definitions = 0usize;
     let mut new_elements = 0u64;
 
+    let mut created_cells = CreatedCells::default();
+    let mut references = references.iter().peekable();
     for (index, op) in ops.iter().enumerate() {
+        let mut created_base = None;
+        while let Some(r) = references.next_if(|r| r.op == index) {
+            if let EditOp::CellSetFormat { format, .. } = op {
+                created_base = created_cells.plan(ops, r, format)?;
+            }
+        }
         match op {
             EditOp::TableInsert {
                 rows,
@@ -429,7 +503,8 @@ pub fn preflight_edit_budget_plan(doc: &Document, ops: &[EditOp]) -> Result<Edit
                         &mut keys,
                         &mut reused_definitions,
                         ResourceKey::Border {
-                            base: cell_base(doc, target, format, index),
+                            base: created_base
+                                .unwrap_or_else(|| cell_base(doc, target, format, index)),
                             color,
                         },
                     );
@@ -526,7 +601,18 @@ fn normalized_color(color: &str) -> Result<String> {
 /// function is also used by tests as a standalone check; it never mutates the
 /// document.
 pub fn preflight_edit_budget(doc: &Document, ops: &[EditOp], remaining: u64) -> Result<()> {
-    let plan = preflight_edit_budget_plan(doc, ops)?;
+    preflight_batch_budget(doc, ops, &[], remaining)
+}
+
+/// As [`preflight_edit_budget`] for a batch with step references. A referenced
+/// cell has no fill to read yet, so its base is planned from its table request.
+pub fn preflight_batch_budget(
+    doc: &Document,
+    ops: &[EditOp],
+    references: &[StepReference],
+    remaining: u64,
+) -> Result<()> {
+    let plan = plan(doc, ops, references)?;
     if plan.charged_operations == 0 {
         return Ok(());
     }

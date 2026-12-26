@@ -12,6 +12,7 @@
 //! Script steps may reference earlier results: `$revision`, `$lastMatchNodeId`,
 //! `$lastSnapshotId`, and named values captured with `"saveAs": "name"` (read
 //! back as `$name` or `$name.path.to.field`).
+//! `$steps[N]...` is not a script variable: it is passed on to `command.batch`.
 
 use clap::{Args, Parser, Subcommand};
 use hae_diag::{Code, Diagnostic, Limits, Stage};
@@ -443,6 +444,12 @@ impl Vars {
     }
 
     fn resolve_string(&self, source: &str, revision: u64) -> Result<Value, String> {
+        // `$steps[N]...` is a `command.batch` step reference that only the
+        // executor can resolve. Script variables never use brackets, so a value
+        // saved as `steps` is still read with `$steps.field`.
+        if source.starts_with("$steps[") {
+            return Ok(Value::String(source.to_string()));
+        }
         // A string that is exactly one reference keeps the referenced JSON type
         // (so "$revision" becomes a number, not the text "3").
         if let Some(value) = self.whole_reference(source, revision)? {
