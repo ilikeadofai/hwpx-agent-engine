@@ -30,7 +30,7 @@ use hae_xml::XmlDoc;
 use schemars::JsonSchema;
 use serde::Serialize;
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// Distinct findings one scan may accumulate before it stops adding new ones.
 pub const MAX_FINDINGS: usize = 2048;
@@ -274,8 +274,14 @@ impl Draft {
     }
 }
 
+/// Where a finding occurs: package entry, its XML, element. Turned into an
+/// [`Example`] only when the finding keeps it, because that reads the siblings.
+type Site<'s> = (&'s str, &'s XmlDoc, usize);
+
 struct Scanner<'a> {
     doc: &'a Document,
+    /// nodeId of each indexed element, by entry.
+    node_ids: HashMap<(&'a str, usize), &'a str>,
     dict: &'a Dictionary,
     max_examples: usize,
     limit: u64,
@@ -288,8 +294,8 @@ struct Scanner<'a> {
     entries: BTreeSet<String>,
     /// `(kind, id)` -> number of header definitions.
     definitions: BTreeMap<(String, String), u64>,
-    /// First definition site of each `(kind, id)`, for examples.
-    definition_sites: BTreeMap<(String, String), Example>,
+    /// First defining header element of each `(kind, id)`, for examples.
+    definition_sites: BTreeMap<(String, String), usize>,
     /// `(kind, id)` -> literal reference count across the document.
     used: BTreeMap<(String, String), u64>,
     truncated: bool,
@@ -297,8 +303,15 @@ struct Scanner<'a> {
 
 impl<'a> Scanner<'a> {
     fn new(doc: &'a Document, dict: &'a Dictionary, scope: String, max_examples: usize) -> Self {
+        let mut node_ids = HashMap::new();
+        for n in &doc.nodes {
+            node_ids
+                .entry((n.entry.as_str(), n.el))
+                .or_insert(n.id.as_str());
+        }
         Scanner {
             doc,
+            node_ids,
             dict,
             max_examples,
             limit: doc.limits.max_validate_elements,
@@ -316,16 +329,15 @@ impl<'a> Scanner<'a> {
         }
     }
 
-    fn add(&mut self, key: String, draft: Draft, example: Option<Example>, scope: &str) {
-        if let Some(f) = self.findings.get_mut(&key) {
+    fn add(&mut self, key: String, draft: Draft, site: Option<Site>, scope: &str) {
+        if let Some(f) = self.findings.get(&key) {
+            let example = site
+                .filter(|_| f.examples.len() < self.max_examples)
+                .map(|(entry, xml, el)| self.example(entry, xml, el));
+            let f = self.findings.get_mut(&key).unwrap();
             f.count += 1;
-            if let Some(example) = example {
-                if f.examples.len() < self.max_examples {
-                    f.examples.push(example);
-                } else {
-                    f.examples_truncated = true;
-                }
-            }
+            f.examples_truncated |= site.is_some() && example.is_none();
+            f.examples.extend(example);
             return;
         }
         if self.grow() {
@@ -348,17 +360,17 @@ impl<'a> Scanner<'a> {
             examples_truncated: false,
             detail: draft.detail,
         };
-        if let Some(example) = example {
-            f.examples.push(example);
+        if let Some((entry, xml, el)) = site {
+            f.examples.push(self.example(entry, xml, el));
         }
         self.findings.insert(key, f);
     }
 
     /// `add` under the request scope: the element/attribute scan may be
     /// narrowed to a scope node, so those findings carry its id.
-    fn add_scoped(&mut self, key: String, draft: Draft, example: Option<Example>) {
+    fn add_scoped(&mut self, key: String, draft: Draft, site: Option<Site>) {
         let scope = self.scope.clone();
-        self.add(key, draft, example, &scope);
+        self.add(key, draft, site, &scope);
     }
 
     /// One finding covering `count` occurrences (used for aggregates).
@@ -443,13 +455,10 @@ impl<'a> Scanner<'a> {
     }
 
     fn node_for(&self, entry: &str, xml: &XmlDoc, el: usize) -> Option<String> {
-        std::iter::once(el).chain(xml.ancestors(el)).find_map(|i| {
-            self.doc
-                .nodes
-                .iter()
-                .find(|n| n.entry == entry && n.el == i)
-                .map(|n| n.id.clone())
-        })
+        std::iter::once(el)
+            .chain(xml.ancestors(el))
+            .find_map(|i| self.node_ids.get(&(entry, i)))
+            .map(|id| (*id).to_string())
     }
 
     fn example(&self, entry: &str, xml: &XmlDoc, el: usize) -> Example {
@@ -485,7 +494,6 @@ impl<'a> Scanner<'a> {
                                 "{prefix}:{}@{}, used here, is not named by any OWPML model reader",
                                 e.local, a.local
                             );
-                            let example = self.example(entry, xml, el);
                             self.add_scoped(
                                 format!("attribute|{uri}|{}|{}", e.local, a.local),
                                 Draft::new(
@@ -498,14 +506,13 @@ impl<'a> Scanner<'a> {
                                 .prefix(prefix)
                                 .element(&e.local)
                                 .attribute(&a.local),
-                                Some(example),
+                                Some((entry, xml, el)),
                             );
                         }
                     }
                     None => {
                         let message =
                             format!("{prefix}:{} is not declared by the OWPML model", e.local);
-                        let example = self.example(entry, xml, el);
                         self.add_scoped(
                             format!("element|{uri}|{}", e.local),
                             Draft::new(
@@ -517,7 +524,7 @@ impl<'a> Scanner<'a> {
                             .ns(uri)
                             .prefix(prefix)
                             .element(&e.local),
-                            Some(example),
+                            Some((entry, xml, el)),
                         );
                     }
                 },
@@ -525,7 +532,6 @@ impl<'a> Scanner<'a> {
                     let message = format!(
                         "namespace {uri} has no element names in the OWPML model; names in it are not compared"
                     );
-                    let example = self.example(entry, xml, el);
                     self.add_scoped(
                         format!("namespace|{uri}"),
                         Draft::new(
@@ -536,7 +542,7 @@ impl<'a> Scanner<'a> {
                         )
                         .ns(uri)
                         .detail(json!({ "modelElements": 0, "sampleElement": e.local })),
-                        Some(example),
+                        Some((entry, xml, el)),
                     );
                 }
             }
@@ -582,7 +588,6 @@ impl<'a> Scanner<'a> {
             if declared == actual {
                 continue;
             }
-            let example = self.example(entry, xml, el);
             let message = format!(
                 "{prefix}:{}@{attribute} is {declared} but {actual} declared children are present",
                 e.local
@@ -603,7 +608,7 @@ impl<'a> Scanner<'a> {
                     "declared": declared,
                     "actual": actual,
                 })),
-                Some(example),
+                Some((entry, xml, el)),
                 "document",
             );
         }
@@ -648,7 +653,6 @@ impl<'a> Scanner<'a> {
                     "{prefix}:{}@{} is {UNSET_REFERENCE}, the model's unset sentinel for (UINT)-1, so it is not a dangling reference",
                     e.local, a.local
                 );
-                let example = self.example(entry, xml, el);
                 self.add(
                     format!("unset|{kind}|{}", a.local),
                     Draft::new(
@@ -662,7 +666,7 @@ impl<'a> Scanner<'a> {
                     .attribute(&a.local)
                     .kind(kind)
                     .value(&a.value),
-                    Some(example),
+                    Some((entry, xml, el)),
                     "document",
                 );
             } else if !self
@@ -673,7 +677,6 @@ impl<'a> Scanner<'a> {
                     "{prefix}:{}@{} refers to {kind} \"{}\", which the header does not define",
                     e.local, a.local, a.value
                 );
-                let example = self.example(entry, xml, el);
                 self.add(
                     format!("unresolved|{kind}|{}|{}", a.local, a.value),
                     Draft::new(
@@ -687,7 +690,7 @@ impl<'a> Scanner<'a> {
                     .attribute(&a.local)
                     .kind(kind)
                     .value(&a.value),
-                    Some(example),
+                    Some((entry, xml, el)),
                     "document",
                 );
             }
@@ -704,17 +707,13 @@ impl<'a> Scanner<'a> {
                 if let Some(id) = e.attr_value("id") {
                     let key = (e.local.clone(), id.to_string());
                     *self.definitions.entry(key.clone()).or_insert(0) += 1;
-                    if !self.definition_sites.contains_key(&key) {
-                        let site = self.example(header, xml, el);
-                        self.definition_sites.insert(key, site);
-                    }
+                    self.definition_sites.entry(key).or_insert(el);
                 }
             }
             if e.is(NS_HH, "head") {
                 if let Some(declared) = e.attr_value("secCnt").and_then(|v| v.parse::<u64>().ok()) {
                     let actual = self.doc.info.sections.len() as u64;
                     if declared != actual {
-                        let example = self.example(header, xml, el);
                         let message = format!(
                             "hh:head@secCnt is {declared} but the package spine holds {actual} sections"
                         );
@@ -734,7 +733,7 @@ impl<'a> Scanner<'a> {
                                 "declared": declared,
                                 "actual": actual,
                             })),
-                            Some(example),
+                            Some((header, xml, el)),
                             "document",
                         );
                     }
@@ -764,10 +763,8 @@ impl<'a> Scanner<'a> {
             .map(|(k, n)| (k.clone(), *n))
             .collect();
         for ((kind, id), count) in duplicates {
-            let example = self
-                .definition_sites
-                .get(&(kind.clone(), id.clone()))
-                .cloned();
+            let site = self.definition_sites.get(&(kind.clone(), id.clone()));
+            let site = site.map(|&el| (header, xml, el));
             self.add(
                 format!("duplicate|{kind}|{id}"),
                 Draft::new(
@@ -781,7 +778,7 @@ impl<'a> Scanner<'a> {
                 .kind(&kind)
                 .value(&id)
                 .detail(json!({ "definitions": count })),
-                example,
+                site,
                 "document",
             );
         }
@@ -808,7 +805,8 @@ impl<'a> Scanner<'a> {
                 .map(|id| {
                     self.definition_sites
                         .get(&(kind.to_string(), id.clone()))
-                        .cloned()
+                        .zip(self.doc.xml.get(header))
+                        .map(|(&el, xml)| self.example(header, xml, el))
                         .unwrap_or(Example {
                             entry: header.to_string(),
                             path: String::new(),

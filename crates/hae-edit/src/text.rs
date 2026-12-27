@@ -606,19 +606,13 @@ fn text_element(run_qname: &str, text: &str, tabs: Option<&TabPlan>) -> Result<S
 }
 
 /// Exact source bytes of the selected codepoints inside one text/ref piece.
-fn piece_range(doc: &XmlDoc, p: &Piece, cps: Range<usize>) -> Range<usize> {
+fn piece_range(pt: &ParaText, p: &Piece, cps: Range<usize>) -> Range<usize> {
     let s = cps.start.max(p.cp_start);
     let e = cps.end.min(p.cp_start + p.cp_len);
     match &p.kind {
+        // Character data is stored as written, so its text has the same length.
         PieceKind::Text { raw } => {
-            let value = std::str::from_utf8(&doc.bytes()[raw.clone()]).unwrap_or("");
-            let at = |cp: usize| {
-                raw.start
-                    + value
-                        .char_indices()
-                        .nth(cp - p.cp_start)
-                        .map_or(value.len(), |(i, _)| i)
-            };
+            let at = |cp: usize| raw.start + pt.text_at(p.cp_start..cp).len();
             at(s)..at(e)
         }
         PieceKind::Ref { raw } => raw.clone(),
@@ -652,12 +646,11 @@ pub(crate) fn plan_replace(
         .with_reason("field_boundary_in_range")
         .with_target(&para.id));
     }
-    let covered: Vec<(usize, &Piece)> = pt
-        .pieces
-        .iter()
-        .enumerate()
-        .filter(|(_, p)| p.cp_start < cps.end && cps.start < p.cp_start + p.cp_len)
-        .collect();
+    let covered: Vec<(usize, &Piece)> = pt.pieces_in(&cps).collect();
+    let covered_text = |p: &Piece| {
+        let end = (p.cp_start + p.cp_len).min(cps.end);
+        pt.text_at(p.cp_start.max(cps.start)..end)
+    };
     for (_, p) in &covered {
         match &p.kind {
             PieceKind::Control { .. } if preserve => {}
@@ -718,12 +711,7 @@ pub(crate) fn plan_replace(
             .any(|&b| cps.start < b && b < cps.end)
             || covered.iter().any(|(_, p)| {
                 matches!(p.kind, PieceKind::Text { .. } | PieceKind::Ref { .. })
-                    && pt
-                        .text
-                        .chars()
-                        .skip(p.cp_start.max(cps.start))
-                        .take((p.cp_start + p.cp_len).min(cps.end) - p.cp_start.max(cps.start))
-                        .any(|c| ['\t', '\n', '\r'].contains(&c))
+                    && covered_text(p).contains(['\t', '\n', '\r'])
             }))
     {
         return Err(EngineError::new(
@@ -740,12 +728,7 @@ pub(crate) fn plan_replace(
     if !preserve
         && covered.iter().any(|(_, p)| {
             matches!(p.kind, PieceKind::Text { .. } | PieceKind::Ref { .. })
-                && pt
-                    .text
-                    .chars()
-                    .skip(p.cp_start.max(cps.start))
-                    .take((p.cp_start + p.cp_len).min(cps.end) - p.cp_start.max(cps.start))
-                    .any(|c| ['\n', '\r'].contains(&c))
+                && covered_text(p).contains(['\n', '\r'])
         })
     {
         return Err(EngineError::new(
@@ -862,7 +845,7 @@ pub(crate) fn plan_replace(
             } else {
                 Vec::new()
             };
-            out.push((piece_range(doc, p, cps.clone()), replacement));
+            out.push((piece_range(pt, p, cps.clone()), replacement));
         }
     }
     if anchor.is_none() {
@@ -1608,7 +1591,7 @@ fn expected_after_replace(
             for (i, p) in &covered {
                 if matches!(p.kind, PieceKind::Control { .. }) {
                     positions.push((ordinal[*i].unwrap(), cp, 0));
-                    expected.extend(pt.text.chars().skip(p.cp_start).take(p.cp_len));
+                    expected.push_str(pt.text_at(p.cp_start..p.cp_start + p.cp_len));
                     cp += p.cp_len;
                 }
             }
@@ -1631,7 +1614,7 @@ fn expected_after_replace(
                 }
                 if matches!(p.kind, PieceKind::Control { .. }) {
                     positions.push((ordinal[*i].unwrap(), cp, if put { new_tabs } else { 0 }));
-                    expected.extend(pt.text.chars().skip(p.cp_start).take(p.cp_len));
+                    expected.push_str(pt.text_at(p.cp_start..p.cp_start + p.cp_len));
                     cp += p.cp_len;
                 }
             }
@@ -1644,7 +1627,7 @@ fn expected_after_replace(
             for (i, p) in &covered {
                 if matches!(p.kind, PieceKind::Control { .. }) {
                     positions.push((ordinal[*i].unwrap(), cp, if put { new_tabs } else { 0 }));
-                    expected.extend(pt.text.chars().skip(p.cp_start).take(p.cp_len));
+                    expected.push_str(pt.text_at(p.cp_start..p.cp_start + p.cp_len));
                     cp += p.cp_len;
                 } else if !put {
                     expected.push_str(new);

@@ -301,6 +301,19 @@ fn reply_parents(doc: &Document) -> HashMap<String, String> {
     parents
 }
 
+/// Paragraph texts of one listing, each built once however many markers the
+/// paragraph holds.
+#[derive(Default)]
+struct Texts(HashMap<usize, ParaText>);
+impl Texts {
+    fn offset(&mut self, doc: &XmlDoc, paragraph: usize, mark: usize) -> usize {
+        self.0
+            .entry(paragraph)
+            .or_insert_with(|| ParaText::build(doc, paragraph))
+            .grapheme_offset_of(doc, mark)
+    }
+}
+
 impl Document {
     /// `hh:memoPr` definitions by `id`, in header order.
     fn memo_shapes(&self) -> HashMap<String, MemoShape> {
@@ -346,6 +359,8 @@ impl Document {
                 .filter(|n| &n.entry == entry)
                 .map(|n| (n.el, n.id.as_str()))
                 .collect();
+            let mut texts = Texts::default();
+            let ends = field_ends(doc);
             for (i, el) in doc.iter() {
                 if !is_hp(el.ns.as_deref()) {
                     continue;
@@ -365,9 +380,8 @@ impl Document {
                         continue;
                     }
                 }
-                let text = ParaText::build(doc, paragraph);
                 let (end_node_id, end_grapheme_offset) = if marker == "field" {
-                    match_field_end(doc, i, &node_ids)
+                    match_field_end(doc, i, &ends, &node_ids, &mut texts)
                 } else {
                     (None, None)
                 };
@@ -382,7 +396,7 @@ impl Document {
                         .map(str::to_string),
                     id: el.attr_value("id").map(str::to_string),
                     field_id: el.attr_value("fieldid").map(str::to_string),
-                    grapheme_offset: Some(text.grapheme_offset_of(doc, i)),
+                    grapheme_offset: Some(texts.offset(doc, paragraph, i)),
                     end_node_id,
                     end_grapheme_offset,
                     parameters: if marker == "field" {
@@ -413,6 +427,8 @@ impl Document {
                 .filter(|n| &n.entry == entry)
                 .map(|n| (n.el, n.id.as_str()))
                 .collect();
+            let mut texts = Texts::default();
+            let fields = memo_fields(doc);
             for (i, el) in doc.iter() {
                 if !is_hp(el.ns.as_deref()) {
                     continue;
@@ -436,7 +452,7 @@ impl Document {
                     let id = el.attr_value("id").map(str::to_string);
                     let anchor = id
                         .as_deref()
-                        .and_then(|id| find_memo_field(doc, id))
+                        .and_then(|id| fields.get(id).copied())
                         .or(Some(i));
                     (
                         anchor,
@@ -451,8 +467,7 @@ impl Document {
                 let (paragraph_node_id, grapheme_offset) = match anchor {
                     Some(anchor) => match host_paragraph(doc, anchor, &node_ids) {
                         Some((paragraph, node_id)) => {
-                            let text = ParaText::build(doc, paragraph);
-                            (node_id, Some(text.grapheme_offset_of(doc, anchor)))
+                            (node_id, Some(texts.offset(doc, paragraph, anchor)))
                         }
                         None => (None, None),
                     },
@@ -511,11 +526,7 @@ impl Document {
                     text,
                     section,
                     entry: entry.clone(),
-                    parameters: if is_field {
-                        raw_parameters(doc, i)
-                    } else {
-                        Vec::new()
-                    },
+                    parameters: if is_field { parameters } else { Vec::new() },
                 });
             }
         }
@@ -523,38 +534,56 @@ impl Document {
     }
 }
 
-/// A field-form bookmark's matching `hp:fieldEnd` and its position.
+/// `hp:fieldEnd` elements by the id they close, in document order.
+fn field_ends(doc: &XmlDoc) -> HashMap<&str, Vec<usize>> {
+    let mut ends: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (i, e) in doc.iter() {
+        if is_hp(e.ns.as_deref()) && e.local == "fieldEnd" {
+            if let Some(id) = e.attr_value("beginIDRef") {
+                ends.entry(id).or_default().push(i);
+            }
+        }
+    }
+    ends
+}
+
+/// A field-form bookmark's matching `hp:fieldEnd` (the first one after it that
+/// names its id) and its position.
 fn match_field_end(
     doc: &XmlDoc,
     begin: usize,
+    ends: &HashMap<&str, Vec<usize>>,
     node_ids: &HashMap<usize, &str>,
+    texts: &mut Texts,
 ) -> (Option<String>, Option<usize>) {
-    let Some(id) = doc.el(begin).attr_value("id") else {
-        return (None, None);
-    };
-    let end = doc.iter().skip(begin + 1).find_map(|(j, e)| {
-        (is_hp(e.ns.as_deref()) && e.local == "fieldEnd" && e.attr_value("beginIDRef") == Some(id))
-            .then_some(j)
+    let end = doc.el(begin).attr_value("id").and_then(|id| {
+        let ends = ends.get(id)?;
+        ends.get(ends.partition_point(|&end| end <= begin)).copied()
     });
-    let Some((paragraph, node_id)) = end.and_then(|end| host_paragraph(doc, end, node_ids)) else {
+    let Some(end) = end else {
         return (None, None);
     };
-    let offset = ParaText::build(doc, paragraph);
-    let end = end.expect("the end element was just found");
-    (node_id, Some(offset.grapheme_offset_of(doc, end)))
+    let Some((paragraph, node_id)) = host_paragraph(doc, end, node_ids) else {
+        return (None, None);
+    };
+    (node_id, Some(texts.offset(doc, paragraph, end)))
 }
 
-/// The `hp:fieldBegin type="MEMO"` whose `ID` parameter equals `id`.
-fn find_memo_field(doc: &XmlDoc, id: &str) -> Option<usize> {
-    doc.iter()
-        .filter(|(_, e)| is_hp(e.ns.as_deref()) && e.local == "fieldBegin")
-        .map(|(i, _)| i)
-        .find(|&i| {
-            doc.el(i).attr_value("type") == Some("MEMO")
-                && doc.descendants(i).any(|d| {
-                    doc.el(d).local.ends_with("Param")
-                        && doc.el(d).attr_value("name") == Some("ID")
-                        && doc.direct_text(d) == id
-                })
-        })
+/// The first `hp:fieldBegin type="MEMO"` for each value of an `ID` parameter.
+fn memo_fields(doc: &XmlDoc) -> HashMap<String, usize> {
+    let mut fields = HashMap::new();
+    for (i, e) in doc.iter() {
+        if !is_hp(e.ns.as_deref())
+            || e.local != "fieldBegin"
+            || e.attr_value("type") != Some("MEMO")
+        {
+            continue;
+        }
+        for d in doc.descendants(i) {
+            if doc.el(d).local.ends_with("Param") && doc.el(d).attr_value("name") == Some("ID") {
+                fields.entry(doc.direct_text(d)).or_insert(i);
+            }
+        }
+    }
+    fields
 }
