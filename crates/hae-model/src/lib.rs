@@ -559,6 +559,8 @@ pub struct Document {
     pub stale_layout: Vec<String>,
     /// Cached discovery precondition; recomputed on every rebuild, not per node.
     invalid_references: bool,
+    /// Elements no edit of which can be saved, by entry; see [`opaquely_named`].
+    opaque_references: HashMap<String, HashSet<usize>>,
     /// The header defines what a new table refers to; cached the same way.
     table_resources: bool,
 }
@@ -703,6 +705,11 @@ impl Document {
             ));
         }
         let invalid_references = references_invalid(&info, &xml);
+        let opaque_references = info
+            .sections
+            .iter()
+            .map(|s| (s.clone(), opaquely_named(&xml[s])))
+            .collect();
         let table_resources = defines_table_resources(&state, &xml);
         let mut d = Document {
             document_id,
@@ -716,6 +723,7 @@ impl Document {
             limits,
             stale_layout,
             invalid_references,
+            opaque_references,
             table_resources,
         };
         d.compute_permissions();
@@ -1083,6 +1091,46 @@ fn defines_table_resources(state: &PackageState, xml: &XmlMap) -> bool {
                 sound && usable
             })
     })
+}
+
+/// Words in the attributes of markup the engine does not interpret. One that
+/// equals an `id` may refer to that element.
+pub fn opaque_tokens(doc: &XmlDoc) -> HashSet<&str> {
+    const XMLNS: &str = "http://www.w3.org/2000/xmlns/";
+    let known = |ns: Option<&str>| {
+        [NS_HP, NS_HP10, NS_HC, NS_HH, NS_HS]
+            .map(Some)
+            .contains(&ns)
+    };
+    let mut tokens = HashSet::new();
+    for (_, e) in doc.iter() {
+        let foreign = !known(e.ns.as_deref());
+        for a in &e.attrs {
+            let ns = a.ns.as_deref();
+            let opaque = foreign || ns.is_some() && !known(ns) && ns != Some(XMLNS);
+            if opaque && !a.qname.starts_with("xmlns") {
+                tokens.extend(a.value.split_whitespace());
+            }
+        }
+    }
+    tokens
+}
+
+/// Elements whose `id` uninterpreted markup names, with all their ancestors and
+/// descendants: the save gate refuses to change any of these.
+fn opaquely_named(doc: &XmlDoc) -> HashSet<usize> {
+    let tokens = opaque_tokens(doc);
+    let mut out = HashSet::new();
+    if tokens.is_empty() {
+        return out;
+    }
+    for (i, e) in doc.iter() {
+        if e.attr_value("id").is_some_and(|id| tokens.contains(id)) {
+            out.extend(doc.ancestors(i));
+            out.extend(std::iter::once(i).chain(doc.descendants(i)));
+        }
+    }
+    out
 }
 
 fn references_invalid(info: &PackageInfo, xml: &XmlMap) -> bool {

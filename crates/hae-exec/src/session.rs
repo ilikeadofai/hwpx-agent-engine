@@ -290,7 +290,9 @@ fn unsaveable_target(doc: &Document, steps: &[BatchStepParam]) -> Option<EngineE
         let one = step.params.get("target").into_iter();
         let (id, reason) = one.chain(many.into_iter().flatten()).find_map(|id| {
             let id = id.as_str()?;
-            Some((id, doc.verification_block_reason(doc.node(id)?)?))
+            let node = doc.node(id)?;
+            let reason = doc.command_verification_block_reason(&step.command, node)?;
+            Some((id, reason))
         })?;
         let e = refuse(reason).with_target(id);
         Some(match steps.len() {

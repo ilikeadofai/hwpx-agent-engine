@@ -504,3 +504,113 @@ fn an_edit_that_cannot_be_saved_gives_the_advertised_reason() {
         "verify_invalid_references",
     );
 }
+
+#[test]
+fn a_cell_without_the_margin_flag_accepts_its_own_margins() {
+    let plain = p(0, &run(&table(&[t(0, "a"), t(0, "b")])));
+    let mut c = Case::plain(&plain.replace(r#" hasMargin="0""#, ""));
+    let cell = c.nodes("cell")[0].clone();
+    assert_eq!(cell["edits"]["cell.setFormat"]["available"], true);
+    let xml = c.accepts(
+        "cell.setFormat",
+        json!({"target":cell["nodeId"],"cellMargin":{"left":100,"right":100,"top":10,"bottom":10}}),
+    );
+    // Only the edited cell gets the flag, once.
+    assert_eq!(xml.matches("hasMargin").count(), 1, "{xml}");
+    assert!(xml.contains(
+        r#"<hp:tc name="" header="0" protect="0" editable="0" dirty="0" borderFillIDRef="1" hasMargin="1">"#
+    ));
+    assert!(xml.contains(r#"<hp:cellMargin left="100" right="100" top="10" bottom="10"/>"#));
+}
+
+#[test]
+fn a_batch_may_delete_nothing_around_a_kept_control() {
+    let mut c = Case::plain(&p(0, &run(&format!("<hp:t>{TAB}</hp:t>"))));
+    let id = c.ids("paragraph").last().unwrap().0.clone();
+    let xml = c.accepts(
+        "command.batch",
+        json!({"steps":[
+            step("text.replace", json!({"target":id,"range":{"start":0,"end":1},"text":"","controls":"preserve"})),
+            step("paragraph.format", json!({"target":id,"alignment":"RIGHT"}))
+        ]}),
+    );
+    assert!(xml.contains(&format!("<hp:t>{TAB}</hp:t>")), "{xml}");
+}
+
+#[test]
+fn an_object_named_by_unknown_markup_closes_the_paragraph_that_holds_it() {
+    let named = format!(
+        "{}{}",
+        t(0, "free"),
+        p(
+            0,
+            &run(&format!(
+                "<hp:t>held</hp:t>{}",
+                table(&[t(0, "a"), t(0, "b")])
+            ))
+        )
+    )
+    .replacen("<hp:p ", r#"<hp:p xmlns:x="urn:x" x:about="7 8" "#, 1)
+    .replace(r#"id="0""#, "");
+    let reason = "verify_opaque_reference";
+    let mut c = Case::plain(&named);
+    let held = c.para("held");
+    let cell = c.nodes("cell")[0].clone();
+    let all = c.nodes("paragraph");
+    let node = all.iter().find(|n| n["nodeId"] == held).unwrap();
+    for edits in [&node["edits"], &cell["edits"]] {
+        for (command, edit) in edits.as_object().unwrap() {
+            assert_eq!(edit["available"], false, "{command}");
+        }
+    }
+    // A reason of the command itself, like `paragraph_holds_table`, goes first.
+    for command in ["text.replace", "paragraph.format", "table.insert"] {
+        assert_eq!(node["edits"][command]["reason"], reason, "{command}");
+    }
+    for command in ["cell.setText", "cell.setFormat", "cell.setSize"] {
+        assert_eq!(cell["edits"][command]["reason"], reason, "{command}");
+    }
+    assert_eq!(node["textSpans"], json!([]));
+    c.refuses(
+        "text.replace",
+        json!({"target":held,"range":{"start":0,"end":1},"text":"글"}),
+        "UNSUPPORTED",
+        reason,
+    );
+    c.refuses(
+        "cell.setFormat",
+        json!({"target":cell["nodeId"],"verticalAlign":"BOTTOM"}),
+        "UNSUPPORTED",
+        reason,
+    );
+    // The reference says nothing about the other paragraphs.
+    let free = c.para("free");
+    c.accepts(
+        "text.replace",
+        json!({"target":free,"range":{"start":0,"end":1},"text":"글"}),
+    );
+}
+
+#[test]
+fn a_cell_named_by_unknown_markup_closes_the_size_of_its_neighbours() {
+    // Only the paragraph of the second cell is named.
+    let second = t(0, "b").replace(r#"id="0""#, r#"id="55""#);
+    let body = p(0, &run(&table(&[t(0, "a"), second]))).replacen(
+        "<hp:p ",
+        r#"<hp:p xmlns:x="urn:x" x:about="55" "#,
+        1,
+    );
+    let mut c = Case::plain(&body);
+    let cell = c.nodes("cell")[0].clone();
+    for command in ["cell.setFormat", "cell.setSize"] {
+        assert_eq!(cell["edits"][command]["reason"], "verify_opaque_reference");
+    }
+    assert_eq!(cell["edits"]["cell.setText"]["available"], true);
+    c.refuses(
+        "cell.setSize",
+        json!({"target":cell["nodeId"],"width":8000}),
+        "UNSUPPORTED",
+        "verify_opaque_reference",
+    );
+    c.accepts("cell.setText", json!({"target":cell["nodeId"],"text":"새"}));
+}

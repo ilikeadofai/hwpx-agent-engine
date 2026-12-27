@@ -686,6 +686,24 @@ impl Document {
         }
         None
     }
+    /// Uninterpreted markup names something `command` rewrites (for some cell
+    /// commands the whole table), so the save gate refuses the edit. Reasons
+    /// that name the object or the command go before this one.
+    fn opaque_reference_block_reason(&self, command: &str, n: &Node) -> Option<String> {
+        let table = ["cell.setFormat", "cell.setSize", "cell.split"]
+            .contains(&command)
+            .then(|| self.cell_table(n).filter(|_| n.kind == Kind::Cell))
+            .flatten();
+        let n = table.unwrap_or(n);
+        // A section holds every element; its commands do not edit them.
+        (n.kind != Kind::Section && self.opaque_references[&n.entry].contains(&n.el))
+            .then(|| "verify_opaque_reference".into())
+    }
+    /// Why no edit of the node by `command` can be saved.
+    pub fn command_verification_block_reason(&self, command: &str, n: &Node) -> Option<String> {
+        self.verification_block_reason(n)
+            .or_else(|| self.opaque_reference_block_reason(command, n))
+    }
     /// Text of a node: paragraph text; for cells/tables the text of their paragraphs.
     pub fn node_text(&self, n: &Node) -> String {
         match n.kind {
@@ -782,7 +800,9 @@ impl Document {
     pub fn paragraph_text_spans(&self, n: &Node) -> TextSpans {
         if n.kind != Kind::Paragraph
             || self.check_editable(n).is_err()
-            || self.verification_block_reason(n).is_some()
+            || self
+                .command_verification_block_reason("text.replace", n)
+                .is_some()
         {
             return TextSpans::default();
         }
@@ -1075,10 +1095,11 @@ impl Document {
             .or_else(|| self.verification_block_reason(n));
         let mut edits = BTreeMap::new();
         let mut add = |name: &str, reason: Option<String>| {
-            edits.insert(
-                name.into(),
-                EditAvailability::from_reason(global.clone().or(reason)),
-            );
+            let reason = global
+                .clone()
+                .or(reason)
+                .or_else(|| self.opaque_reference_block_reason(name, n));
+            edits.insert(name.into(), EditAvailability::from_reason(reason));
         };
         match n.kind {
             Kind::Paragraph => {
@@ -1102,7 +1123,8 @@ impl Document {
                     .iter()
                     .any(|a| a.before.available || a.after.available);
                 let e = edits.get_mut("text.replace").unwrap();
-                if !e.available && any_anchor && global.is_none() {
+                let opaque = self.opaque_reference_block_reason("text.replace", n);
+                if !e.available && any_anchor && global.is_none() && opaque.is_none() {
                     e.available = true;
                     e.reason = None;
                 }
@@ -1832,12 +1854,12 @@ impl Document {
         {
             return Some(("nested_cell", None));
         }
-        if self.verification_block_reason(n).is_some() {
+        if let Some(reason) = self.command_verification_block_reason("cell.setText", n) {
             return Some((
-                if self.invalid_references {
-                    "verify_invalid_references"
-                } else {
-                    "verify_no_top_level_paragraph"
+                match reason.as_str() {
+                    "verify_invalid_references" => "verify_invalid_references",
+                    "verify_opaque_reference" => "verify_opaque_reference",
+                    _ => "verify_no_top_level_paragraph",
                 },
                 None,
             ));
