@@ -43,12 +43,28 @@ cargo test -p hae-exec --test editable_public -- --nocapture
 ## 무작위 편집과 망가진 입력
 
 `random_sequences`는 공개 자료와 시험이 지어낸 문서를 무작위로 편집한다. 시드가 같으면 같은 순서로 편집한다.
-요청마다 다음을 확인한다: 알린 명령이 거절되지 않음, `dryRun`과 실제 결과가 같음, 거절이 문서를 바꾸지 않음,
+요청마다 다음을 확인한다: 알린 명령이 까닭 없이 거절되지 않음, `dryRun`과 실제 결과가 같음, 거절이 문서를 바꾸지 않음,
 내보낸 파일을 다시 열면 같은 노드가 나옴, `document.validate`의 새 오류가 없음. 끝에는 Undo·Redo의 바이트와
 프로젝트를 다시 연 뒤의 `nodeId`를 확인한다.
 
+알린 명령의 거절은 이렇게 본다.
+
+- 문서에 적힌 기본 형태의 요청은 거절되면 실패다. 예외는 `table.insertRow`의 `no_simple_template_line` 하나다.
+- 다른 인자를 쓴 요청과 배치 단계는 명령별 목록(`expected_refusal`)에 있는 사유로만 거절될 수 있다.
+  `paragraph.format`, 열 추가, 행·열 삭제, `cell.merge`, `cellMargin`, `form.fill`이 여기에 든다.
+  배치 단계는 앞 단계 때문에 생기는 사유(`expected_after_a_step`)도 허용한다.
+- 조회가 알리지 않는 명령은 거절 사유를 보지 않는다: `text.format`, `text.replaceAll`, `paragraph.setStyle`,
+  `image.fit`, `equation.setProperties`, `header.setText`, `section.setPage`, `section.setPageNumbering`,
+  `section.setVisibility`. 거절이 문서를 바꾸지 않는지는 이 명령도 확인한다.
+
+알려진 한계: CDATA를 덮는 `text.replace` 범위는 조회가 알리지 않지만, 편집기가 아니라 검증기가 막아서
+`VERIFY_FAILED`가 나온다. 문서는 바뀌지 않는다. 배치에서 앞 단계가 글자를 밀어 이렇게 되는 경우만 시험이 넘긴다.
+
 `hostile_inputs`는 망가진 ZIP·XML, 아무 JSON 인자, 작은 파일로 큰 비용을 노리는 문서를 넣는다.
-진단이 돌아와야 하고, 패닉이나 끝나지 않는 요청이 없어야 한다.
+진단이 돌아와야 하고, 패닉이나 끝나지 않는 요청이 없어야 한다. 요청 하나의 한도는 20초다. 이 한도는
+거의 끝나지 않는 요청만 잡는다. 비용이 너무 빨리 느는지는 `cost_grows_with_the_size_of_the_file`이 본다.
+같은 요청을 크기 n과 4n인 문서에 보내고, 시간이 9배 넘게 늘면 실패한다. 큰 쪽이 120ms 이하인 요청은
+재기에 너무 짧아서 보지 않는다. 명령마다 가장 짧은 인자 하나만 잰다.
 
 기본 실행은 적은 수의 고정 시드만 쓴다. 오래 찾을 때는 환경변수를 준다.
 
