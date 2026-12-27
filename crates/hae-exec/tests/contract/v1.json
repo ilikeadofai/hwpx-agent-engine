@@ -19763,6 +19763,7 @@
   "validate_scan_limit",
   "verify_invalid_references",
   "verify_no_top_level_paragraph",
+  "verify_opaque_reference",
   "verify_unsupported_markup",
   "wait_failed",
   "would_empty_table",

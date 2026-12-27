@@ -124,8 +124,8 @@ class InstallSteps(unittest.TestCase):
         for name in self.DOCUMENTS:
             with self.subTest(name):
                 text = self.text(name)
-                self.assertTrue(re.search(r"Rename-Item C:\\hae-[\d.]+-windows-x86_64 hae\n"
-                                          r"|Move-Item hae-[\d.]+-windows-x86_64 C:\\hae\n", text))
+                self.assertTrue(re.search(r"Rename-Item C:\\hae-[\d.]+(?:-rc\.\d+)?-windows-x86_64 hae\n"
+                                          r"|Move-Item hae-[\d.]+(?:-rc\.\d+)?-windows-x86_64 C:\\hae\n", text))
                 self.assertIn("New-Item -ItemType Directory -Force C:\\hwpx\\in, C:\\hwpx\\out\n", text)
 
     def test_example_requests_give_full_paths(self):
