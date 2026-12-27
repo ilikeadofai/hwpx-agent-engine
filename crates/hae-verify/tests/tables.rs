@@ -373,3 +373,66 @@ fn format_changes_the_vertical_position_only_as_requested() {
         assert_eq!(e.code(), Code::VerifyFailed, "{why}");
     }
 }
+
+#[test]
+fn format_adds_an_omitted_margin_flag_and_nothing_else() {
+    const FLAG: &str = " hasMargin=\"1\"";
+    let base = Archive::open(SOURCE.to_vec(), &Limits::default()).unwrap();
+    let mut state = PackageState::from_archive(&base);
+    let xml = String::from_utf8(state.get(SECTION).unwrap().to_vec()).unwrap();
+    let bare = xml.replace(" hasMargin=\"0\"", "").replace(FLAG, "");
+    assert!(bare.len() < xml.len() && !bare.contains("hasMargin"));
+    state.set(SECTION, Arc::from(bare.into_bytes()));
+    let archive = Archive::open(zip(&base, &state), &Limits::default()).unwrap();
+    let source = PackageState::from_archive(&archive);
+    let d = parse(source.get(SECTION).unwrap());
+    let (table, _) = d.iter().find(|(_, e)| e.is(NS_HP, "tbl")).unwrap();
+    let cells: Vec<_> = d.descendants(table).filter(|&i| hp(&d, i, "tc")).collect();
+    let op: VerifyOperation = serde_json::from_value(json!({
+        "op":"cell.setFormat","entry":SECTION,"path":d.path(cells[0]),
+        "format":{"cellMargin":{"left":200}}
+    }))
+    .unwrap();
+    // `flags` are written into the start tags of the cells with that index.
+    let check = |flags: &[(usize, &str)]| {
+        let mut cuts = vec![];
+        let margin = children(&d, cells[0], "cellMargin")[0];
+        attr(&d, margin, "left", 200, &mut cuts);
+        for &(cell, flag) in flags {
+            let at = d.el(cells[cell]).start.end - 1;
+            cuts.push((at..at, flag.as_bytes().to_vec()));
+        }
+        // Line caches of the table and of everything after it are dropped.
+        let top = d
+            .ancestors(table)
+            .find(|&i| d.el(i).parent == Some(d.root()))
+            .unwrap();
+        for (i, e) in d.iter().filter(|(_, e)| e.is(NS_HP, "linesegarray")) {
+            let p = d.el(i).parent.unwrap();
+            let owner = d.ancestors(p).find(|&a| hp(&d, a, "tbl"));
+            if owner == Some(table)
+                || (d.el(p).parent == Some(d.root()) && e.outer().start >= d.el(top).outer().start)
+            {
+                cuts.push((e.outer(), vec![]));
+            }
+        }
+        let mut state = source.clone();
+        let new = d.splice(cuts, Default::default()).unwrap();
+        state.set(SECTION, new.bytes().clone());
+        let op = std::slice::from_ref(&op);
+        verify_archive(&archive, &zip(&archive, &state), op, &Limits::default()).map(|_| ())
+    };
+    check(&[(0, FLAG)]).unwrap();
+    for (flags, why) in [
+        (vec![], "flag not added"),
+        (vec![(0, " hasMargin=\"0\"")], "margins left unused"),
+        (vec![(0, FLAG), (1, FLAG)], "second cell"),
+        (
+            vec![(0, " hasMargin=\"1\" protect2=\"1\"")],
+            "another attribute",
+        ),
+    ] {
+        let e = check(&flags).expect_err(why);
+        assert_eq!(e.code(), Code::VerifyFailed, "{why}");
+    }
+}

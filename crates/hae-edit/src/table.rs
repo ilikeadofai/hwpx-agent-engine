@@ -696,7 +696,14 @@ pub(crate) fn cell_format(d: &mut Draft, target: &str, format: &CellFormat) -> R
             m.bottom.unwrap_or(number(&doc, el, "bottom")?),
         ];
         minimum(cell.w, cell.h, effective)?;
-        put(&doc, node.el, "hasMargin", 1, &mut cuts)?;
+        if doc.el(node.el).attr("hasMargin").is_some() {
+            put(&doc, node.el, "hasMargin", 1, &mut cuts)?;
+        } else {
+            // A cell without the flag uses the table's margins until it has one.
+            // The start tag stays open: the cell has children.
+            let at = doc.el(node.el).start.end - 1;
+            cuts.push((at..at, b" hasMargin=\"1\"".to_vec()));
+        }
     }
     if let Some(align) = format.vertical_align {
         let list = child(&doc, node.el, "subList")?;
