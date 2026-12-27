@@ -133,33 +133,41 @@ fn attr_any(doc: &XmlDoc, i: usize, names: &[&str]) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Codepoint offset of the mark inside the nearest enclosing `hp:t`.
-fn text_offset(doc: &XmlDoc, mark: usize) -> Option<usize> {
+/// Character data of one `hp:t`: where each piece ends in the source, and the
+/// codepoints up to there.
+type TextEnds = Vec<(usize, usize)>;
+
+fn text_ends(doc: &XmlDoc, t: usize) -> TextEnds {
+    let mut ends: TextEnds = std::iter::once(t)
+        .chain(doc.descendants(t))
+        .flat_map(|j| &doc.el(j).items)
+        .filter_map(|item| match item {
+            Item::Text { raw, text } | Item::Ref { raw, text } | Item::CData { raw, text } => {
+                Some((raw.end, text.chars().count()))
+            }
+            _ => None,
+        })
+        .collect();
+    ends.sort_unstable();
+    let mut total = 0;
+    for (_, count) in &mut ends {
+        total += *count;
+        *count = total;
+    }
+    ends
+}
+
+/// Codepoint offset of the mark inside the nearest enclosing `hp:t`: the
+/// character data that ends before the mark. `texts` keeps each `hp:t` read.
+fn text_offset(doc: &XmlDoc, mark: usize, texts: &mut HashMap<usize, TextEnds>) -> Option<usize> {
     let t = doc.ancestors(mark).find(|&a| {
         let e = doc.el(a);
         is_hp(e.ns.as_deref()) && e.local == "t"
     })?;
-    let t_end = doc.el(t).outer().end;
-    let mark_start = doc.el(mark).start.start;
-    let mut offset = 0usize;
-    // Element indices are document order, so the whole `hp:t` subtree is a
-    // contiguous range; only character data ending before the mark counts.
-    for j in t..doc.elements().len() {
-        if doc.el(j).start.start >= t_end {
-            break;
-        }
-        for item in &doc.el(j).items {
-            match item {
-                Item::Text { raw, text } | Item::Ref { raw, text } | Item::CData { raw, text } => {
-                    if raw.end <= mark_start {
-                        offset += text.chars().count();
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-    Some(offset)
+    let ends = texts.entry(t).or_insert_with(|| text_ends(doc, t));
+    let start = doc.el(mark).start.start;
+    let before = ends.partition_point(|&(end, _)| end <= start);
+    Some(before.checked_sub(1).map_or(0, |last| ends[last].1))
 }
 
 impl Document {
@@ -181,6 +189,7 @@ impl Document {
                 .filter(|n| &n.entry == entry)
                 .map(|n| (n.el, n.id.as_str()))
                 .collect();
+            let mut texts = HashMap::new();
             for (i, el) in doc.iter() {
                 if !is_hp(el.ns.as_deref()) {
                     continue;
@@ -214,7 +223,7 @@ impl Document {
                         .attr_value("paraend")
                         .or_else(|| doc.el(i).attr_value("paraEnd"))
                         .and_then(parse_bool),
-                    text_offset: text_offset(doc, i),
+                    text_offset: text_offset(doc, i, &mut texts),
                     change_type: change.and_then(|c| c.change_type.clone()),
                     author_id: change.and_then(|c| c.author_id.clone()),
                     author_name: change.and_then(|c| c.author_name.clone()),

@@ -177,15 +177,17 @@ pub(crate) fn grid(d: &XmlDoc, table: usize, rows: bool) -> Result<Grid> {
         }
     }
     // Every grid slot must be covered exactly once.
-    let mut slots = vec![0u8; nr * nc];
+    let mut slots = vec![false; nr * nc];
     for t in &tcs {
         for y in t.row..t.row + t.rs {
             for x in t.col..t.col + t.cs {
-                slots[y * nc + x] += 1;
+                if std::mem::replace(&mut slots[y * nc + x], true) {
+                    return Err(fail("table grid overlap/hole"));
+                }
             }
         }
     }
-    if slots.iter().any(|&n| n != 1) {
+    if slots.contains(&false) {
         return Err(fail("table grid overlap/hole"));
     }
     let mut line_heights = vec![None; nr];

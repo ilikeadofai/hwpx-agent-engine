@@ -10,6 +10,7 @@
 ## [Unreleased]
 
 실제 문서 191개(한글 10~13이 저장한 양식과 보고서 등)로 시험하고 찾은 문제를 고쳤다.
+무작위 편집과 망가진 입력으로 엔진 전체를 점검하고, 나온 문제를 고쳤다.
 
 ### 추가
 
@@ -19,6 +20,9 @@
 - `PATH_NOT_ALLOWED`의 `detail.inputRoot`·`detail.outputRoot`와 메시지가 설정된 두 폴더를 알려 준다.
 - MCP `instructions`에 허용된 입력·출력 폴더가 들어간다. 그래서 `server/discover`의 `cacheScope`는
   `private`이다. `tools/list`는 전과 같이 `public`이다.
+- `edits["cell.setSize"].modes`: 저장된 칸 크기가 서로 맞지 않아 한 축만 바꿀 수 있는 표에서 그 축
+  (`width`나 `height`)을 알린다. 두 축이 다 되면 전처럼 나오지 않는다.
+- 시험 `random_sequences`, `hostile_inputs`. 실행 방법은 `docs/testing.md`에 있다.
 
 ### 변경
 
@@ -31,6 +35,11 @@
   `previewChars`, `maxExamples`, `includeNotes` 등이 `null`이거나 없었다. 동작은 그대로다.
 - MCP `tools/list`의 `outputSchema`는 설명과 편집 보고(`intents`, `resourceChanges`, `stale`)의 안쪽 모양을 뺀
   사본이다. 전체는 `command_describe`가 준다. 목록 크기는 0.7.0과 비슷하다(약 346 KB, 0.7.0은 335 KB).
+- 저장할 수 없는 요소를 편집하면 `VERIFY_FAILED` 대신 `UNSUPPORTED`와 조회가 알린 사유
+  (`verify_no_top_level_paragraph`, `verify_invalid_references`)로 거절한다. 문서는 전과 같이 바뀌지 않는다.
+- 모르는 요소나 속성이 `id`로 가리키는 개체가 문단·표 안에 있으면, 그 문단·표·셀의 편집을 된다고 알리고
+  `VERIFY_FAILED`로 거절했다. 이제 `verify_opaque_reference`로 안 된다고 알린다.
+- 중첩 표의 셀에 `cell.setText`를 쓰면 `VERIFY_FAILED` 대신 `UNSUPPORTED`/`nested_cell`로 거절한다.
 
 ### 수정
 
@@ -49,6 +58,24 @@
   거절했다.
 - `paragraph.format`: 여백이 글자 단위(`CHAR`)로 저장된 문서와, 다른 도구가 만들어 두 가지의 값이 맞지 않는
   문서에서도 여백·들여쓰기·간격을 바꿀 수 있다. 전에는 `paraPr_shape`로 거절했다.
+- 한 배치에서 같은 그림을 두 번 바꾸면 `VERIFY_FAILED`로 거절하던 것을 고쳤다. 마지막 그림이 남는다.
+- 배치에서 탭 같은 제어만 있는 범위를 `controls:"preserve"`로 지우면 `VERIFY_FAILED`로 거절하던 것을 고쳤다.
+  지울 글자가 없으므로 그 단계는 아무것도 바꾸지 않는다.
+- `hasMargin`이 없는 셀이 있으면 셀·행·열 크기 변경을 거절하던 것을 고쳤다. 표의 안 여백을 쓴다.
+- `cell.setFormat`의 `cellMargin`: `hasMargin`이 없는 셀에서 된다고 알리고 거절하던 것을 고쳤다.
+  고친 셀에 `hasMargin="1"`을 넣는다.
+- 할 수 없는데 된다고 알리던 것을 고쳤다: 새 표가 쓸 테두리·글자·문단 모양이나 스타일이 없는 문서의
+  `table.insert`, 안 여백을 읽을 수 없는 표의 크기 변경, 셀 순서가 뒤섞였거나 닫는 태그가 없는 행이 있는
+  표의 행·열 추가·삭제.
+- `table.deleteRow`·`table.deleteColumn`: 아주 큰 `index`에서 패닉이 나던 것을 고쳤다(디버그 빌드).
+- 문단이 많은 구역에서 편집 시간이 문단 수의 제곱으로 늘던 것을 고쳤다.
+- `field.list`·`field.setText`: 필드가 많으면 시간이 필드 수의 세제곱에 가깝게 늘던 것을 고쳤다.
+- `bookmark.list`·`memo.list`·`trackchange.list`·`document.validate`: 한 문단이나 구역에 표시·메모·모르는
+  요소가 많으면 시간이 그 수의 제곱으로 늘던 것을 고쳤다. 결과는 같다.
+- `text.replaceAll`과 조회: 한 문단에 바꿀 곳이 많거나, 글자 없이 탭·책갈피 같은 제어만 많으면 시간이
+  그 수의 제곱으로 늘던 것을 고쳤다. 결과는 같다.
+- 큰 병합 셀을 선언한 표가 있으면 조회가 오래 걸리던 것을 고쳤다.
+- 요청마다 모든 명령의 스키마를 다시 만들던 것을 한 번만 만들게 했다.
 
 ## [0.7.0] - 2026-12-26
 

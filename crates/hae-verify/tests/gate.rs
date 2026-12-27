@@ -339,6 +339,33 @@ fn image_replacement_has_exact_new_bytes_and_preserves_shared_original() {
     assert!(gate(&old, &bad, &ops).is_err());
 }
 #[test]
+fn a_picture_replaced_twice_must_show_the_last_image_and_keep_both() {
+    let (old, mut good, mut ops) = good_image();
+    let mut other = png();
+    let end = other.len() - 12;
+    other.splice(end..end, *b"\0\0\0\0tEXt\0\0\0\0");
+    ops.push(VerifyOperation::ImageReplace {
+        entry: SECTION.into(),
+        path: vec![0, 0, 0],
+        bytes: other.clone(),
+    });
+    // Only the first replacement was made.
+    assert!(gate(&old, &good, &ops).is_err());
+    replace(&mut good, SECTION, "'fresh'", "'last'");
+    replace(&mut good, HPF, "</opf:manifest>", "<opf:item id='last' href='BinData/last.png' media-type='image/png' isEmbeded='1'/></opf:manifest>");
+    good.add("BinData/last.png".into(), Arc::from(other), 0);
+    gate(&old, &good, &ops).unwrap();
+    let mut bad = good.clone();
+    replace(&mut bad, SECTION, "'last'", "'fresh'");
+    assert!(gate(&old, &bad, &ops).is_err(), "shows the first image");
+    let mut bad = good.clone();
+    bad.set("BinData/last.png", Arc::from(png()));
+    assert!(gate(&old, &bad, &ops).is_err(), "wrong second payload");
+    let mut bad = good;
+    bad.set("BinData/new.png", Arc::from(b"corrupt".to_vec()));
+    assert!(gate(&old, &bad, &ops).is_err(), "wrong first payload");
+}
+#[test]
 fn existing_style_reuse_and_noop_do_not_allow_extra_clone() {
     let mut old = fixture(&paragraph("ABC"));
     let other="<hh:paraPr id='7' x:secret='&#65;'><hh:align horizontal='CENTER' vertical='BASELINE'/><hh:lineSpacing type='PERCENT' value='160'/><x:secret a='2'/></hh:paraPr>";

@@ -1093,6 +1093,10 @@ fn replace_scalars(
             change(state, entry, doc, vec![cut])?;
             return Ok(Some((v.text, wanted)));
         }
+        // Only controls in the range, all kept, and nothing to add.
+        if replacement.is_empty() {
+            return Ok(None);
+        }
         return Err(unsupported("preserve range has no text fragment"));
     }
     let mut wanted: String = v.scalars[..range.start]
@@ -1678,6 +1682,11 @@ pub(crate) fn replace_all(
             continue;
         }
         let chars: Vec<char> = v.text.chars().collect();
+        // Barriers ascend: only the first one after `s` can be inside.
+        let barrier_in = |s: usize, e: usize| {
+            let next = v.barriers.partition_point(|&b| b <= s);
+            v.barriers.get(next).is_some_and(|&b| b < e)
+        };
         let (mut cp, mut last, mut at) = (0usize, 0usize, 0usize);
         let mut wanted = String::new();
         let mut any = false;
@@ -1689,7 +1698,7 @@ pub(crate) fn replace_all(
             let covered = &v.scalars[s..e];
             let replaceable = boundaries.binary_search(&s).is_ok()
                 && boundaries.binary_search(&e).is_ok()
-                && !v.barriers.iter().any(|&b| s < b && b < e)
+                && !barrier_in(s, e)
                 && covered.iter().all(|x| {
                     x.raw.is_some()
                         && !x.barrier

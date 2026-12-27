@@ -155,7 +155,7 @@ fn cell_split() -> &'static str {
 }
 
 fn cell_set_size() -> &'static str {
-    "Set nonmerged cell target's positive HWPUNIT width and/or height. Changes that entire column/row track, propagates dimensions to intersecting cells and the table total, and reports changedCells/tableSize in intents. Direct merged-cell requests return UNSUPPORTED/merged_cell_size_unsupported; use table track commands instead. Requires expectedVersion; supports dryRun, batch and exact Undo."
+    "Set nonmerged cell target's positive HWPUNIT width and/or height. Changes that entire column/row track, propagates dimensions to intersecting cells and the table total, and reports changedCells/tableSize in intents. Direct merged-cell requests return UNSUPPORTED/merged_cell_size_unsupported; use table track commands instead. When the stored cell sizes of a table are uneven, the cell's `edits[\"cell.setSize\"].modes` names the only axis (`width` or `height`) that can be changed. Requires expectedVersion; supports dryRun, batch and exact Undo."
 }
 
 fn form_fill() -> &'static str {

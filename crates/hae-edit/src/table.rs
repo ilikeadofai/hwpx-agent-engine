@@ -185,7 +185,7 @@ fn grid(d: &XmlDoc, table: usize) -> Result<Grid> {
         return Err(shape("nonzero cellSpacing is unsupported"));
     }
     let sz = child(d, table, "sz")?;
-    let mut occupied = BTreeSet::new();
+    let mut cover = hae_model::cell_span::GridCover::new(rows, cols);
     let mut cells = Vec::new();
     let mut row = 0;
     for &tr in &d.el(table).children {
@@ -211,12 +211,8 @@ fn grid(d: &XmlDoc, table: usize) -> Result<Grid> {
             if r != row || rs == 0 || cs == 0 || r + rs > rows || c + cs > cols {
                 return Err(shape("cell address/span outside grid"));
             }
-            for y in r..r + rs {
-                for x in c..c + cs {
-                    if !occupied.insert((y, x)) {
-                        return Err(shape("overlapping merged cells"));
-                    }
-                }
+            if !cover.take(r, c, rs, cs) {
+                return Err(shape("overlapping merged cells"));
             }
             let size = child(d, tc, "cellSz")?;
             cells.push(Cell {
@@ -232,7 +228,7 @@ fn grid(d: &XmlDoc, table: usize) -> Result<Grid> {
         }
         row += 1;
     }
-    if row != rows || occupied.len() != rows * cols {
+    if row != rows || !cover.complete() {
         return Err(shape("incomplete table grid"));
     }
     Ok(Grid {
@@ -290,10 +286,8 @@ fn dimensions(values: Option<&[u32]>, uniform: Option<u32>, count: usize) -> Res
     Ok(result)
 }
 fn margins(d: &XmlDoc, g: &Grid, c: &Cell) -> Result<[u32; 4]> {
-    let own = d
-        .el(c.el)
-        .attr_value("hasMargin")
-        .ok_or_else(|| shape("cell lacks hasMargin"))?;
+    // An omitted flag means the table's own inner margin, as in object insertion.
+    let own = d.el(c.el).attr_value("hasMargin").unwrap_or("0");
     let el = match own {
         "1" => child(d, c.el, "cellMargin")?,
         "0" => child(d, g.table, "inMargin")?,
@@ -702,7 +696,14 @@ pub(crate) fn cell_format(d: &mut Draft, target: &str, format: &CellFormat) -> R
             m.bottom.unwrap_or(number(&doc, el, "bottom")?),
         ];
         minimum(cell.w, cell.h, effective)?;
-        put(&doc, node.el, "hasMargin", 1, &mut cuts)?;
+        if doc.el(node.el).attr("hasMargin").is_some() {
+            put(&doc, node.el, "hasMargin", 1, &mut cuts)?;
+        } else {
+            // A cell without the flag uses the table's margins until it has one.
+            // The start tag stays open: the cell has children.
+            let at = doc.el(node.el).start.end - 1;
+            cuts.push((at..at, b" hasMargin=\"1\"".to_vec()));
+        }
     }
     if let Some(align) = format.vertical_align {
         let list = child(&doc, node.el, "subList")?;

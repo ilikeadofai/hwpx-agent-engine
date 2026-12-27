@@ -287,6 +287,37 @@ fn request_fingerprint(req: &RequestEnvelope) -> String {
     sha256_hex(&serde_json::to_vec(&payload).unwrap_or_default())
 }
 
+/// The refusal for a target that `edits` reports as impossible to save, with the
+/// same reason. The save verifier refuses such an edit without naming the target.
+fn unsaveable_target(doc: &Document, steps: &[BatchStepParam]) -> Option<EngineError> {
+    let refuse = |reason: String| {
+        EngineError::new(
+            Code::Unsupported,
+            Stage::Validate,
+            "no edit of this element can be saved; its `edits` gives the same reason",
+        )
+        .with_reason(reason)
+    };
+    let target = steps.iter().enumerate().find_map(|(i, step)| {
+        let many = step.params.get("targets").and_then(Value::as_array);
+        let one = step.params.get("target").into_iter();
+        let (id, reason) = one.chain(many.into_iter().flatten()).find_map(|id| {
+            let id = id.as_str()?;
+            let node = doc.node(id)?;
+            let reason = doc.command_verification_block_reason(&step.command, node)?;
+            Some((id, reason))
+        })?;
+        let e = refuse(reason).with_target(id);
+        Some(match steps.len() {
+            1 => e,
+            _ => e.with_detail(json!({ "failedStep": i })),
+        })
+    });
+    // Broken references hold for the whole document, so for a section command too.
+    let section = || doc.nodes.iter().find(|n| n.kind == Kind::Section);
+    target.or_else(|| doc.verification_block_reason(section()?).map(refuse))
+}
+
 fn parse_kind(s: &str) -> Result<Kind> {
     serde_json::from_value(Value::String(s.to_ascii_lowercase())).map_err(|_| {
         EngineError::new(
@@ -3716,7 +3747,8 @@ impl SessionExecutor {
                 &candidate_bytes,
                 &verify_ops,
                 &self.limits,
-            )?;
+            )
+            .map_err(|e| unsaveable_target(&s.current.doc, steps).unwrap_or(e))?;
         }
 
         let used = Self::compute_memory(s, Some(&applied.doc));

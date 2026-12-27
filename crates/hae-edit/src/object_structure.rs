@@ -343,12 +343,13 @@ fn insert_object(
         created: Vec::new(),
         removed: Vec::new(),
     };
+    let mut paths = hae_model::SectionPaths::new(&d.doc);
     let expected: BTreeSet<Vec<usize>> = d
         .doc
         .nodes
         .iter()
         .filter(|n| n.entry == node.entry)
-        .filter_map(|n| change.map(&d.doc.stable_path_of(n)))
+        .filter_map(|n| change.map(&paths.of(n)))
         .collect();
     // The declaration must not widen the model gate. The only new identity
     // elements allowed are the carrier paragraph (none for `into`, which reuses

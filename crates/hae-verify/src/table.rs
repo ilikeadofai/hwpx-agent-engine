@@ -244,7 +244,7 @@ fn edges(d: &XmlDoc, e: usize) -> Result<[u32; 4]> {
     ])
 }
 fn cell_minimum(d: &XmlDoc, s: &Source, r: &Region, w: Option<u32>, h: Option<u32>) -> Result<()> {
-    let m = match attr(d, r.element, "hasMargin")?.value.as_str() {
+    let m = match d.el(r.element).attr_value("hasMargin").unwrap_or("0") {
         "0" => one(d, s.table, "inMargin")?,
         "1" => one(d, r.element, "cellMargin")?,
         _ => return Err(fail("invalid cell margin flag")),
@@ -471,7 +471,18 @@ fn formatting(
             }
         }
         enough(region.width, region.height, v)?;
-        set(d, c, "hasMargin", 1, &mut cuts)?;
+        match d.el(c).attr("hasMargin") {
+            Some(_) => set(d, c, "hasMargin", 1, &mut cuts)?,
+            // An omitted flag reads as 0, so the request has to add it: as the
+            // last attribute, right before the `>` of the cell's start tag.
+            None => {
+                let tag = d.el(c).start.clone();
+                if d.raw(tag.clone()).ends_with(b"/>") {
+                    return Err(fail("cell has no content"));
+                }
+                cuts.push((tag.end - 1..tag.end - 1, br#" hasMargin="1""#.to_vec()));
+            }
+        }
     }
     Ok(cuts)
 }

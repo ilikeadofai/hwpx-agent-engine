@@ -2079,7 +2079,14 @@ macro_rules! define_commands {
         pub const COMMAND_NAMES: &[&str] = &[ $( $name ),* ];
 
         pub fn command_list() -> Vec<CommandDescriptor> {
-            vec![
+            descriptors().to_vec()
+        }
+
+        /// Every request looks its command up, and generating the schemas of all
+        /// commands costs milliseconds, so it is done once per process.
+        fn descriptors() -> &'static [CommandDescriptor] {
+            static ALL: std::sync::OnceLock<Vec<CommandDescriptor>> = std::sync::OnceLock::new();
+            ALL.get_or_init(|| vec![
                 $(
                     CommandDescriptor {
                         schema_version: REGISTRY_SCHEMA_VERSION,
@@ -2111,14 +2118,15 @@ macro_rules! define_commands {
                         output_schema: result_schema::<$out>(),
                     }
                 ),*
-            ]
+            ])
         }
 
         pub fn command_describe(name: &str) -> Result<CommandDescriptor> {
             reject_structure_change(name)?;
-            command_list()
-                .into_iter()
+            descriptors()
+                .iter()
                 .find(|c| c.name == name)
+                .cloned()
                 .ok_or_else(|| {
                     EngineError::new(
                         Code::UnknownCommand,

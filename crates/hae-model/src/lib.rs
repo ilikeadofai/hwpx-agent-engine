@@ -59,22 +59,60 @@ pub fn structural_children(doc: &XmlDoc, i: usize) -> Vec<usize> {
 }
 /// Stable path (run/t transparent) of one element. This is the coordinate
 /// system `TableRemap`/`ParagraphRemap` declare scopes in.
-pub fn stable_path(doc: &XmlDoc, mut i: usize) -> Vec<usize> {
-    let mut path = Vec::new();
-    while let Some(mut p) = doc.el(i).parent {
-        while carrier(doc, p) {
-            p = doc.el(p).parent.expect("carrier has structural parent");
+pub fn stable_path(doc: &XmlDoc, i: usize) -> Vec<usize> {
+    StablePaths::new(doc).of(i)
+}
+
+/// Stable paths of many elements of one document. The children of an element
+/// are listed once, so a section of many paragraphs does not cost their square.
+pub struct StablePaths<'a> {
+    doc: &'a XmlDoc,
+    children: HashMap<usize, Vec<usize>>,
+}
+impl<'a> StablePaths<'a> {
+    pub fn new(doc: &'a XmlDoc) -> Self {
+        Self {
+            doc,
+            children: HashMap::new(),
         }
-        path.push(
-            structural_children(doc, p)
-                .iter()
-                .position(|&c| c == i)
-                .unwrap(),
-        );
-        i = p;
     }
-    path.reverse();
-    path
+    pub fn of(&mut self, mut i: usize) -> Vec<usize> {
+        let doc = self.doc;
+        let mut path = Vec::new();
+        while let Some(mut p) = doc.el(i).parent {
+            while carrier(doc, p) {
+                p = doc.el(p).parent.expect("carrier has structural parent");
+            }
+            let siblings = self
+                .children
+                .entry(p)
+                .or_insert_with(|| structural_children(doc, p));
+            // Listed in document order, which is the order of the indexes.
+            path.push(siblings.binary_search(&i).unwrap());
+            i = p;
+        }
+        path.reverse();
+        path
+    }
+}
+
+/// [`StablePaths`] of the nodes of a whole document.
+pub struct SectionPaths<'a> {
+    doc: &'a Document,
+    entries: HashMap<&'a str, StablePaths<'a>>,
+}
+impl<'a> SectionPaths<'a> {
+    pub fn new(doc: &'a Document) -> Self {
+        Self {
+            doc,
+            entries: HashMap::new(),
+        }
+    }
+    pub fn of(&mut self, n: &'a Node) -> Vec<usize> {
+        let xml = &self.doc.xml[&n.entry];
+        let paths = self.entries.entry(&n.entry);
+        paths.or_insert_with(|| StablePaths::new(xml)).of(n.el)
+    }
 }
 
 /// Kinds of elements that receive a nodeId (spec §5).
@@ -361,9 +399,10 @@ impl NodeRemap {
 /// Stable paths and kinds of every identity element, in document order. The
 /// editor uses this to declare the exact [`ObjectRemap::created`] set.
 pub fn identity_paths(doc: &XmlDoc) -> Vec<(Vec<usize>, Kind)> {
+    let mut paths = StablePaths::new(doc);
     identity_elements(doc)
         .into_iter()
-        .map(|(i, k)| (stable_path(doc, i), k))
+        .map(|(i, k)| (paths.of(i), k))
         .collect()
 }
 
@@ -385,8 +424,9 @@ fn structural_ids(
     let inv = |m: String| EngineError::new(Code::StateInvariantError, Stage::Commit, m);
     let mut expected: HashMap<Vec<usize>, (Kind, &str)> = HashMap::new();
     let mut removed = Vec::new();
+    let mut paths = StablePaths::new(old_doc);
     for n in old {
-        let path = stable_path(old_doc, n.el);
+        let path = paths.of(n.el);
         match change.map(&path) {
             Some(mapped) => {
                 if expected.insert(mapped, (n.kind, n.id.as_str())).is_some() {
@@ -410,8 +450,9 @@ fn structural_ids(
     }
     let mut ids = Vec::with_capacity(new.len());
     let mut created = Vec::new();
+    let mut paths = StablePaths::new(new_doc);
     for &(i, k) in new {
-        let path = stable_path(new_doc, i);
+        let path = paths.of(i);
         match expected.remove(&path) {
             Some((ko, id)) if ko == k => ids.push(id.to_string()),
             Some((ko, id)) => {
@@ -518,6 +559,10 @@ pub struct Document {
     pub stale_layout: Vec<String>,
     /// Cached discovery precondition; recomputed on every rebuild, not per node.
     invalid_references: bool,
+    /// Elements no edit of which can be saved, by entry; see [`opaquely_named`].
+    opaque_references: HashMap<String, HashSet<usize>>,
+    /// The header defines what a new table refers to; cached the same way.
+    table_resources: bool,
 }
 
 fn mimetype_stored(a: &Archive) -> bool {
@@ -660,6 +705,12 @@ impl Document {
             ));
         }
         let invalid_references = references_invalid(&info, &xml);
+        let opaque_references = info
+            .sections
+            .iter()
+            .map(|s| (s.clone(), opaquely_named(&xml[s])))
+            .collect();
+        let table_resources = defines_table_resources(&state, &xml);
         let mut d = Document {
             document_id,
             original,
@@ -672,6 +723,8 @@ impl Document {
             limits,
             stale_layout,
             invalid_references,
+            opaque_references,
+            table_resources,
         };
         d.compute_permissions();
         Ok(d)
@@ -776,9 +829,10 @@ impl Document {
         // Identity ancestry/order is unchanged modulo text-carrier insertion and
         // splitting. The declared entry was already compared path by path.
         let skip = change.map(|c| c.entry().to_string());
+        let (mut old_paths, mut new_paths) = (SectionPaths::new(self), SectionPaths::new(&d));
         if skip.is_none() {
             for (a, b) in self.nodes.iter().zip(&d.nodes) {
-                if stable_path(&self.xml[&a.entry], a.el) != stable_path(&d.xml[&b.entry], b.el) {
+                if old_paths.of(a) != new_paths.of(b) {
                     return Err(inv(format!("node {} moved", a.id)));
                 }
             }
@@ -793,7 +847,7 @@ impl Document {
                 let b = new_by_id
                     .get(a.id.as_str())
                     .ok_or_else(|| inv(format!("node {} vanished", a.id)))?;
-                if stable_path(&self.xml[&a.entry], a.el) != stable_path(&d.xml[&b.entry], b.el) {
+                if old_paths.of(a) != new_paths.of(b) {
                     return Err(inv(format!("node {} moved", a.id)));
                 }
             }
@@ -1009,6 +1063,76 @@ pub const NS_CORE: &str = NS_HC;
 // Deliberately independent of hae-verify::validate_refs. Executor property tests
 // cross-check discovery against that gate without adding a verifier dependency
 // on the mutation planner/model.
+/// `table.insert` refers to an existing borderFill, charPr, paraPr and PARA
+/// style, and only trusts lists whose ids are unique unsigned numbers.
+fn defines_table_resources(state: &PackageState, xml: &XmlMap) -> bool {
+    let names = || state.entries.iter().map(|e| e.name.as_str());
+    let header = names()
+        .find(|n| *n == "Contents/header.xml")
+        .or_else(|| names().find(|n| n.rsplit('/').next() == Some("header.xml")))
+        .and_then(|n| xml.get(n));
+    header.is_some_and(|header| {
+        ["borderFill", "charPr", "paraPr", "style"]
+            .iter()
+            .all(|&kind| {
+                let mut ids = HashSet::new();
+                let mut usable = false;
+                let sound = header
+                    .iter()
+                    .filter(|(_, e)| e.is(NS_HH, kind))
+                    .all(|(_, e)| {
+                        usable |= kind != "style" || e.attr_value("type") == Some("PARA");
+                        e.attr_value("id").is_some_and(|id| {
+                            id.bytes().all(|b| b.is_ascii_digit())
+                                && id.parse::<u32>().is_ok()
+                                && ids.insert(id)
+                        })
+                    });
+                sound && usable
+            })
+    })
+}
+
+/// Words in the attributes of markup the engine does not interpret. One that
+/// equals an `id` may refer to that element.
+pub fn opaque_tokens(doc: &XmlDoc) -> HashSet<&str> {
+    const XMLNS: &str = "http://www.w3.org/2000/xmlns/";
+    let known = |ns: Option<&str>| {
+        [NS_HP, NS_HP10, NS_HC, NS_HH, NS_HS]
+            .map(Some)
+            .contains(&ns)
+    };
+    let mut tokens = HashSet::new();
+    for (_, e) in doc.iter() {
+        let foreign = !known(e.ns.as_deref());
+        for a in &e.attrs {
+            let ns = a.ns.as_deref();
+            let opaque = foreign || ns.is_some() && !known(ns) && ns != Some(XMLNS);
+            if opaque && !a.qname.starts_with("xmlns") {
+                tokens.extend(a.value.split_whitespace());
+            }
+        }
+    }
+    tokens
+}
+
+/// Elements whose `id` uninterpreted markup names, with all their ancestors and
+/// descendants: the save gate refuses to change any of these.
+fn opaquely_named(doc: &XmlDoc) -> HashSet<usize> {
+    let tokens = opaque_tokens(doc);
+    let mut out = HashSet::new();
+    if tokens.is_empty() {
+        return out;
+    }
+    for (i, e) in doc.iter() {
+        if e.attr_value("id").is_some_and(|id| tokens.contains(id)) {
+            out.extend(doc.ancestors(i));
+            out.extend(std::iter::once(i).chain(doc.descendants(i)));
+        }
+    }
+    out
+}
+
 fn references_invalid(info: &PackageInfo, xml: &XmlMap) -> bool {
     let Some(header) = info.header.as_ref().and_then(|h| xml.get(h)) else {
         return false;

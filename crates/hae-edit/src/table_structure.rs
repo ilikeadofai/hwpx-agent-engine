@@ -114,7 +114,7 @@ pub(crate) fn layout(d: &XmlDoc, table: usize, rows_axis: bool) -> Result<Layout
     if tr_el.len() != rows {
         return Err(shape("row count disagrees with rowCnt"));
     }
-    let mut occupied = std::collections::BTreeSet::new();
+    let mut cover = hae_model::cell_span::GridCover::new(rows, cols);
     let mut cells = Vec::new();
     let mut by_row = vec![Vec::new(); rows];
     for (row, &tr) in tr_el.iter().enumerate() {
@@ -141,12 +141,8 @@ pub(crate) fn layout(d: &XmlDoc, table: usize, rows_axis: bool) -> Result<Layout
                 return Err(shape("cells of a row are not in column order"));
             }
             last_col = Some(c);
-            for y in r..r + rs {
-                for x in c..c + cs {
-                    if !occupied.insert((y, x)) {
-                        return Err(shape("overlapping merged cells"));
-                    }
-                }
+            if !cover.take(r, c, rs, cs) {
+                return Err(shape("overlapping merged cells"));
             }
             by_row[row].push(cells.len());
             cells.push(Cell {
@@ -161,7 +157,7 @@ pub(crate) fn layout(d: &XmlDoc, table: usize, rows_axis: bool) -> Result<Layout
             });
         }
     }
-    if occupied.len() != rows * cols {
+    if !cover.complete() {
         return Err(shape("incomplete table grid"));
     }
     let row_heights = by_row
@@ -618,7 +614,11 @@ fn delete_rows(d: &XmlDoc, g: &Layout, index: usize, count: usize) -> Result<Pla
     if index >= g.rows || index + count > g.rows {
         return Err(invalid(
             "index_out_of_range",
-            format!("rows {index}..{} are outside 0..{}", index + count, g.rows),
+            format!(
+                "rows {index}..{} are outside 0..{}",
+                index.saturating_add(count),
+                g.rows
+            ),
         ));
     }
     if count >= g.rows {
@@ -700,7 +700,7 @@ fn delete_columns(d: &XmlDoc, g: &Layout, index: usize, count: usize) -> Result<
             "index_out_of_range",
             format!(
                 "columns {index}..{} are outside 0..{}",
-                index + count,
+                index.saturating_add(count),
                 g.cols
             ),
         ));

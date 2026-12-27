@@ -677,11 +677,8 @@ impl XmlDoc {
         let mut cur = i;
         while let Some(par) = self.elements[cur].parent {
             p.push(
-                self.elements[par]
-                    .children
-                    .iter()
-                    .position(|&c| c == cur)
-                    .unwrap(),
+                // Children are listed in document order, as elements are.
+                self.elements[par].children.binary_search(&cur).unwrap(),
             );
             cur = par;
         }

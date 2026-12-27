@@ -12,10 +12,8 @@ use crate::{Draft, Intent};
 use hae_diag::{Code, Diagnostic, EngineError, Result, Stage};
 use hae_model::para::TextSpan;
 use hae_model::{is_hp, Kind, Node, ParaText, PieceKind};
-use hae_package::{NS_HC, NS_HH, NS_HP, NS_HP10, NS_HS};
-use hae_xml::XmlDoc;
 use serde::Serialize;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::ops::Range;
 
 pub const DEFAULT_MAX_MATCHES: usize = 1000;
@@ -97,36 +95,6 @@ fn codepoint_matches(text: &str, find: &str) -> Vec<Range<usize>> {
     out
 }
 
-/// Attribute tokens of elements the engine does not interpret. An edited
-/// paragraph (or an ancestor/descendant) whose `id` they name is left alone.
-fn opaque_tokens(doc: &XmlDoc) -> BTreeSet<String> {
-    let mut tokens = BTreeSet::new();
-    for (_, e) in doc.iter() {
-        let known = matches!(
-            e.ns.as_deref(),
-            Some(NS_HP) | Some(NS_HP10) | Some(NS_HC) | Some(NS_HH) | Some(NS_HS)
-        );
-        for a in &e.attrs {
-            let opaque = !known
-                || a.ns.as_deref().is_some_and(|ns| {
-                    ![
-                        NS_HP,
-                        NS_HP10,
-                        NS_HC,
-                        NS_HH,
-                        NS_HS,
-                        "http://www.w3.org/2000/xmlns/",
-                    ]
-                    .contains(&ns)
-                });
-            if opaque && !a.qname.starts_with("xmlns") {
-                tokens.extend(a.value.split_whitespace().map(str::to_string));
-            }
-        }
-    }
-    tokens
-}
-
 fn paragraph_blocked(d: &Draft, n: &Node, cache: &mut BTreeMap<String, BTreeSet<String>>) -> bool {
     if n.locked.is_some() {
         return true;
@@ -139,9 +107,10 @@ fn paragraph_blocked(d: &Draft, n: &Node, cache: &mut BTreeMap<String, BTreeSet<
     if !(is_hp(doc.el(top).ns.as_deref()) && doc.el(top).local == "p") {
         return true;
     }
+    let owned = |t: HashSet<&str>| t.into_iter().map(str::to_string).collect();
     let tokens = cache
         .entry(n.entry.clone())
-        .or_insert_with(|| opaque_tokens(doc));
+        .or_insert_with(|| owned(hae_model::opaque_tokens(doc)));
     !tokens.is_empty()
         && std::iter::once(n.el)
             .chain(doc.ancestors(n.el))
@@ -170,17 +139,15 @@ fn classify(
     if a.is_none() || b.is_none() {
         return (Some(SKIP_GRAPHEME_BOUNDARY), range);
     }
-    if spans
-        .iter()
-        .any(|s| s.start <= range.start && range.end <= s.end)
-    {
+    // Spans ascend without overlap: only the last one that starts in time can
+    // hold the match.
+    let next = spans.partition_point(|s| s.start <= range.start);
+    if next > 0 && range.end <= spans[next - 1].end {
         return (None, range);
     }
     let crosses = pt
-        .pieces
-        .iter()
-        .filter(|p| p.cp_start < m.end && m.start < p.cp_start + p.cp_len)
-        .any(|p| matches!(p.kind, PieceKind::Control { .. }));
+        .pieces_in(m)
+        .any(|(_, p)| matches!(p.kind, PieceKind::Control { .. }));
     (
         Some(if crosses {
             SKIP_CROSSES_CONTROL

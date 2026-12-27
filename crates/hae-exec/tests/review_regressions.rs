@@ -337,3 +337,307 @@ fn objects_can_be_added_to_a_document_with_no_id_markers_and_empty_images() {
         c.accepts(command, params);
     }
 }
+
+// Found by the random and hostile runs before 1.0 (random_sequences.rs,
+// hostile_inputs.rs), cut down to one request each.
+
+/// Open a tracked fixture without changing it.
+fn fixture(rel: &str) -> Case {
+    let source = fs::read(common::fixture(rel)).unwrap();
+    let root = common::temp_dir("hae-review-");
+    let mut exec = SessionExecutor::new(&root, &root, Limits::default()).unwrap();
+    let path = root.join("case.hwpx");
+    fs::write(&path, &source).unwrap();
+    let r = exec.call("document.open", json!({"path":path}), None, false);
+    assert!(r.ok, "{:?}", r.diagnostics);
+    Case { exec, root, source }
+}
+impl Case {
+    fn nodes(&mut self, kind: &str) -> Vec<Value> {
+        let r = self
+            .exec
+            .call("element.query", json!({"kind":kind}), None, false);
+        r.result.unwrap()["matches"].as_array().unwrap().clone()
+    }
+    fn refuses(&mut self, command: &str, params: Value, code: &str, reason: &str) {
+        let r = self.call(command, params);
+        assert!(!r.ok, "{command} was accepted");
+        let d = serde_json::to_value(&r.diagnostics[0]).unwrap();
+        assert_eq!((&d["code"], &d["reason"]), (&json!(code), &json!(reason)));
+        assert_eq!(self.exec.current_revision(), Some(0));
+    }
+}
+
+#[test]
+fn one_batch_may_replace_the_same_picture_twice() {
+    let mut c = fixture("tests/fixtures/editing/shared_media.hwpx");
+    for name in ["ok.png", "ok.jpg"] {
+        let from = common::fixture("tests/fixtures/editing/inputs").join(name);
+        fs::copy(from, c.root.join(name)).unwrap();
+    }
+    let id = c.nodes("picture")[0]["nodeId"].clone();
+    let steps: Vec<Value> = ["ok.jpg", "ok.png", "ok.jpg"]
+        .map(|name| {
+            step(
+                "image.replace",
+                json!({"target":id,"imagePath":c.root.join(name)}),
+            )
+        })
+        .to_vec();
+    let xml = c.accepts("command.batch", json!({"steps":steps}));
+    assert!(xml.contains("hae-image-3"), "the last replacement wins");
+}
+
+#[test]
+fn a_table_is_offered_only_when_the_header_can_style_it() {
+    let mut c = fixture("tests/fixtures/editing/para_format.hwpx");
+    let p = c.nodes("paragraph")[1].clone();
+    let edit = &p["edits"]["table.insert"];
+    assert_eq!(edit["available"], false);
+    assert_eq!(edit["reason"], "table_style_resource_unavailable");
+    c.refuses(
+        "table.insert",
+        json!({"target":p["nodeId"],"position":"after","rows":1,"columns":1,"width":900,"rowHeight":900}),
+        "UNSUPPORTED",
+        "table_style_resource_unavailable",
+    );
+}
+
+#[test]
+fn a_cell_without_the_margin_flag_uses_the_margins_of_the_table() {
+    let cells = [t(0, "a"), t(0, "b")];
+    let plain = p(0, &run(&table(&cells)));
+    let mut c = Case::plain(&plain.replace(r#" hasMargin="0""#, ""));
+    let id = c.ids("cell")[0].0.clone();
+    let xml = c.accepts("cell.setSize", json!({"target":id,"height":1500}));
+    assert!(xml.contains(r#"<hp:cellSz width="9000" height="1500"/>"#));
+
+    // Without the table's margins there is nothing to check a size against.
+    let at = plain.find("<hp:inMargin").unwrap();
+    let end = at + plain[at..].find("/>").unwrap() + 2;
+    let mut c = Case::plain(&format!("{}{}", &plain[..at], &plain[end..]));
+    let edits = c.nodes("table")[0]["edits"].clone();
+    for command in ["table.setColumnWidths", "table.setRowHeights"] {
+        assert_eq!(edits[command]["reason"], "table_geometry_unsupported");
+    }
+    let edits = c.nodes("cell")[0]["edits"].clone();
+    assert_eq!(edits["cell.setSize"]["available"], false);
+}
+
+#[test]
+fn an_uneven_table_names_the_axis_a_cell_can_change() {
+    let cells = [t(0, "a"), t(0, "b")];
+    let plain = p(0, &run(&table(&cells)));
+    let mut c = Case::plain(&plain);
+    let edits = c.nodes("cell")[0]["edits"].clone();
+    assert!(edits["cell.setSize"]["modes"].is_null());
+
+    // The second cell is wider than the table.
+    let at = plain.rfind(r#"<hp:cellSz width="9000""#).unwrap();
+    let uneven = format!(
+        "{}{}",
+        &plain[..at],
+        plain[at..].replacen("9000", "9500", 1)
+    );
+    let mut c = Case::plain(&uneven);
+    let cell = c.nodes("cell")[0].clone();
+    let id = &cell["nodeId"];
+    assert_eq!(cell["edits"]["cell.setSize"]["modes"], json!(["height"]));
+    c.refuses(
+        "cell.setSize",
+        json!({"target":id,"width":5000}),
+        "UNSUPPORTED",
+        "table_geometry_unsupported",
+    );
+    c.accepts("cell.setSize", json!({"target":id,"height":1500}));
+}
+
+#[test]
+fn rows_the_planner_cannot_address_are_not_offered() {
+    let cells = [t(0, "a"), t(0, "b")];
+    let plain = p(0, &run(&table(&cells)));
+    // One row whose cells are stored right to left.
+    let swapped = plain
+        .replace(r#"rowCnt="2" colCnt="1""#, r#"rowCnt="1" colCnt="2""#)
+        .replace("</hp:tr><hp:tr>", "")
+        .replace(r#"colAddr="0" rowAddr="0""#, r#"colAddr="1" rowAddr="0""#)
+        .replace(r#"colAddr="0" rowAddr="1""#, r#"colAddr="0" rowAddr="0""#)
+        .replace(r#"<hp:sz width="9000""#, r#"<hp:sz width="18000""#);
+    let mut c = Case::plain(&swapped);
+    let table = c.nodes("table")[0].clone();
+    assert_eq!(table["edits"]["table.setColumnWidths"]["available"], true);
+    for command in ["table.insertRow", "table.insertColumn"] {
+        assert_eq!(
+            table["edits"][command]["reason"], "table_geometry_unsupported",
+            "{command}"
+        );
+        c.refuses(
+            command,
+            json!({"target":table["nodeId"],"index":0}),
+            "UNSUPPORTED",
+            "table_geometry_unsupported",
+        );
+    }
+}
+
+#[test]
+fn a_line_far_outside_the_table_is_refused() {
+    let mut c = Case::plain(&p(0, &run(&table(&[t(0, "a"), t(0, "b")]))));
+    let id = c.ids("table")[0].0.clone();
+    for command in [
+        "table.insertRow",
+        "table.insertColumn",
+        "table.deleteRow",
+        "table.deleteColumn",
+    ] {
+        c.refuses(
+            command,
+            json!({"target":id,"index":u64::MAX}),
+            "INVALID_ARGUMENT",
+            "index_out_of_range",
+        );
+    }
+}
+
+#[test]
+fn an_edit_that_cannot_be_saved_gives_the_advertised_reason() {
+    let mut c = fixture("tests/fixtures/editing/nested_table.hwpx");
+    let blocked = |n: &Value| n["edits"]["cell.setText"]["reason"] == "nested_cell";
+    let cell = c.nodes("cell").into_iter().find(blocked).unwrap();
+    c.refuses(
+        "cell.setText",
+        json!({"target":cell["nodeId"],"text":"새 글"}),
+        "UNSUPPORTED",
+        "nested_cell",
+    );
+
+    let mut c = fixture("tests/fixtures/corpus/irb-sample.hwpx");
+    let reason = "verify_no_top_level_paragraph";
+    let blocked = |n: &Value| n["edits"]["text.replace"]["reason"] == reason;
+    let para = c.nodes("paragraph").into_iter().find(blocked).unwrap();
+    c.refuses(
+        "text.replace",
+        json!({"target":para["nodeId"],"range":{"start":0,"end":0},"text":"글"}),
+        "UNSUPPORTED",
+        reason,
+    );
+
+    // A section command has no target; the whole document is unsaveable.
+    let mut c = fixture("tests/fixtures/corpus/anchor_char_height.hwpx");
+    c.refuses(
+        "section.setPage",
+        json!({"margins":{"left":4321}}),
+        "UNSUPPORTED",
+        "verify_invalid_references",
+    );
+}
+
+#[test]
+fn a_cell_without_the_margin_flag_accepts_its_own_margins() {
+    let plain = p(0, &run(&table(&[t(0, "a"), t(0, "b")])));
+    let mut c = Case::plain(&plain.replace(r#" hasMargin="0""#, ""));
+    let cell = c.nodes("cell")[0].clone();
+    assert_eq!(cell["edits"]["cell.setFormat"]["available"], true);
+    let xml = c.accepts(
+        "cell.setFormat",
+        json!({"target":cell["nodeId"],"cellMargin":{"left":100,"right":100,"top":10,"bottom":10}}),
+    );
+    // Only the edited cell gets the flag, once.
+    assert_eq!(xml.matches("hasMargin").count(), 1, "{xml}");
+    assert!(xml.contains(
+        r#"<hp:tc name="" header="0" protect="0" editable="0" dirty="0" borderFillIDRef="1" hasMargin="1">"#
+    ));
+    assert!(xml.contains(r#"<hp:cellMargin left="100" right="100" top="10" bottom="10"/>"#));
+}
+
+#[test]
+fn a_batch_may_delete_nothing_around_a_kept_control() {
+    let mut c = Case::plain(&p(0, &run(&format!("<hp:t>{TAB}</hp:t>"))));
+    let id = c.ids("paragraph").last().unwrap().0.clone();
+    let xml = c.accepts(
+        "command.batch",
+        json!({"steps":[
+            step("text.replace", json!({"target":id,"range":{"start":0,"end":1},"text":"","controls":"preserve"})),
+            step("paragraph.format", json!({"target":id,"alignment":"RIGHT"}))
+        ]}),
+    );
+    assert!(xml.contains(&format!("<hp:t>{TAB}</hp:t>")), "{xml}");
+}
+
+#[test]
+fn an_object_named_by_unknown_markup_closes_the_paragraph_that_holds_it() {
+    let named = format!(
+        "{}{}",
+        t(0, "free"),
+        p(
+            0,
+            &run(&format!(
+                "<hp:t>held</hp:t>{}",
+                table(&[t(0, "a"), t(0, "b")])
+            ))
+        )
+    )
+    .replacen("<hp:p ", r#"<hp:p xmlns:x="urn:x" x:about="7 8" "#, 1)
+    .replace(r#"id="0""#, "");
+    let reason = "verify_opaque_reference";
+    let mut c = Case::plain(&named);
+    let held = c.para("held");
+    let cell = c.nodes("cell")[0].clone();
+    let all = c.nodes("paragraph");
+    let node = all.iter().find(|n| n["nodeId"] == held).unwrap();
+    for edits in [&node["edits"], &cell["edits"]] {
+        for (command, edit) in edits.as_object().unwrap() {
+            assert_eq!(edit["available"], false, "{command}");
+        }
+    }
+    // A reason of the command itself, like `paragraph_holds_table`, goes first.
+    for command in ["text.replace", "paragraph.format", "table.insert"] {
+        assert_eq!(node["edits"][command]["reason"], reason, "{command}");
+    }
+    for command in ["cell.setText", "cell.setFormat", "cell.setSize"] {
+        assert_eq!(cell["edits"][command]["reason"], reason, "{command}");
+    }
+    assert_eq!(node["textSpans"], json!([]));
+    c.refuses(
+        "text.replace",
+        json!({"target":held,"range":{"start":0,"end":1},"text":"글"}),
+        "UNSUPPORTED",
+        reason,
+    );
+    c.refuses(
+        "cell.setFormat",
+        json!({"target":cell["nodeId"],"verticalAlign":"BOTTOM"}),
+        "UNSUPPORTED",
+        reason,
+    );
+    // The reference says nothing about the other paragraphs.
+    let free = c.para("free");
+    c.accepts(
+        "text.replace",
+        json!({"target":free,"range":{"start":0,"end":1},"text":"글"}),
+    );
+}
+
+#[test]
+fn a_cell_named_by_unknown_markup_closes_the_size_of_its_neighbours() {
+    // Only the paragraph of the second cell is named.
+    let second = t(0, "b").replace(r#"id="0""#, r#"id="55""#);
+    let body = p(0, &run(&table(&[t(0, "a"), second]))).replacen(
+        "<hp:p ",
+        r#"<hp:p xmlns:x="urn:x" x:about="55" "#,
+        1,
+    );
+    let mut c = Case::plain(&body);
+    let cell = c.nodes("cell")[0].clone();
+    for command in ["cell.setFormat", "cell.setSize"] {
+        assert_eq!(cell["edits"][command]["reason"], "verify_opaque_reference");
+    }
+    assert_eq!(cell["edits"]["cell.setText"]["available"], true);
+    c.refuses(
+        "cell.setSize",
+        json!({"target":cell["nodeId"],"width":8000}),
+        "UNSUPPORTED",
+        "verify_opaque_reference",
+    );
+    c.accepts("cell.setText", json!({"target":cell["nodeId"],"text":"새"}));
+}

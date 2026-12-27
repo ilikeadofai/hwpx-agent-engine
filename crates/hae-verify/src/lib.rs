@@ -93,18 +93,24 @@ fn logical_children(doc: &XmlDoc, i: usize) -> Vec<usize> {
         })
         .collect()
 }
+/// Logical children of `i` that come before element `stop`.
+fn logical_children_before(doc: &XmlDoc, i: usize, stop: usize) -> usize {
+    let text = hp(doc.el(i), "t");
+    let before = doc.el(i).children.iter().copied().take_while(|&c| c < stop);
+    before
+        .map(|c| match carrier(doc, c) {
+            true => logical_children_before(doc, c, stop),
+            false => usize::from(!(text && hp(doc.el(c), "tab"))),
+        })
+        .sum()
+}
 fn stable_path(doc: &XmlDoc, mut i: usize) -> Vec<usize> {
     let mut result = Vec::new();
     while let Some(mut parent) = doc.el(i).parent {
         while carrier(doc, parent) {
             parent = doc.el(parent).parent.unwrap();
         }
-        result.push(
-            logical_children(doc, parent)
-                .iter()
-                .position(|&c| c == i)
-                .unwrap(),
-        );
+        result.push(logical_children_before(doc, parent, i));
         i = parent;
     }
     result.reverse();
@@ -335,7 +341,6 @@ fn verify_inner(
     let mut anchors = Anchors::new();
     let mut preview = Vec::new();
     let mut material = false;
-    let mut seen_images = BTreeSet::new();
     let mut remaps = Remaps::new();
     // Body text appeared or vanished without a PrvText line that could be
     // edited in place: PrvText is reported stale.
@@ -927,10 +932,6 @@ fn verify_inner(
                 }
             }
             VerifyOperation::ImageReplace { bytes, .. } => {
-                let creator = requests.created(op_index, 0).map(|t| t.step);
-                if !seen_images.insert((creator, entry.to_string(), path.to_vec())) {
-                    return Err(unsupported("repeated image replacement in a batch"));
-                }
                 let (step_info, _) = hae_package::analyze(&expected, true, limits)?;
                 material |= image::check(
                     &mut expected,

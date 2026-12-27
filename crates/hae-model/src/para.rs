@@ -11,6 +11,7 @@ use schemars::JsonSchema;
 use serde::Serialize;
 use std::collections::BTreeSet;
 use std::ops::Range;
+use std::sync::OnceLock;
 use unicode_segmentation::UnicodeSegmentation;
 
 pub const OBJECT_CHAR: char = '\u{FFFC}';
@@ -84,6 +85,8 @@ pub struct ParaText {
     pub grapheme_cps: Vec<usize>,
     /// Zero-width lexical barriers, independently enforced by the save gate.
     pub verification_barriers: BTreeSet<usize>,
+    /// Byte offset in `text` of each codepoint, filled when first needed.
+    byte_offsets: OnceLock<Vec<usize>>,
 }
 
 fn placeholder(name: &str) -> char {
@@ -239,23 +242,41 @@ impl ParaText {
             pieces,
             grapheme_cps,
             verification_barriers,
+            byte_offsets: OnceLock::new(),
         }
     }
 
+    /// The text between two codepoint offsets, without walking from the start.
+    pub fn text_at(&self, cps: Range<usize>) -> &str {
+        let bytes = self
+            .byte_offsets
+            .get_or_init(|| self.text.char_indices().map(|(i, _)| i).collect());
+        let at = |cp: usize| bytes.get(cp).copied().unwrap_or(self.text.len());
+        &self.text[at(cps.start)..at(cps.end)]
+    }
+
+    /// The pieces that share a codepoint with `cps`, with their index. Pieces
+    /// follow each other without a gap, so only these are looked at.
+    pub fn pieces_in(&self, cps: &Range<usize>) -> impl Iterator<Item = (usize, &Piece)> + '_ {
+        let (start, end) = (cps.start, cps.end);
+        let first = self
+            .pieces
+            .partition_point(|p| p.cp_start + p.cp_len <= start);
+        let from = self.pieces.iter().enumerate().skip(first);
+        from.take_while(move |(_, p)| p.cp_start < end)
+    }
+
     pub fn field_in_range(&self, doc: &XmlDoc, range: Range<usize>) -> bool {
-        self.pieces
-            .iter()
-            .filter(|p| p.cp_start < range.end && range.start < p.cp_start + p.cp_len)
-            .any(|p| {
-                let el = match p.kind {
-                    PieceKind::Control { el, .. } | PieceKind::Other { el, .. } => el,
-                    _ => return false,
-                };
-                std::iter::once(el).chain(doc.descendants(el)).any(|i| {
-                    is_hp(doc.el(i).ns.as_deref())
-                        && matches!(doc.el(i).local.as_str(), "fieldBegin" | "fieldEnd")
-                })
+        self.pieces_in(&range).any(|(_, p)| {
+            let el = match p.kind {
+                PieceKind::Control { el, .. } | PieceKind::Other { el, .. } => el,
+                _ => return false,
+            };
+            std::iter::once(el).chain(doc.descendants(el)).any(|i| {
+                is_hp(doc.el(i).ns.as_deref())
+                    && matches!(doc.el(i).local.as_str(), "fieldBegin" | "fieldEnd")
             })
+        })
     }
 
     /// Existing run and lexical insertion byte at each object-only boundary.
@@ -269,20 +290,23 @@ impl ParaText {
         {
             return vec![];
         }
-        let anchor = |piece: &Piece, cp: usize, before: bool| {
+        // Every piece is one control of one codepoint: piece i is at i.
+        let anchor = |i: usize, before: bool| {
+            let piece = self.pieces.get(i)?;
             let el = match piece.kind {
                 PieceKind::Control { el, .. } => el,
                 _ => return None,
             };
             let unit = piece.t.unwrap_or(el);
             if let Some(t) = piece.t {
-                let mut ps = self.pieces.iter().filter(|p| p.t == Some(t));
-                let edge = if before {
-                    ps.next().map(|p| p.cp_start)
+                // Only the outer edges of an `hp:t` are run-level boundaries.
+                let next = if before {
+                    i.checked_sub(1)
                 } else {
-                    ps.next_back().map(|p| p.cp_start + p.cp_len)
+                    Some(i + 1)
                 };
-                if edge != Some(cp) {
+                let next = next.and_then(|next| self.pieces.get(next));
+                if next.is_some_and(|p| p.t == Some(t)) {
                     return None;
                 }
             }
@@ -302,17 +326,8 @@ impl ParaText {
             .iter()
             .enumerate()
             .filter_map(|(g, &cp)| {
-                let right = self
-                    .pieces
-                    .iter()
-                    .find(|p| p.cp_start == cp)
-                    .and_then(|p| anchor(p, cp, true));
-                let left = self
-                    .pieces
-                    .iter()
-                    .rev()
-                    .find(|p| p.cp_start + p.cp_len == cp)
-                    .and_then(|p| anchor(p, cp, false));
+                let right = anchor(cp, true);
+                let left = cp.checked_sub(1).and_then(|i| anchor(i, false));
                 right.or(left).map(|(run, at)| (g, run, at))
             })
             .collect()
@@ -335,13 +350,8 @@ impl ParaText {
             }
             match p.kind {
                 PieceKind::Text { .. } | PieceKind::Ref { .. } => {
-                    if self
-                        .text
-                        .chars()
-                        .skip(p.cp_start)
-                        .take(p.cp_len)
-                        .any(|c| ['\t', '\n', '\r'].contains(&c))
-                    {
+                    let text_of = self.text_at(p.cp_start..p.cp_start + p.cp_len);
+                    if text_of.contains(['\t', '\n', '\r']) {
                         return false;
                     }
                     text |= p.cp_len > 0;
@@ -498,23 +508,21 @@ impl ParaText {
     /// grapheme indices into the same paragraph text).
     pub fn grapheme_offset_of(&self, doc: &XmlDoc, mark: usize) -> usize {
         let mark_start = doc.el(mark).start.start;
-        let mut cp = 0usize;
-        for piece in &self.pieces {
-            // Only material that ends before the marker counts; the marker's
-            // own control/object placeholder sits at its position, so the
-            // enclosing element (which ends after it) must not be added.
-            let before = match &piece.kind {
-                PieceKind::Text { raw } | PieceKind::Ref { raw } | PieceKind::CData { raw } => {
-                    raw.end <= mark_start
-                }
-                PieceKind::Control { el, .. } | PieceKind::Other { el, .. } => {
-                    doc.el(*el).outer().end <= mark_start
-                }
-            };
-            if before {
-                cp += piece.cp_len;
+        // Only material that ends before the marker counts; the marker's own
+        // control/object placeholder sits at its position, so the enclosing
+        // element (which ends after it) must not be added. Pieces are siblings
+        // in document order, so their ends ascend.
+        let before = self.pieces.partition_point(|piece| match &piece.kind {
+            PieceKind::Text { raw } | PieceKind::Ref { raw } | PieceKind::CData { raw } => {
+                raw.end <= mark_start
             }
-        }
+            PieceKind::Control { el, .. } | PieceKind::Other { el, .. } => {
+                doc.el(*el).outer().end <= mark_start
+            }
+        });
+        let cp = before.checked_sub(1).map_or(0, |last| {
+            self.pieces[last].cp_start + self.pieces[last].cp_len
+        });
         self.grapheme_cps
             .partition_point(|&c| c <= cp)
             .saturating_sub(1)

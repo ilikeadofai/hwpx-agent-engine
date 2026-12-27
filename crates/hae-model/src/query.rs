@@ -599,12 +599,15 @@ fn resize_paragraph_violation(
     None
 }
 
+/// Axes of a table that `cell.setSize` can change, or the reason for none.
+type SizeAxes = std::result::Result<Vec<&'static str>, String>;
+
 /// Outlines of many nodes of one document. What holds for a whole table is
 /// computed once instead of once per cell.
 pub struct Outlines<'a> {
     doc: &'a Document,
-    /// Per table nodeId: why `cell.setSize` cannot use the table's geometry.
-    sizes: RefCell<HashMap<&'a str, Option<String>>>,
+    /// Per table nodeId: the axes `cell.setSize` can change, or why none.
+    sizes: RefCell<HashMap<&'a str, SizeAxes>>,
     spans: RefCell<HashMap<&'a str, Rc<TableFacts>>>,
 }
 
@@ -613,10 +616,25 @@ impl<'a> Outlines<'a> {
         self.doc.outline_with(n, self)
     }
 
-    fn set_size_geometry(&self, table: &'a Node) -> Option<String> {
+    fn set_size_axes(&self, table: &'a Node) -> SizeAxes {
         let mut known = self.sizes.borrow_mut();
-        let compute = || self.doc.table_geometry_block_reason(table, None, true);
+        let compute = || {
+            let axis = |columns| self.doc.table_geometry_block_reason(table, columns, true);
+            if let Some(reason) = axis(None).or_else(|| self.doc.table_margin_block_reason(table)) {
+                return Err(reason);
+            }
+            let works = [("width", Some(true)), ("height", Some(false))];
+            let works = works.into_iter().filter(|(_, c)| axis(*c).is_none());
+            Ok(works.map(|(name, _)| name).collect())
+        };
         known.entry(&table.id).or_insert_with(compute).clone()
+    }
+
+    /// The one parameter `cell.setSize` accepts when the table's cells only
+    /// agree on column widths or only on row heights.
+    fn cell_set_size_modes(&self, cell: &Node) -> Option<Vec<String>> {
+        let axes = self.set_size_axes(self.doc.cell_table(cell)?).ok()?;
+        (axes.len() == 1).then(|| axes.iter().map(|a| a.to_string()).collect())
     }
 
     fn table_facts(&self, table: &'a Node) -> Rc<TableFacts> {
@@ -629,7 +647,7 @@ impl<'a> Outlines<'a> {
         let table = self.doc.cell_table(cell);
         table
             .map_or(Some("table_geometry_unsupported".into()), |t| {
-                self.set_size_geometry(t)
+                self.set_size_axes(t).err()
             })
             .or_else(|| {
                 self.doc
@@ -673,6 +691,24 @@ impl Document {
             return Some("verify_no_top_level_paragraph".into());
         }
         None
+    }
+    /// Uninterpreted markup names something `command` rewrites (for some cell
+    /// commands the whole table), so the save gate refuses the edit. Reasons
+    /// that name the object or the command go before this one.
+    fn opaque_reference_block_reason(&self, command: &str, n: &Node) -> Option<String> {
+        let table = ["cell.setFormat", "cell.setSize", "cell.split"]
+            .contains(&command)
+            .then(|| self.cell_table(n).filter(|_| n.kind == Kind::Cell))
+            .flatten();
+        let n = table.unwrap_or(n);
+        // A section holds every element; its commands do not edit them.
+        (n.kind != Kind::Section && self.opaque_references[&n.entry].contains(&n.el))
+            .then(|| "verify_opaque_reference".into())
+    }
+    /// Why no edit of the node by `command` can be saved.
+    pub fn command_verification_block_reason(&self, command: &str, n: &Node) -> Option<String> {
+        self.verification_block_reason(n)
+            .or_else(|| self.opaque_reference_block_reason(command, n))
     }
     /// Text of a node: paragraph text; for cells/tables the text of their paragraphs.
     pub fn node_text(&self, n: &Node) -> String {
@@ -770,7 +806,9 @@ impl Document {
     pub fn paragraph_text_spans(&self, n: &Node) -> TextSpans {
         if n.kind != Kind::Paragraph
             || self.check_editable(n).is_err()
-            || self.verification_block_reason(n).is_some()
+            || self
+                .command_verification_block_reason("text.replace", n)
+                .is_some()
         {
             return TextSpans::default();
         }
@@ -1063,10 +1101,11 @@ impl Document {
             .or_else(|| self.verification_block_reason(n));
         let mut edits = BTreeMap::new();
         let mut add = |name: &str, reason: Option<String>| {
-            edits.insert(
-                name.into(),
-                EditAvailability::from_reason(global.clone().or(reason)),
-            );
+            let reason = global
+                .clone()
+                .or(reason)
+                .or_else(|| self.opaque_reference_block_reason(name, n));
+            edits.insert(name.into(), EditAvailability::from_reason(reason));
         };
         match n.kind {
             Kind::Paragraph => {
@@ -1076,7 +1115,11 @@ impl Document {
                     add(name, self.paragraph_command_block_reason(name, n));
                 }
                 for name in OBJECT_INSERT_COMMANDS {
-                    add(name, self.object_insert_block_reason(name, n));
+                    let reason = self.object_insert_block_reason(name, n).or_else(|| {
+                        (name == "table.insert" && !self.table_resources)
+                            .then(|| "table_style_resource_unavailable".into())
+                    });
+                    add(name, reason);
                 }
                 let (anchors, anchors_truncated) = self
                     .para_text(n)
@@ -1086,7 +1129,8 @@ impl Document {
                     .iter()
                     .any(|a| a.before.available || a.after.available);
                 let e = edits.get_mut("text.replace").unwrap();
-                if !e.available && any_anchor && global.is_none() {
+                let opaque = self.opaque_reference_block_reason("text.replace", n);
+                if !e.available && any_anchor && global.is_none() && opaque.is_none() {
                     e.available = true;
                     e.reason = None;
                 }
@@ -1151,6 +1195,10 @@ impl Document {
                     e.requires = e
                         .available
                         .then(|| BTreeMap::from([("position".into(), serde_json::json!("into"))]));
+                }
+                let e = edits.get_mut("cell.setSize").unwrap();
+                if e.available {
+                    e.modes = tables.cell_set_size_modes(n);
                 }
                 let e = edits.get_mut("cell.setText").unwrap();
                 if e.available
@@ -1316,8 +1364,12 @@ impl Document {
     /// edit planner both call this, so an advertised-unavailable command is never run.
     pub fn table_command_block_reason(&self, command: &str, n: &Node) -> Option<String> {
         match command {
-            "table.setColumnWidths" => self.table_geometry_block_reason(n, Some(true), true),
-            "table.setRowHeights" => self.table_geometry_block_reason(n, Some(false), true),
+            "table.setColumnWidths" => self
+                .table_geometry_block_reason(n, Some(true), true)
+                .or_else(|| self.table_margin_block_reason(n)),
+            "table.setRowHeights" => self
+                .table_geometry_block_reason(n, Some(false), true)
+                .or_else(|| self.table_margin_block_reason(n)),
             "table.insertRow" | "table.deleteRow" => self
                 .table_geometry_block_reason(n, Some(false), false)
                 .or_else(|| self.table_structure_block_reason(n)),
@@ -1395,7 +1447,7 @@ impl Document {
             let width = number(size, "width")?;
             number(size, "height")?;
             let mut cells = Vec::new();
-            let mut occupied = std::collections::BTreeSet::new();
+            let mut cover = crate::cell_span::GridCover::new(rows, cols);
             let mut row = 0;
             for &tr in &doc.el(n.el).children {
                 if !is_hp(doc.el(tr).ns.as_deref()) || doc.el(tr).local != "tr" {
@@ -1419,18 +1471,14 @@ impl Document {
                     if r != row || rs == 0 || cs == 0 || r + rs > rows || c + cs > cols {
                         return None;
                     }
-                    for y in r..r + rs {
-                        for x in c..c + cs {
-                            if !occupied.insert((y, x)) {
-                                return None;
-                            }
-                        }
+                    if !cover.take(r, c, rs, cs) {
+                        return None;
                     }
                     cells.push((r, c, rs, cs, number(sz, "width")?, number(sz, "height")?));
                 }
                 row += 1;
             }
-            if row != rows || occupied.len() != rows * cols {
+            if row != rows || !cover.complete() {
                 return None;
             }
             let axis = |horizontal: bool| -> Option<()> {
@@ -1493,28 +1541,53 @@ impl Document {
         None
     }
 
+    /// A new cell size is checked against the margins in effect, so every cell
+    /// needs a readable `cellMargin` (its own) or the table's `inMargin`.
+    fn table_margin_block_reason(&self, n: &Node) -> Option<String> {
+        let doc = self.doc_of(n);
+        let is = |i: usize, name: &str| is_hp(doc.el(i).ns.as_deref()) && doc.el(i).local == name;
+        let readable = |owner: usize, name: &str| {
+            let mut found = doc.el(owner).children.iter().filter(|&&c| is(c, name));
+            found.next().is_some_and(|&m| {
+                ["left", "right", "top", "bottom"].iter().all(|side| {
+                    let value = doc
+                        .el(m)
+                        .attr_value(side)
+                        .and_then(|v| v.parse::<u32>().ok());
+                    value.is_some_and(|v| v <= i32::MAX as u32)
+                })
+            }) && found.next().is_none()
+        };
+        let table = readable(n.el, "inMargin");
+        let rows = doc.el(n.el).children.iter().filter(|&&r| is(r, "tr"));
+        rows.flat_map(|&r| &doc.el(r).children)
+            .any(|&c| match doc.el(c).attr_value("hasMargin") {
+                None | Some("0") => !table,
+                Some("1") => !readable(c, "cellMargin"),
+                _ => true,
+            })
+            .then(|| "table_geometry_unsupported".into())
+    }
+
     /// Structure edits additionally need a grid the planner can re-address:
-    /// no cell zones, and an exact `tr` per `rowCnt`.
+    /// open rows with their cells in column order, no cell zones, and an exact
+    /// `tr` per `rowCnt`.
     fn table_structure_block_reason(&self, n: &Node) -> Option<String> {
         let doc = self.doc_of(n);
-        let rows = doc
-            .el(n.el)
-            .children
-            .iter()
-            .filter(|&&c| is_hp(doc.el(c).ns.as_deref()) && doc.el(c).local == "tr")
-            .count();
-        if doc
-            .el(n.el)
-            .children
-            .iter()
-            .any(|&c| is_hp(doc.el(c).ns.as_deref()) && doc.el(c).local == "cellzoneList")
-        {
+        let is = |i: usize, name: &str| is_hp(doc.el(i).ns.as_deref()) && doc.el(i).local == name;
+        let children = &doc.el(n.el).children;
+        if children.iter().any(|&c| is(c, "cellzoneList")) {
             return Some("table_cellzone_unsupported".into());
         }
-        (doc.el(n.el)
-            .attr_value("rowCnt")
-            .and_then(|v| v.parse::<usize>().ok())
-            != Some(rows))
+        let rows: Vec<usize> = children.iter().copied().filter(|&c| is(c, "tr")).collect();
+        let count = doc.el(n.el).attr_value("rowCnt");
+        let ordered = |tr: usize| {
+            let column = |&tc: &usize| num(child_attr(doc, tc, "cellAddr", "colAddr"));
+            let columns: Vec<Option<u32>> = doc.el(tr).children.iter().map(column).collect();
+            doc.el(tr).end.is_some() && columns.windows(2).all(|c| c[0] < c[1])
+        };
+        (count.and_then(|v| v.parse::<usize>().ok()) != Some(rows.len())
+            || !rows.into_iter().all(ordered))
         .then(|| "table_geometry_unsupported".into())
     }
 
@@ -1787,12 +1860,12 @@ impl Document {
         {
             return Some(("nested_cell", None));
         }
-        if self.verification_block_reason(n).is_some() {
+        if let Some(reason) = self.command_verification_block_reason("cell.setText", n) {
             return Some((
-                if self.invalid_references {
-                    "verify_invalid_references"
-                } else {
-                    "verify_no_top_level_paragraph"
+                match reason.as_str() {
+                    "verify_invalid_references" => "verify_invalid_references",
+                    "verify_opaque_reference" => "verify_opaque_reference",
+                    _ => "verify_no_top_level_paragraph",
                 },
                 None,
             ));

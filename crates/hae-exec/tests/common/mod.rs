@@ -11,6 +11,8 @@
 
 #![allow(dead_code)]
 
+pub mod rng;
+
 use std::path::{Path, PathBuf};
 
 /// Convert the canonical extended-length drive form `\\?\C:\…` to the plain
