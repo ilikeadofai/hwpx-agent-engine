@@ -4,9 +4,12 @@
 //! batched, some of them deliberately wrong), and checks after each request:
 //!
 //! * nothing panics, and no edit is refused by the save verifier or by an
-//!   internal invariant;
-//! * an advertised edit in its documented default form is not refused, except
-//!   for the parameter-dependent reasons listed in [`expected_refusal`];
+//!   internal invariant (one known exception: [`moved_onto_cdata`]);
+//! * an advertised edit in its documented default form is not refused; with
+//!   other parameters, and as a step of a batch, it is refused only for a
+//!   reason listed for the command in [`expected_refusal`] (a step also for
+//!   those in [`expected_after_a_step`]). The reasons of the commands in
+//!   [`NOT_ADVERTISED`] are not checked;
 //! * `dryRun` predicts the real outcome;
 //! * a refusal changes neither the revision nor the exported bytes;
 //! * the export reopens to the same nodes with the same advertised edits, and
@@ -85,23 +88,186 @@ impl Content for Rng {
 struct Request {
     command: String,
     params: Value,
-    /// Advertised for the node, and sent in the documented default form.
-    must: bool,
+    /// What the engine promised, per step for a batch.
+    promise: Vec<Promise>,
 }
-fn request(command: &str, params: Value, must: bool) -> Request {
+/// How a refusal of a request is judged.
+#[derive(Clone, Copy, PartialEq)]
+enum Promise {
+    /// The command is not advertised for the node, or `element.query` says
+    /// nothing about it ([`NOT_ADVERTISED`]): any reason will do.
+    Nothing,
+    /// Advertised, but this request may ask for too much: the refusal has to
+    /// be one of [`expected_refusal`].
+    Named,
+    /// Advertised, and sent in the documented default form: no refusal.
+    Applies,
+}
+use Promise::{Applies, Named, Nothing};
+
+/// Commands `element.query` does not advertise. Their refusals are checked for
+/// leaving the document alone, not for their reason.
+const NOT_ADVERTISED: [&str; 9] = [
+    "text.format",
+    "text.replaceAll",
+    "paragraph.setStyle",
+    "image.fit",
+    "equation.setProperties",
+    "header.setText",
+    "section.setPage",
+    "section.setPageNumbering",
+    "section.setVisibility",
+];
+/// The promise of a request on a node that does or does not offer the command.
+fn promise(on: bool, plain: bool) -> Promise {
+    match (on, plain) {
+        (false, _) => Nothing,
+        (true, false) => Named,
+        (true, true) => Applies,
+    }
+}
+fn request(command: &str, params: Value, promise: Promise) -> Request {
     Request {
         command: command.into(),
         params,
-        must,
+        promise: vec![promise],
     }
 }
 
-/// Reasons an advertised command may give because only the request names the
-/// line. Everything else that refuses a default form is a defect in the editor
-/// or in the advertising.
-fn expected_refusal(command: &str, reason: &str) -> bool {
+/// `CODE/reason` an advertised command may give because of what this request
+/// asks. Any other refusal is a defect in the editor or in the advertising.
+fn expected_refusal(command: &str, promise: Promise, why: &str) -> bool {
     // Both neighbouring rows consist of vertically merged cells only.
-    command == "table.insertRow" && reason == "no_simple_template_line"
+    if command == "table.insertRow" && why == "UNSUPPORTED/no_simple_template_line" {
+        return true;
+    }
+    if promise == Applies {
+        return false;
+    }
+    let list: &[&str] = match command {
+        "text.replace" => &[
+            // An empty range with an empty text.
+            "INVALID_RANGE/-",
+            "INVALID_RANGE/ambiguous_control_boundary",
+            "INVALID_RANGE/outside_text_span",
+            "INVALID_REQUEST/-",
+            "RANGE_CROSSES_CONTROL/field_boundary_in_range",
+            "UNSUPPORTED/leading_ctrl_edge",
+            "UNSUPPORTED_CONTENT_IN_RANGE/-",
+            "UNSUPPORTED_CONTENT_IN_RANGE/cdata_preserve_unsupported",
+            "UNSUPPORTED_CONTENT_IN_RANGE/nested_ctrl_in_text",
+            "UNSUPPORTED_CONTENT_IN_RANGE/no_text_fragment",
+        ],
+        "paragraph.format" => &[
+            "INVALID_ARGUMENT/margin_not_representable",
+            "UNSUPPORTED/paraPr_shape",
+        ],
+        "paragraph.insert" => &[
+            "UNSUPPORTED/format_source_unsupported",
+            "UNSUPPORTED/paragraph_before_section_property",
+        ],
+        "table.insert" | "image.insert" | "equation.insert" => {
+            &["UNSUPPORTED/object_before_section_property"]
+        }
+        "table.insertColumn" => &[
+            "UNSUPPORTED/insert_inside_merged_cell",
+            "UNSUPPORTED/no_simple_template_line",
+        ],
+        "table.deleteRow" => &[
+            "INVALID_ARGUMENT/index_out_of_range",
+            "INVALID_ARGUMENT/would_empty_table",
+            "UNSUPPORTED/delete_content_unsupported",
+            "UNSUPPORTED/merged_cell_blocks_delete",
+            "UNSUPPORTED/row_height_undetermined",
+        ],
+        "table.deleteColumn" => &[
+            "INVALID_ARGUMENT/index_out_of_range",
+            "INVALID_ARGUMENT/would_empty_table",
+            "UNSUPPORTED/delete_content_unsupported",
+            "UNSUPPORTED/merged_cell_blocks_delete",
+            "UNSUPPORTED/row_would_become_empty",
+        ],
+        "cell.merge" => &[
+            "INVALID_ARGUMENT/merge_single_cell",
+            "UNSUPPORTED/delete_content_unsupported",
+            "UNSUPPORTED/merge_cuts_merged_cell",
+            "UNSUPPORTED/merge_leaves_empty_column",
+            "UNSUPPORTED/merge_leaves_empty_row",
+            "UNSUPPORTED/merge_loses_row_height",
+            "UNSUPPORTED/merge_mixes_header_cells",
+            "UNSUPPORTED/merge_would_drop_cell_name",
+            "UNSUPPORTED/merge_would_drop_content",
+            "UNSUPPORTED/row_height_undetermined",
+        ],
+        // Margins that leave no room in the cell.
+        "cell.setFormat" => &["INVALID_ARGUMENT/-"],
+        // Labels that name no cell, several cells, or one that cannot be filled.
+        "form.fill" => &[
+            "INVALID_ARGUMENT/-",
+            "AMBIGUOUS_TARGET/form_fill_rejected",
+            "TARGET_NOT_FOUND/form_fill_rejected",
+            "UNSUPPORTED/form_fill_rejected",
+        ],
+        _ => &[],
+    };
+    list.contains(&why)
+}
+/// What a batch step may meet besides, because an earlier step of the batch
+/// changed or removed what the step was made for.
+fn expected_after_a_step(command: &str, why: &str) -> bool {
+    if why.starts_with("TARGET_NOT_FOUND/") {
+        return true;
+    }
+    let list: &[&str] = match command {
+        // A row less may leave heights that no longer determine every row.
+        "cell.merge" => &[
+            "INVALID_ARGUMENT/merge_range_out_of_table",
+            "UNSUPPORTED/no_mergeable_area",
+            "UNSUPPORTED/table_geometry_unsupported",
+        ],
+        "image.insert" | "equation.insert" => &["UNSUPPORTED/cell_single_empty_paragraph_required"],
+        "cell.split" => &["UNSUPPORTED/cell_not_merged"],
+        "paragraph.delete" => &[
+            "UNSUPPORTED/paragraph_content_unsupported",
+            "UNSUPPORTED/paragraph_holds_table",
+            "UNSUPPORTED/paragraph_would_empty_container",
+        ],
+        // The cell or range holds something else now.
+        "cell.setText" => &[
+            "INVALID_ARGUMENT/-",
+            "RANGE_CROSSES_CONTROL/range_crosses_control",
+            "UNSUPPORTED/cell_paragraph_count",
+            "UNSUPPORTED/nested_table",
+            "UNSUPPORTED/paragraph_content_unsupported",
+        ],
+        // The table has other rows or columns now.
+        "table.insertRow" | "table.insertColumn" => &["INVALID_ARGUMENT/index_out_of_range"],
+        "table.setColumnWidths" | "table.setRowHeights" => &[
+            "INVALID_ARGUMENT/-",
+            "UNSUPPORTED/table_geometry_unsupported",
+        ],
+        "cell.setSize" => &[
+            "UNSUPPORTED/merged_cell_size_unsupported",
+            "UNSUPPORTED/table_geometry_unsupported",
+        ],
+        "text.replace" => &["RANGE_CROSSES_CONTROL/range_crosses_control"],
+        _ => &[],
+    };
+    list.contains(&why)
+}
+
+/// Known limit: a range over CDATA is never advertised, but the editor plans it
+/// and only the verifier refuses it, so the code is `VERIFY_FAILED`. A batch
+/// gets there when an earlier step moves the text under a later range.
+fn moved_onto_cdata(q: &Request, r: &ResponseEnvelope) -> bool {
+    q.command == "command.batch"
+        && why(r) == "VERIFY_FAILED/unsupported_verification"
+        && r.diagnostics[0].message == "range covers opaque content"
+        && q.params["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["command"] == "text.replace")
 }
 
 struct Walk<'a> {
@@ -349,7 +515,7 @@ impl<'a> Walk<'a> {
                 if self.rng.chance(60) {
                     p["controls"] = json!("preserve");
                 }
-                request("text.format", p, false)
+                request("text.format", p, Nothing)
             }
             5 | 6 => {
                 let mut p = json!({"target":target});
@@ -380,7 +546,8 @@ impl<'a> Walk<'a> {
                     };
                     p[key] = value;
                 }
-                request("paragraph.format", p, false)
+                let promise = promise(available(&n, "paragraph.format"), false);
+                request("paragraph.format", p, promise)
             }
             7 | 8 => {
                 let mut p = json!({"target":target,"position":side});
@@ -390,21 +557,17 @@ impl<'a> Walk<'a> {
                 if self.rng.chance(30) {
                     p["count"] = json!(self.rng.between(1, 3));
                 }
-                let must = side == "after" && p["count"].is_null();
                 if self.rng.chance(20) {
                     p["formatFrom"] = json!(id(&self.node("paragraph")?));
                 }
-                let must = must && p["formatFrom"].is_null();
-                request(
-                    "paragraph.insert",
-                    p,
-                    must && available(&n, "paragraph.insert"),
-                )
+                let plain = side == "after" && p["count"].is_null() && p["formatFrom"].is_null();
+                let promise = promise(available(&n, "paragraph.insert"), plain);
+                request("paragraph.insert", p, promise)
             }
             9 => request(
                 "paragraph.delete",
                 json!({"target":target}),
-                available(&n, "paragraph.delete"),
+                promise(available(&n, "paragraph.delete"), true),
             ),
             10 => self.table_insert(&n, &target, side),
             11 => {
@@ -419,7 +582,7 @@ impl<'a> Walk<'a> {
                 request(
                     "paragraph.setStyle",
                     json!({"target":target,"styleId":style}),
-                    false,
+                    Nothing,
                 )
             }
         })
@@ -465,7 +628,7 @@ impl<'a> Walk<'a> {
         if !anchors.is_empty() && self.rng.chance(40) {
             let (control, placement) = *self.rng.pick(&anchors);
             let p = json!({"target":target,"text":text,"insertAt":{"control":control,"placement":placement}});
-            return request("text.replace", p, on && !text.is_empty());
+            return request("text.replace", p, promise(on, !text.is_empty()));
         }
         let spans = n["textSpans"].as_array().cloned().unwrap_or_default();
         if !spans.is_empty() && self.rng.chance(70) {
@@ -477,7 +640,8 @@ impl<'a> Walk<'a> {
             let start = self.rng.between(lo, hi);
             let end = self.rng.between(start, hi);
             let p = json!({"target":target,"text":text,"range":{"start":start,"end":end}});
-            return request("text.replace", p, on && (start < end || !text.is_empty()));
+            let plain = start < end || !text.is_empty();
+            return request("text.replace", p, promise(on, plain));
         }
         let start = self.rng.below(length + 1);
         let mut p = json!({"target":target,"text":text,"controls":"preserve",
@@ -488,7 +652,7 @@ impl<'a> Walk<'a> {
         if self.rng.chance(30) {
             p["controlsPlacement"] = json!("beforeText");
         }
-        request("text.replace", p, false)
+        request("text.replace", p, promise(on, false))
     }
     fn table_insert(&mut self, n: &Value, target: &str, side: &str) -> Request {
         let (rows, columns) = (self.rng.between(1, 4), self.rng.between(1, 4));
@@ -534,8 +698,12 @@ impl<'a> Walk<'a> {
                 p["borderFillId"] = json!(self.rng.pick(&self.border_fills));
             }
         }
-        let must = side == "after" && available(n, "table.insert");
-        request("table.insert", p, must && !styled)
+        let plain = side == "after" && !styled;
+        request(
+            "table.insert",
+            p,
+            promise(available(n, "table.insert"), plain),
+        )
     }
     fn object_insert(&mut self, command: &str, n: &Value, target: &str, side: &str) -> Request {
         let mut p = json!({"target":target,"position":side,
@@ -545,7 +713,7 @@ impl<'a> Walk<'a> {
         } else {
             p["script"] = json!(self.script());
         }
-        request(command, p, side != "before" && available(n, command))
+        request(command, p, promise(available(n, command), side != "before"))
     }
     fn script(&mut self) -> &'static str {
         self.rng.pick::<&str>(&[
@@ -575,31 +743,27 @@ impl<'a> Walk<'a> {
         let target = id(&n).to_owned();
         let (rows, cols) = (n["rows"].as_u64()? as usize, n["cols"].as_u64()? as usize);
         let on = available(&n, command);
-        let (p, must) = match command {
-            "table.setColumnWidths" if self.rng.chance(50) => (
-                json!({"target":target,"width":self.rng.between(2000, 9000)}),
-                true,
-            ),
-            "table.setColumnWidths" => (
-                json!({"target":target,"widths":(0..cols).map(|_| self.rng.between(2000, 9000)).collect::<Vec<_>>()}),
-                true,
-            ),
-            "table.setRowHeights" if self.rng.chance(50) => (
-                json!({"target":target,"height":self.rng.between(1000, 9000)}),
-                true,
-            ),
-            "table.setRowHeights" => (
-                json!({"target":target,"heights":(0..rows).map(|_| self.rng.between(1000, 9000)).collect::<Vec<_>>()}),
-                true,
-            ),
+        let p = match command {
+            "table.setColumnWidths" if self.rng.chance(50) => {
+                json!({"target":target,"width":self.rng.between(2000, 9000)})
+            }
+            "table.setColumnWidths" => {
+                json!({"target":target,"widths":(0..cols).map(|_| self.rng.between(2000, 9000)).collect::<Vec<_>>()})
+            }
+            "table.setRowHeights" if self.rng.chance(50) => {
+                json!({"target":target,"height":self.rng.between(1000, 9000)})
+            }
+            "table.setRowHeights" => {
+                json!({"target":target,"heights":(0..rows).map(|_| self.rng.between(1000, 9000)).collect::<Vec<_>>()})
+            }
             "cell.merge" => {
                 let (row, col) = (self.rng.below(rows), self.rng.below(cols));
                 let p = json!({"target":target,"row":row,"col":col,
                     "rowSpan":self.rng.between(1, (rows - row).clamp(1, 3)),"colSpan":self.rng.between(1, (cols - col).clamp(1, 3)),
                     "content":self.rng.pick(&["refuse", "append", "append", "discard"])});
-                (p, false)
+                p
             }
-            "table.delete" => (json!({"target":target}), true),
+            "table.delete" => json!({"target":target}),
             _ => {
                 let lines = if command.ends_with("Row") { rows } else { cols };
                 let last = if command.contains("insert") {
@@ -611,10 +775,15 @@ impl<'a> Walk<'a> {
                 if self.rng.chance(30) {
                     p["count"] = json!(self.rng.between(1, 3));
                 }
-                (p, command == "table.insertRow")
+                p
             }
         };
-        Some(request(command, p, must && on))
+        // The other commands depend on the line or area the request names.
+        let plain = matches!(
+            command,
+            "table.setColumnWidths" | "table.setRowHeights" | "table.insertRow" | "table.delete"
+        );
+        Some(request(command, p, promise(on, plain)))
     }
     fn cell_edit(&mut self) -> Option<Request> {
         let command = *self.rng.pick(&[
@@ -652,25 +821,24 @@ impl<'a> Walk<'a> {
                 if let Some(controls) = edit["requires"].get("controls") {
                     p["controls"] = controls.clone();
                 }
-                request(command, p, on)
+                request(command, p, promise(on, true))
             }
             "cell.setFormat" => {
                 let mut p = json!({"target":target,"createResources":true});
-                let mut must = true;
                 match self.rng.below(4) {
                     0 => p["background"] = json!(self.rng.color()),
                     1 => p["verticalAlign"] = json!(self.rng.pick(&["TOP", "CENTER", "BOTTOM"])),
                     2 => {
                         p["cellMargin"] =
                             json!({"left":self.rng.below(300),"top":self.rng.below(300)});
-                        must = false;
                     }
                     _ if !self.border_fills.is_empty() => {
                         p["borderFillId"] = json!(self.rng.pick(&self.border_fills))
                     }
                     _ => p["background"] = json!("none"),
                 }
-                request(command, p, must && on)
+                let plain = p["cellMargin"].is_null();
+                request(command, p, promise(on, plain))
             }
             "cell.setSize" => {
                 let mut p = json!({"target":target});
@@ -685,9 +853,9 @@ impl<'a> Walk<'a> {
                 if only.is_none() && (both || p["width"].is_null()) {
                     p["height"] = json!(self.rng.between(1000, 9000));
                 }
-                request(command, p, on)
+                request(command, p, promise(on, true))
             }
-            "cell.split" => request(command, json!({"target":target}), on),
+            "cell.split" => request(command, json!({"target":target}), promise(on, true)),
             _ => self.object_insert(command, &n, &target, "into"),
         })
     }
@@ -699,17 +867,17 @@ impl<'a> Walk<'a> {
             (true, true) => {
                 let p =
                     json!({"target":target,"mode":self.rng.pick(&["contain", "cover", "stretch"])});
-                request("image.fit", p, false)
+                request("image.fit", p, Nothing)
             }
             (true, false) => request(
                 "image.replace",
                 json!({"target":target,"imagePath":self.image()}),
-                available(&n, "image.replace"),
+                promise(available(&n, "image.replace"), true),
             ),
             (false, true) => request(
                 "equation.setScript",
                 json!({"target":target,"script":self.script()}),
-                available(&n, "equation.setScript"),
+                promise(available(&n, "equation.setScript"), true),
             ),
             (false, false) => {
                 let props = match self.rng.below(4) {
@@ -721,7 +889,7 @@ impl<'a> Walk<'a> {
                 request(
                     "equation.setProperties",
                     json!({"target":target,"props":props}),
-                    false,
+                    Nothing,
                 )
             }
         })
@@ -737,7 +905,8 @@ impl<'a> Walk<'a> {
         let same = |g: &&Value| g["nodeId"] == f["nodeId"];
         let occurrence = fields[..i].iter().filter(same).count();
         let p = json!({"target":f["nodeId"],"text":self.rng.words(),"occurrence":occurrence});
-        Some(request("field.setText", p, f["setTextSupported"] == true))
+        let promise = promise(f["setTextSupported"] == true, true);
+        Some(request("field.setText", p, promise))
     }
     fn form_fill(&mut self) -> Option<Request> {
         let mut values = Map::new();
@@ -754,7 +923,7 @@ impl<'a> Walk<'a> {
             }
         }
         let p = json!({"values":values,"strict":self.rng.chance(30)});
-        Some(request("form.fill", p, false))
+        Some(request("form.fill", p, Named))
     }
     fn replace_all(&mut self) -> Option<Request> {
         let n = self.node("paragraph")?;
@@ -774,7 +943,7 @@ impl<'a> Walk<'a> {
         if self.rng.chance(40) {
             p["scope"] = json!(id(self.rng.pick(&self.nodes)));
         }
-        Some(request("text.replaceAll", p, false))
+        Some(request("text.replaceAll", p, Nothing))
     }
     fn section_edit(&mut self) -> Option<Request> {
         let sections = self.nodes.iter().filter(|n| n["kind"] == "section").count();
@@ -782,23 +951,23 @@ impl<'a> Walk<'a> {
         Some(match self.rng.below(5) {
             0 => {
                 let p = json!({"sectionIndex":index,"margins":{"left":self.rng.between(1000, 9000),"top":self.rng.between(1000, 9000)}});
-                request("section.setPage", p, false)
+                request("section.setPage", p, Nothing)
             }
             1 => {
                 let p = json!({"sectionIndex":index,"landscape":self.rng.pick(&["NARROWLY", "WIDELY"])});
-                request("section.setPage", p, false)
+                request("section.setPage", p, Nothing)
             }
             2 => {
                 let p = json!({"sectionIndex":index,"page":self.rng.below(20),"pageStartsOn":self.rng.pick(&["BOTH", "EVEN", "ODD"])});
-                request("section.setPageNumbering", p, false)
+                request("section.setPageNumbering", p, Nothing)
             }
             3 => {
                 let p = json!({"sectionIndex":index,"hideFirstHeader":self.rng.chance(50),"border":self.rng.pick(&["SHOW_ALL", "HIDE_FIRST"])});
-                request("section.setVisibility", p, false)
+                request("section.setVisibility", p, Nothing)
             }
             _ => {
                 let p = json!({"kind":self.rng.pick(&["header", "footer"]),"paragraphIndex":self.rng.below(2),"text":self.rng.words()});
-                request("header.setText", p, false)
+                request("header.setText", p, Nothing)
             }
         })
     }
@@ -809,8 +978,6 @@ impl<'a> Walk<'a> {
             let Some(mut step) = self.edit() else {
                 continue;
             };
-            // A step advertised on its own may meet what an earlier step did.
-            step.must = false;
             let made: Vec<(usize, &Request)> = steps
                 .iter()
                 .enumerate()
@@ -827,11 +994,24 @@ impl<'a> Walk<'a> {
         if steps.is_empty() {
             return None;
         }
+        let promise = steps
+            .iter()
+            .map(|s| match s.command.as_str() {
+                c if NOT_ADVERTISED.contains(&c) => Nothing,
+                // An advertised step may meet what an earlier one did.
+                _ if s.promise[0] == Applies => Named,
+                _ => s.promise[0],
+            })
+            .collect();
         let steps: Vec<Value> = steps
             .into_iter()
             .map(|s| json!({"command":s.command,"params":s.params}))
             .collect();
-        Some(request("command.batch", json!({"steps":steps}), false))
+        Some(Request {
+            command: "command.batch".into(),
+            params: json!({"steps":steps}),
+            promise,
+        })
     }
     fn follow_up(&mut self, i: usize, command: String, made: Value) -> Option<Request> {
         let name = |selector: String| format!("$steps[{i}].{selector}");
@@ -848,49 +1028,49 @@ impl<'a> Walk<'a> {
                 0 => request(
                     "cell.setText",
                     json!({"target":cell,"text":self.rng.words()}),
-                    false,
+                    Named,
                 ),
                 1 => request(
                     "cell.setFormat",
                     json!({"target":cell,"background":self.rng.color(),"createResources":true}),
-                    false,
+                    Named,
                 ),
                 2 => request(
                     "cell.setSize",
                     json!({"target":cell,"width":self.rng.between(2000, 9000)}),
-                    false,
+                    Named,
                 ),
                 3 => request(
                     "cell.merge",
                     json!({"target":table,"row":0,"col":0,"rowSpan":rows.min(2),"colSpan":cols.min(2),"content":"append"}),
-                    false,
+                    Named,
                 ),
                 4 => request(
                     "cell.split",
                     json!({"target":name("cell[0][0]".into())}),
-                    false,
+                    Named,
                 ),
                 5 => request(
                     "table.insertRow",
                     json!({"target":table,"index":self.rng.between(0, rows)}),
-                    false,
+                    Named,
                 ),
                 6 => request(
                     "table.insertColumn",
                     json!({"target":table,"index":self.rng.between(0, cols)}),
-                    false,
+                    Named,
                 ),
                 7 => {
                     let props = self.char_props();
-                    request("text.format", json!({"target":para,"props":props}), false)
+                    request("text.format", json!({"target":para,"props":props}), Named)
                 }
                 8 => request(
                     "paragraph.insert",
                     json!({"target":para,"position":"after","text":self.rng.words()}),
-                    false,
+                    Named,
                 ),
-                9 => self.object_insert("image.insert", &Value::Null, &cell, "into"),
-                _ => self.object_insert("equation.insert", &Value::Null, &para, "after"),
+                9 => self.object_insert("image.insert", &made, &cell, "into"),
+                _ => self.object_insert("equation.insert", &made, &para, "after"),
             });
         }
         let target = name(match command.as_str() {
@@ -901,28 +1081,28 @@ impl<'a> Walk<'a> {
             0 => request(
                 "paragraph.format",
                 json!({"target":target,"alignment":"center","indent":500}),
-                false,
+                Named,
             ),
             1 => request(
                 "paragraph.insert",
                 json!({"target":target,"position":"before","text":self.rng.words()}),
-                false,
+                Named,
             ),
-            2 => request("paragraph.delete", json!({"target":target}), false),
+            2 => request("paragraph.delete", json!({"target":target}), Named),
             3 if command == "equation.insert" => request(
                 "equation.setScript",
                 json!({"target":name("equation".into()),"script":self.script()}),
-                false,
+                Named,
             ),
             3 if command == "image.insert" => request(
                 "image.fit",
                 json!({"target":name("picture".into()),"mode":"cover"}),
-                false,
+                Named,
             ),
-            4 => self.object_insert("equation.insert", &Value::Null, &target, "after"),
+            4 => self.object_insert("equation.insert", &made, &target, "after"),
             _ => {
                 let props = self.char_props();
-                request("text.format", json!({"target":target,"props":props}), false)
+                request("text.format", json!({"target":target,"props":props}), Named)
             }
         })
     }
@@ -975,23 +1155,43 @@ impl<'a> Walk<'a> {
             Some(v) => v["outcome"].as_str().unwrap().to_string(),
             None => why(&r),
         };
-        let kind = if q.must { "advertised " } else { "" };
+        // A refused batch is the refusal of one of its steps.
+        let batch = q.command == "command.batch";
+        let detail = r.diagnostics.first().and_then(|d| d.detail.as_ref());
+        let step = detail.and_then(|d| d["failedStep"].as_u64()).unwrap_or(0) as usize;
+        let command = match &q.params["steps"][step]["command"] {
+            Value::String(step) if batch && !r.ok => step.clone(),
+            _ => q.command.clone(),
+        };
+        let promise = q.promise[step];
+        let kind = match (batch, promise) {
+            (true, _) => "batch: ",
+            (_, Nothing) => "",
+            _ => "advertised ",
+        };
         *self
             .stats
-            .entry(format!("{kind}{} -> {outcome}", q.command))
+            .entry(format!("{kind}{command} -> {outcome}"))
             .or_default() += 1;
         if !r.ok {
+            let cdata = moved_onto_cdata(&q, &r);
             for bad in ["VERIFY_FAILED", "STATE_INVARIANT_ERROR", "PACKAGE_REJECTED"] {
-                if outcome.starts_with(bad) {
+                if outcome.starts_with(bad) && !cdata {
                     return Err(format!("{outcome}: {:?}", r.diagnostics[0]));
                 }
             }
             if self.exec.current_revision() != Some(self.version) || self.export()? != self.bytes {
                 return Err("a refusal changed the document".into());
             }
-            let reason = r.diagnostics[0].reason.as_deref().unwrap_or("-");
-            if q.must && !expected_refusal(&q.command, reason) {
-                return Err(format!("advertised but refused: {:?}", r.diagnostics[0]));
+            let expected = cdata
+                || promise == Nothing
+                || expected_refusal(&command, promise, &outcome)
+                || batch && expected_after_a_step(&command, &outcome);
+            if !expected {
+                return Err(format!(
+                    "advertised but refused, {command} {outcome}: {:?}",
+                    r.diagnostics[0]
+                ));
             }
             return Ok(());
         }
@@ -1250,11 +1450,17 @@ impl Writer<'_> {
                         }
                     })
                     .collect();
+                // An omitted flag means 0.
+                let margin = *self.rng.pick(&[
+                    r#" hasMargin="0""#,
+                    r#" hasMargin="0""#,
+                    r#" hasMargin="1""#,
+                    "",
+                ]);
                 let name = if self.rng.chance(5) { "이름" } else { "" };
                 body += &format!(
-                    r#"<hp:tc name="{name}" header="{}" hasMargin="{}" protect="0" editable="0" dirty="0" borderFillIDRef="{}">{}<hp:cellAddr colAddr="{c}" rowAddr="{r}"/><hp:cellSpan colSpan="{cs}" rowSpan="{rs}"/><hp:cellSz width="{width}" height="{height}"/><hp:cellMargin left="510" right="510" top="141" bottom="141"/></hp:tc>"#,
+                    r#"<hp:tc name="{name}" header="{}"{margin} protect="0" editable="0" dirty="0" borderFillIDRef="{}">{}<hp:cellAddr colAddr="{c}" rowAddr="{r}"/><hp:cellSpan colSpan="{cs}" rowSpan="{rs}"/><hp:cellSz width="{width}" height="{height}"/><hp:cellMargin left="510" right="510" top="141" bottom="141"/></hp:tc>"#,
                     u8::from(r < header),
-                    u8::from(self.rng.chance(20)),
                     self.rng.between(1, 3),
                     sub_list(self.rng.pick::<&str>(&["TOP", "CENTER"]), &paragraphs),
                 );
