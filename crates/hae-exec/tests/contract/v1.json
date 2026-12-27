@@ -2984,9 +2984,6 @@
      "summary": {
       "type": "string"
      },
-     "supportedInStage1": {
-      "type": "boolean"
-     },
      "supportsDryRun": {
       "type": "boolean"
      },
@@ -3014,7 +3011,6 @@
      "usesRequestSequence",
      "supportsDryRun",
      "recordsHistory",
-     "supportedInStage1",
      "available",
      "inputSchema",
      "outputSchema"
@@ -3097,9 +3093,6 @@
        "summary": {
         "type": "string"
        },
-       "supportedInStage1": {
-        "type": "boolean"
-       },
        "supportsDryRun": {
         "type": "boolean"
        },
@@ -3127,7 +3120,6 @@
        "usesRequestSequence",
        "supportsDryRun",
        "recordsHistory",
-       "supportedInStage1",
        "available",
        "inputSchema",
        "outputSchema"
@@ -19776,7 +19768,7 @@
   "would_empty_table",
   "wrong_kind"
  ],
- "registrySchemaVersion": "0.3.0",
+ "registrySchemaVersion": "1.0.0",
  "severities": [
   "error",
   "warning",

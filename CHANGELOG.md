@@ -9,6 +9,10 @@
 
 ## [Unreleased]
 
+## [1.0.0-rc.1] - 2026-12-27
+
+1.0 후보다. 한컴오피스 확인이 끝나면 1.0.0이 된다.
+
 실제 문서 191개(한글 10~13이 저장한 양식과 보고서 등)로 시험하고 찾은 문제를 고쳤다.
 무작위 편집과 망가진 입력으로 엔진 전체를 점검하고, 나온 문제를 고쳤다.
 
@@ -26,6 +30,9 @@
 
 ### 변경
 
+- `expectedVersion`을 주면 문서를 읽는 모든 명령이 확인한다. 전에는 `element.get`, `table.get` 등 일부가 무시했다.
+- `command.list`·`command.describe`에서 개발 기록이던 `supportedInStage1`을 뺐다. 쓸 수 있는지는 `available`이
+  알려 준다. 레지스트리 `schemaVersion`은 `1.0.0`이다.
 - 모든 명령의 `outputSchema`가 실제 결과를 적는다. 전에는 열기, 저장, 내보내기, 비교, 미리보기 등이
   `revision`만 적었고, 편집 결과의 `resourceChanges`, `intents`, `stale`, `dryRun` 등이 빠져 있었다.
   결과 자체는 그대로다.

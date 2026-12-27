@@ -756,7 +756,7 @@ fn version_flag_reports_the_workspace_package_version() {
         String::from_utf8_lossy(&out.stdout).trim(),
         format!("hae {}", env!("CARGO_PKG_VERSION"))
     );
-    assert_eq!(env!("CARGO_PKG_VERSION"), "0.7.0");
+    assert_eq!(env!("CARGO_PKG_VERSION"), "1.0.0-rc.1");
 }
 
 /// `$steps[N]...` belongs to `command.batch`; the script resolver must hand it

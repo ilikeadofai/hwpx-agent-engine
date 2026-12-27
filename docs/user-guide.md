@@ -62,8 +62,8 @@ tar -xzf hae-*-linux-x86_64.tar.gz -C /home/user/hae --strip-components=1
 Windows PowerShell(버전 숫자는 받은 파일에 맞춥니다. `C:\hae`가 이미 있으면 먼저 다른 이름으로 바꿉니다):
 
 ```powershell
-Expand-Archive hae-0.7.0-windows-x86_64.zip C:\
-Rename-Item C:\hae-0.7.0-windows-x86_64 hae
+Expand-Archive hae-1.0.0-rc.1-windows-x86_64.zip C:\
+Rename-Item C:\hae-1.0.0-rc.1-windows-x86_64 hae
 New-Item -ItemType Directory -Force C:\hwpx\in, C:\hwpx\out
 ```
 
@@ -889,7 +889,7 @@ PNG 변환에는 같은 빌드의 `hae-raster`가 필요합니다. 저장소 루
 
 ## 0.2 텍스트 삽입과 개체 보존
 
-엔진 버전은 0.7.0이고 command.list/describe의 레지스트리 schemaVersion은 0.3.0이다. 둘은 서로 독립된 값이다(0.2.0에서는 둘 다 0.2.0이었다). JSON-lines/MCP 요청 봉투와 .hwpwork 파일 형식의 정수 schemaVersion=1은 유지한다. 자세한 규칙은 docs/decisions/versioning.md를 본다.
+엔진 버전은 1.0.0-rc.1이고 command.list/describe의 레지스트리 schemaVersion은 1.0.0이다. 둘은 서로 독립된 값이다(0.2.0에서는 둘 다 0.2.0이었다). JSON-lines/MCP 요청 봉투와 .hwpwork 파일 형식의 정수 schemaVersion=1은 유지한다. 자세한 규칙은 docs/decisions/versioning.md를 본다.
 
 text.replace는 [start,end) grapheme 범위를 받는다. start=end이면 비어 있지 않은 text를 삽입한다. 위치는 textSpans 내부·경계여야 하며, 빈 문단은 [{start:0,end:0}]과 modes:["insert"]를 제공한다. 일반 텍스트 문단은 modes:["replace","insert"]를 제공한다. 바로 뒤 글자의 run, 없으면 바로 앞 글자의 run을 쓴다. 빈 문단은 첫 run을 쓰고 필요한 hp:t 하나만 마지막 자식 뒤에 만든다. run이 없으면 UNSUPPORTED(reason:no_run)다. 빈 문자열 삽입은 INVALID_RANGE다.
 

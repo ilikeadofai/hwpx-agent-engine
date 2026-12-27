@@ -105,8 +105,6 @@ cargo test -p hae-exec --test contract
 
 | 내용 | 권고 |
 |---|---|
-| `supportedInStage1`은 개발 단계 기록이다 | 쓰지 않는다. `available`을 본다. 1.0에서 지울지 정한다 |
-| JSON-lines에서 일부 조회는 봉투의 `expectedVersion`을 확인하지 않는다(`element.get`, `table.get` 등) | 1.0 전에 모두 확인하도록 맞출지 정한다. 1.0 뒤에는 파괴 변경이다 |
 | `INVALID_REQUEST`와 `INVALID_ARGUMENT`의 경계가 명령마다 다르다 | 둘 다 "입력을 고쳐 다시 보낸다"로 처리한다 |
 | `image.insert`는 `path`, `image.replace`는 `imagePath` | 마이너에서 `path`도 받게 한다 |
 | `fieldid`(필드·링크·책갈피)와 `fieldId`(메모) | 마이너에서 `fieldId`를 함께 준다 |

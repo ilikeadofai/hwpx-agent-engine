@@ -42,7 +42,7 @@ pub enum CommandCategory {
 /// It is deliberately independent of the engine package version: bump it only when
 /// the descriptor shape or its compatibility rules change (see docs/decisions/versioning.md).
 /// 0.3.0 adds the `annotations` hints to the 0.2.0 shape; the field set is otherwise additive.
-pub const REGISTRY_SCHEMA_VERSION: &str = "0.3.0";
+pub const REGISTRY_SCHEMA_VERSION: &str = "1.0.0";
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -60,9 +60,8 @@ pub struct CommandDescriptor {
     pub uses_request_sequence: bool,
     pub supports_dry_run: bool,
     pub records_history: bool,
-    pub supported_in_stage1: bool,
     /// Available with the current adapter configuration. Runtime discovery
-    /// updates preview availability without changing historical stage metadata.
+    /// updates preview availability.
     pub available: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unsupported_reason: Option<&'static str>,
@@ -1914,7 +1913,7 @@ mod schema_tests {
 
     #[test]
     fn descriptor_schema_version_is_the_registry_contract_not_the_package_version() {
-        assert_eq!(REGISTRY_SCHEMA_VERSION, "0.3.0");
+        assert_eq!(REGISTRY_SCHEMA_VERSION, "1.0.0");
         let list = command_list();
         // The registry is the single source of truth: compare against the
         // declared command names instead of a hand-kept constant.
@@ -2111,7 +2110,6 @@ macro_rules! define_commands {
                         uses_request_sequence: $seq,
                         supports_dry_run: $dry,
                         records_history: $hist,
-                        supported_in_stage1: $s1,
                         available: $s1,
                         unsupported_reason: $reason,
                         input_schema: schema_json::<$params>(),

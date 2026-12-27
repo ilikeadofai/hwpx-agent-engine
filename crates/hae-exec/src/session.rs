@@ -1176,8 +1176,13 @@ impl SessionExecutor {
     fn dispatch(
         &mut self,
         req: &RequestEnvelope,
-        _desc: &CommandDescriptor,
+        desc: &CommandDescriptor,
     ) -> Result<(Value, Vec<Diagnostic>)> {
+        // A caller that names a version means it for reads as well as edits.
+        if desc.requires_document && req.expected_version.is_some() {
+            let s = Self::require_doc_mut(&mut self.open_doc, req.document_id.as_deref())?;
+            Self::check_version(s, req.expected_version)?;
+        }
         let (parsed, _) = ParsedCommand::parse(&req.command, req.params.clone())?;
         match parsed {
             ParsedCommand::CommandList(_) => Ok((
