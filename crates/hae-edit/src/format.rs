@@ -188,7 +188,7 @@ fn margin_edits(
             let Some(value) = value else { continue };
             let el = margin_value(doc, site.el, child).ok_or_else(|| {
                 unsupported(format!(
-                    "paraPr margin has no single HWPUNIT value for {name}"
+                    "paraPr margin has no single value of a known unit for {name}"
                 ))
             })?;
             let written = if !site.halved {
@@ -208,6 +208,9 @@ fn margin_edits(
                 .attr("value")
                 .ok_or_else(|| unsupported("margin without value"))?;
             edits.push((a.value_span.clone(), written.to_string().into_bytes()));
+            if let Some(u) = doc.el(el).attr("unit").filter(|u| u.value != "HWPUNIT") {
+                edits.push((u.value_span.clone(), b"HWPUNIT".to_vec()));
+            }
         }
     }
     Ok(edits)

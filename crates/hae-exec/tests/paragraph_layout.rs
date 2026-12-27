@@ -359,12 +359,11 @@ fn margins_of_unknown_scale_read_null_and_are_refused() {
     let m = margin([0, 1000, 0, 0, 0]);
     let half = margin([0, 500, 0, 0, 0]);
     let ls = percent(160);
-    let char_unit = m.replace(
+    let other_unit = m.replace(
         r#"<hc:left value="1000" unit="HWPUNIT"/>"#,
-        r#"<hc:left value="1000" unit="CHAR"/>"#,
+        r#"<hc:left value="1000" unit="PERCENT"/>"#,
     );
     for (name, body) in [
-        ("same value in both branches", switch(CASE, &m, &m) + &ls),
         ("unknown namespace", switch("urn:other", &half, &m) + &ls),
         (
             "plain and switched",
@@ -381,7 +380,7 @@ fn margins_of_unknown_scale_read_null_and_are_refused() {
             ) + &ls,
         ),
         ("no margin", ls.clone()),
-        ("character unit", char_unit + &ls),
+        ("unknown unit", other_unit + &ls),
     ] {
         let mut c = Case::new(&[(0, body)], &p(0, 0, PLAIN, &run(0, "body")));
         let id = c.para("body");
@@ -947,4 +946,55 @@ fn integers_of_any_size_outside_the_range_name_the_field() {
             "",
         );
     }
+}
+
+/// How Hancom 13 stores a margin typed in characters: an odd length with its
+/// half rounded down, and `CHAR` as the unit of the half.
+#[test]
+fn margins_shown_in_characters_are_read_and_rewritten() {
+    let half = margin([0, 254, 0, 0, 0]).replace(
+        r#"<hc:left value="254" unit="HWPUNIT"/>"#,
+        r#"<hc:left value="254" unit="CHAR"/>"#,
+    );
+    let ls = percent(160);
+    let body = switch(CASE, &(half + &ls), &(margin([0, 509, 0, 0, 0]) + &ls));
+    let mut c = Case::new(&[(0, body)], &p(0, 0, PLAIN, &run(0, "body")));
+    let id = c.para("body");
+    assert_eq!(c.format(&id)["marginLeft"], 509);
+    // An unrequested value keeps its unit and rounding.
+    c.ok("paragraph.format", json!({"target":id,"indent":-200}), 0);
+    let header = Case::xml(&c.export(), HEADER);
+    assert_eq!(header.matches(r#"value="254" unit="CHAR""#).count(), 2);
+    c.ok(
+        "paragraph.format",
+        json!({"target":id,"marginLeft":1000}),
+        1,
+    );
+    let header = Case::xml(&c.export(), HEADER);
+    assert!(header.contains(&halved([-200, 1000, 0, 0, 0], 160)));
+    c.ok("history.undo", json!({}), 2);
+    c.undoes(3);
+}
+
+/// Files written by other tools may hold one number in both branches. There is
+/// no single current value, but a new one can be stored correctly.
+#[test]
+fn branches_that_disagree_read_null_and_can_be_rewritten() {
+    let ls = percent(160);
+    let same = margin([0, 1000, 0, 300, 0]) + &ls;
+    let mut c = Case::new(
+        &[(0, switch(CASE, &same, &same))],
+        &p(0, 0, PLAIN, &run(0, "body")),
+    );
+    let id = c.para("body");
+    assert_eq!(c.format(&id)["marginLeft"], Value::Null);
+    assert_eq!(c.format(&id)["spacingAfter"], 0);
+    c.ok(
+        "paragraph.format",
+        json!({"target":id,"marginLeft":2000}),
+        0,
+    );
+    assert_eq!(c.format(&id)["marginLeft"], 2000);
+    assert_eq!(c.format(&id)["spacingBefore"], Value::Null, "left alone");
+    c.undoes(1);
 }

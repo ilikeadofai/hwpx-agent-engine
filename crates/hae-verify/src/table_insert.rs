@@ -254,8 +254,10 @@ fn collect_ids(doc: &XmlDoc, shape: &mut Option<u32>, paragraph: &mut Option<u32
         if !matches!(e.ns.as_deref(), Some(NS_HP) | Some(NS_HP10)) {
             continue;
         }
-        let Some(id) = e.attr_value("id").and_then(|v| v.parse::<u32>().ok()) else {
-            continue;
+        let id = match e.attr_value("id").map(str::parse::<u32>) {
+            // Hancom writes the largest value for "no id".
+            Some(Ok(id)) if id < u32::MAX => id,
+            _ => continue,
         };
         if e.local == "p" {
             *paragraph = Some((*paragraph).map_or(id, |old| old.max(id)));

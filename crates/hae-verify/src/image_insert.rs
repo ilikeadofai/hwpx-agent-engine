@@ -91,7 +91,9 @@ fn max_shape_id(doc: &XmlDoc) -> Option<u64> {
         {
             continue;
         }
-        if let Some(v) = e.attr_value("id").and_then(|v| v.parse::<u64>().ok()) {
+        // The largest u32 is Hancom's "no id" value.
+        let id = e.attr_value("id").and_then(|v| v.parse::<u64>().ok());
+        if let Some(v) = id.filter(|v| *v != u64::from(u32::MAX)) {
             max = Some(max.map_or(v, |m: u64| m.max(v)));
         }
     }

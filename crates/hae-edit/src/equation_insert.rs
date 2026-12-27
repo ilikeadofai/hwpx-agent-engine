@@ -126,7 +126,9 @@ fn max_object_id(doc: &XmlDoc) -> Option<u64> {
         if !object_ns(el.ns.as_deref()) || !OBJECT_LOCALS.contains(&el.local.as_str()) {
             continue;
         }
-        if let Some(v) = el.attr("id").and_then(|a| a.value.parse::<u64>().ok()) {
+        // The largest u32 is Hancom's "no id" value.
+        let id = el.attr("id").and_then(|a| a.value.parse::<u64>().ok());
+        if let Some(v) = id.filter(|v| *v != u64::from(u32::MAX)) {
             max = Some(max.map_or(v, |m: u64| m.max(v)));
         }
     }

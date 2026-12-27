@@ -359,9 +359,14 @@ pub fn analyze_cached(
             let item = by_id
                 .get(idref)
                 .ok_or_else(|| broken(format!("spine refers to unknown id {idref}")))?;
-            let doc = xml
-                .get(&item.entry)
-                .ok_or_else(|| broken(format!("spine item {} is not XML", item.entry)))?;
+            let Some(doc) = xml.get(&item.entry) else {
+                // Hancom lists its document macros in the spine. They are not
+                // body content and are kept as opaque bytes.
+                if item.media_type.to_ascii_lowercase().contains("javascript") {
+                    continue;
+                }
+                return Err(broken(format!("spine item {} is not XML", item.entry)));
+            };
             let root = doc.el(doc.root());
             if root.local == "sec" && root.ns.as_deref() == Some(NS_HS) {
                 if sections.contains(&item.entry) {
@@ -397,12 +402,16 @@ pub fn analyze_cached(
             return Err(broken(format!("section {n} is not in the spine")));
         }
     }
-    // Binary references in sections must resolve.
+    // Binary references in sections must resolve. An empty one is how Hancom
+    // stores a picture or fill without an image.
     for s in &sections {
         let d = &xml[s];
         for (_, el) in d.iter() {
             for a in &el.attrs {
-                if a.local == "binaryItemIDRef" && !by_id.contains_key(a.value.as_str()) {
+                if a.local == "binaryItemIDRef"
+                    && !a.value.is_empty()
+                    && !by_id.contains_key(a.value.as_str())
+                {
                     return Err(broken(format!(
                         "{s}: binaryItemIDRef {} not in manifest",
                         a.value
@@ -589,6 +598,19 @@ mod tests {
         }
         let hpf = HPF_BASE.replace("ITEMS",r#"<opf:item id="sec0" href="https://example.invalid/x" media-type="image/png" isEmbeded="false"/>"#);
         assert!(analyze(&harness_state(&hpf, vec![]), true, &Limits::default()).is_err());
+    }
+
+    #[test]
+    fn document_macros_may_be_listed_in_the_spine() {
+        let hpf = HPF_BASE
+            .replace("ITEMS", r#"<opf:item id="sec0" href="Contents/section0.xml" media-type="application/xml"/><opf:item id="headersc" href="Scripts/headerScripts" media-type="application/x-javascript ;charset=utf-16"/>"#)
+            .replace(r#"<opf:itemref idref="sec0"/>"#, r#"<opf:itemref idref="sec0"/><opf:itemref idref="headersc"/>"#);
+        let script = || vec![entry("Scripts/headerScripts", b"v\0a\0r\0")];
+        let (info, _) = analyze(&harness_state(&hpf, script()), true, &Limits::default()).unwrap();
+        assert_eq!(info.sections, ["Contents/section0.xml"]);
+        // Any other non-XML spine item is still a broken package.
+        let other = hpf.replace("application/x-javascript ;charset=utf-16", "image/png");
+        assert!(analyze(&harness_state(&other, script()), true, &Limits::default()).is_err());
     }
 
     #[test]

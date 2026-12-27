@@ -497,7 +497,7 @@ AI 에이전트에게 *"보고서 제목을 바꾸고 가운데 정렬한 다음
   { "documentId": "doc-1", "expectedVersion": 1, "target": "node-ref1",
     "marginLeft": 0, "indent": -4000, "spacingAfter": 600 }
   ```
-  - **단위**: 파일의 `hp:default`(또는 `hp:switch` 없는 `hh:margin`)에 저장된 HWPUNIT 값입니다. 한컴 문서는 같은 값을 `HwpUnitChar` 가지에 정확히 절반으로 한 번 더 저장하며, 이 절반 값이 실제 길이(100 = 1pt)이므로 여기서는 **`200`이 1pt**입니다. 엔진이 두 가지를 각각 제 단위로 씁니다.
+  - **단위**: 파일의 `hp:default`(또는 `hp:switch` 없는 `hh:margin`)에 저장된 HWPUNIT 값입니다. 한컴 문서는 같은 값을 `HwpUnitChar` 가지에 정확히 절반으로 한 번 더 저장하며, 이 절반 값이 실제 길이(100 = 1pt)이므로 여기서는 **`200`이 1pt**입니다. 엔진이 두 가지를 각각 제 단위로 씁니다. 다른 도구가 만든 파일처럼 두 가지가 서로 맞지 않으면 현재 값은 `null`로 읽히지만, 새 값은 양쪽에 바르게 씁니다.
   - **먼저 확인**: `element_get`의 `paragraphFormat`이 현재 값을 같은 이름과 단위로 보여 줍니다. 값이 `null`이면 항목이 없거나 단위를 알 수 없다는 뜻이고, 바꾸려 하면 `UNSUPPORTED`(`paraPr_shape`)로 거절합니다. `paragraphFormat.lineSpacing`은 고정값 줄간격도 보여 주지만, 설정할 수 있는 것은 `percent`뿐입니다.
   - **범위**: 여백과 간격은 `0`~`200000`, `indent`는 `-200000`~`200000`입니다. 벗어나면 `margin_out_of_range`, 절반 값을 함께 저장하는 문단 모양에 홀수를 주면 `margin_not_representable`로 거절합니다(둘 다 `INVALID_ARGUMENT`). 여백의 합이 쪽 너비보다 큰지는 검사하지 않습니다.
 - **쪽 나눔 유지 플래그**: `keepWithNext`(다음 문단과 같은 쪽), `keepLines`(문단 줄 나눔 금지), `widowOrphan`(외톨이 줄 방지), `pageBreakBefore`(문단 앞에서 쪽 나눔)를 선택적으로 함께 지정할 수 있습니다. 값은 JSON `true`/`false`만 받고, XML에는 기존 `hh:breakSetting`의 같은 이름 속성 값만 `1`/`0`으로 바꿉니다. 기존 `hh:breakSetting` 요소나 요청한 속성이 없으면 새로 만들지 않고 `UNSUPPORTED`(`paraPr_shape`)로 거절합니다. 네 플래그를 모두 생략하면 기존 정렬·줄간격 동작과 바이트가 같습니다. 그림과 캡션을 같은 쪽에 두려면 캡션 문단이 아니라 그림을 담은 캐리어 문단에 `keepWithNext`를 지정합니다. 다만 rhwp 0.8.7은 이 중 `pageBreakBefore`만 조판에 반영하므로, XML 플래그 저장만으로 실제 쪽 묶임을 보장하지 않습니다. Windows 한컴오피스에서의 조판은 아직 확인하지 않았습니다.

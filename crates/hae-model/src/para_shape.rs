@@ -99,16 +99,19 @@ fn child(doc: &XmlDoc, margin: usize, name: &str) -> Option<usize> {
     found.next().filter(|_| found.next().is_none())
 }
 
-fn in_hwpunit(doc: &XmlDoc, el: usize) -> bool {
-    doc.el(el).attr_value("unit") == Some("HWPUNIT")
+/// `CHAR` only records that Hancom's dialog showed the value in characters; the
+/// stored number is on the same scale as `HWPUNIT`.
+fn known_unit(doc: &XmlDoc, el: usize) -> bool {
+    matches!(doc.el(el).attr_value("unit"), Some("HWPUNIT" | "CHAR"))
 }
 
 fn number(doc: &XmlDoc, el: usize) -> Option<i64> {
     doc.el(el).attr_value("value")?.parse().ok()
 }
 
-/// The margins of `pp` when their scale is known; otherwise `None`. A child
-/// repeated in a switch cannot be paired, so it makes the scale unknown.
+/// The margins of `pp` when their structure is known; otherwise `None`. A child
+/// repeated in a switch cannot be paired. The branch fixes the scale, so the
+/// current numbers need not agree for a new value to be written to both.
 pub fn margin_sites(doc: &XmlDoc, pp: usize) -> Option<Vec<MarginSite>> {
     let sites = sites(doc, pp, "margin")?;
     if let [full, half] = sites[..] {
@@ -122,15 +125,7 @@ pub fn margin_sites(doc: &XmlDoc, pp: usize) -> Option<Vec<MarginSite>> {
             }
             match (child(doc, full.el, name), child(doc, half.el, name)) {
                 (None, None) => {}
-                (Some(f), Some(h)) => match (in_hwpunit(doc, f), in_hwpunit(doc, h)) {
-                    (true, true) => {
-                        if number(doc, f)? != number(doc, h)?.checked_mul(2)? {
-                            return None;
-                        }
-                    }
-                    (false, false) => {}
-                    _ => return None,
-                },
+                (Some(_), Some(_)) => {}
                 _ => return None,
             }
         }
@@ -138,10 +133,10 @@ pub fn margin_sites(doc: &XmlDoc, pp: usize) -> Option<Vec<MarginSite>> {
     Some(sites)
 }
 
-/// The HWPUNIT `hc:<name>` element of one margin, when it can be read and
+/// The `hc:<name>` element of one margin, when it can be read and
 /// rewritten.
 pub fn margin_value(doc: &XmlDoc, margin: usize, name: &str) -> Option<usize> {
-    child(doc, margin, name).filter(|&c| in_hwpunit(doc, c) && number(doc, c).is_some())
+    child(doc, margin, name).filter(|&c| known_unit(doc, c) && number(doc, c).is_some())
 }
 
 /// Line spacing in the vocabulary of `paragraph.format`. `value` is a percent,
@@ -191,7 +186,11 @@ fn line_spacing(doc: &XmlDoc, pp: usize) -> Option<LineSpacingInfo> {
         "AT_LEAST" => "atLeast",
         _ => return None,
     };
-    if kind != "percent" && !sites.iter().all(|s| in_hwpunit(doc, s.el)) {
+    if kind != "percent"
+        && !sites
+            .iter()
+            .all(|s| doc.el(s.el).attr_value("unit") == Some("HWPUNIT"))
+    {
         return None;
     }
     Some(LineSpacingInfo {
@@ -225,10 +224,11 @@ impl Document {
         let margins = margin_sites(doc, pp);
         let margin = |name: &str| {
             let sites = margins.as_ref()?;
-            // Every branch must be writable, so a reported value is editable.
-            let mut values = sites.iter().map(|s| margin_value(doc, s.el, name));
-            let full = number(doc, values.next()??)?;
-            values.all(|v| v.is_some()).then_some(full)
+            let value = |i: usize| number(doc, margin_value(doc, sites[i].el, name)?);
+            let full = value(0)?;
+            // Hancom rounds the half of an odd value. Branches that disagree by
+            // more have no single current value; they can still be rewritten.
+            (sites.len() == 1 || (full - value(1)?.checked_mul(2)?).abs() <= 1).then_some(full)
         };
         Some(ParagraphFormatInfo {
             line_spacing: line_spacing(doc, pp),
